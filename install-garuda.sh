@@ -179,20 +179,25 @@ do_install() {
 
   $SUDO install -d "$MANIFEST_DIR"
   $SUDO install -d "$(dirname "$PROGRAM_COPY")"
+  # cmake --install ran as root, so install_manifest.txt may be root-owned and
+  # must not be appended to as the normal user. Build the manifest in $WORK.
+  local combined_manifest="$WORK/aium-manifest.txt"
+  $SUDO cat "$BUILD/install_manifest.txt" > "$combined_manifest"
   if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     $SUDO install -m755 "${BASH_SOURCE[0]}" "$PROGRAM_COPY"
-    printf '%s\n' "$PROGRAM_COPY" >> "$BUILD/install_manifest.txt"
+    printf '%s\n' "$PROGRAM_COPY" >> "$combined_manifest"
   elif command -v curl >/dev/null 2>&1; then
     if curl -fsSL "$SCRIPT_URL" | $SUDO tee "$PROGRAM_COPY" >/dev/null; then
       $SUDO chmod 755 "$PROGRAM_COPY"
-      printf '%s\n' "$PROGRAM_COPY" >> "$BUILD/install_manifest.txt"
+      printf '%s\n' "$PROGRAM_COPY" >> "$combined_manifest"
     else
       warn "Could not save the uninstall helper; uninstall later with the same curl command and --uninstall"
     fi
   else
     warn "curl not found; uninstall helper not saved (use the curl one-liner with --uninstall later)"
   fi
-  $SUDO cp "$BUILD/install_manifest.txt" "$MANIFEST"
+  $SUDO install -m644 "$combined_manifest" "$MANIFEST"
+  $SUDO test -s "$MANIFEST" || die "Failed to write install manifest: $MANIFEST"
   log "Saved file manifest: $MANIFEST"
 
   if command -v systemctl >/dev/null 2>&1 && [[ "$PREFIX" == "/usr" ]]; then
