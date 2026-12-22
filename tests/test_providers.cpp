@@ -259,9 +259,11 @@ private slots:
                     const int lineEnd = req.indexOf("\r\n");
                     const QString line = QString::fromUtf8(req.left(lineEnd));
                     const QString path = line.split(' ').value(1);
-                    for (const QByteArray &h : req.split('\n'))
-                        if (h.toLower().startsWith("authorization:"))
-                            seenAuth = QString::fromUtf8(h).trimmed();
+                    for (const QByteArray &h : req.split('\n')) {
+                        const int colon = h.indexOf(':');
+                        if (colon > 0 && h.left(colon).trimmed().toLower() == "authorization")
+                            seenAuth = QString::fromUtf8(h.mid(colon + 1)).trimmed();
+                    }
                     QByteArray body;
                     if (path.startsWith("/api/analytics/usage"))
                         body = R"({"totals":{"total_input":420,"total_output":80,"total_cache_read":0,"total_reasoning":0,"total_api_calls":3,"total_sessions":1},"daily":[],"by_model":[]})";
@@ -300,7 +302,7 @@ private slots:
         QCOMPARE(out.inputTokens, 420);
         QCOMPARE(out.outputTokens, 80);
         QCOMPARE(out.extras.value("activeAgents").toInt(), 2);
-        QCOMPARE(seenAuth, QString("authorization: Bearer test-access"));
+        QCOMPARE(seenAuth, QString("Bearer test-access"));
         QVERIFY(out.details.join(" ").contains("Hermes version"));
     }
 

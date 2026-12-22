@@ -202,10 +202,11 @@ do_install() {
 
   if command -v systemctl >/dev/null 2>&1 && [[ "$PREFIX" == "/usr" ]]; then
     systemctl --user daemon-reload >/dev/null 2>&1 || true
-    if systemctl --user enable --now ai-usage-monitor-daemon.service >/dev/null 2>&1; then
-      log "Enabled user service ai-usage-monitor-daemon.service"
+    if systemctl --user enable --now ai-usage-monitor-daemon.service >/dev/null 2>&1 \
+       && systemctl --user restart ai-usage-monitor-daemon.service >/dev/null 2>&1; then
+      log "Enabled and restarted user service ai-usage-monitor-daemon.service"
     else
-      warn "Could not enable the user service automatically; run: systemctl --user enable --now ai-usage-monitor-daemon.service"
+      warn "Could not enable/restart the user service automatically; run: systemctl --user enable --now ai-usage-monitor-daemon.service && systemctl --user restart ai-usage-monitor-daemon.service"
     fi
   fi
 
@@ -217,11 +218,13 @@ do_install() {
 
 $(log "Installed successfully")
 
-1. Add the panel widget: right-click panel -> Enter Edit Mode -> Add Widgets -> "AI Usage Monitor"
+1. If you updated an existing install, restart Plasma Shell to reload the applet:
+   systemctl --user restart plasma-plasmashell.service
+2. Add the panel widget: right-click panel -> Enter Edit Mode -> Add Widgets -> "AI Usage Monitor"
    (if it is not listed, run: systemctl --user restart plasma-plasmashell.service)
-2. Or start the standalone tray app: aium-app
-3. Configure API keys in Settings -> Providers (stored in KWallet).
-4. Uninstall later with:
+3. Or start the standalone tray app: aium-app --wizard
+4. Configure API keys in Settings -> Providers (stored in KWallet).
+5. Uninstall later with:
    bash "$PROGRAM_COPY" --uninstall
    (add --purge to also delete config, history and cache)
 EOF

@@ -1,6 +1,6 @@
 # Maintainer: Atom-66 <wojtekkrawiec66@gmail.com>
 pkgname=ai-usage-monitor
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage"
 arch=('x86_64' 'aarch64')

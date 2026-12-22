@@ -2,6 +2,12 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.2.1 — 2026-12-22
+
+### Fixed
+- `test_providers` no longer assumes lowercase HTTP header spelling from Qt's network stack (Qt 6.12 emits `Authorization: Bearer ...`), so the Garuda installer's test step passes on current Qt 6.
+- `install-garuda.sh` restarts `ai-usage-monitor-daemon.service` after installing, ensuring the new daemon binary is actually used on update instead of an already-running older process.
+
 ## 0.2.0 — 2026-12-22
 
 ### Added
