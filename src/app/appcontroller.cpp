@@ -1,6 +1,7 @@
 #include "appcontroller.h"
 #include "core/settings.h"
 #include "core/detection.h"
+#include "providers/providers.h"
 
 #include <QAction>
 #include <QApplication>
@@ -26,7 +27,9 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QHostAddress>
+#include <QFileInfo>
 #include <QJsonParseError>
+#include <QSaveFile>
 #include <QStandardPaths>
 
 namespace aium {
@@ -68,6 +71,8 @@ AppController::AppController(QObject *parent) : QObject(parent)
 
 AppController::~AppController()
 {
+    cleanupHermesLogin();
+    cleanupBrowserLogin();
     delete m_menu;
 }
 
@@ -263,6 +268,49 @@ bool hermesUrlAllowed(const QString &baseUrl)
     }
     return false;
 }
+
+QByteArray decodeJwtPayload(const QString &jwt)
+{
+    const QStringList parts = jwt.split('.');
+    if (parts.size() < 2)
+        return {};
+    QByteArray b = parts.at(1).toLatin1();
+    b = b.replace('-', '+').replace('_', '/');
+    while (b.size() % 4 != 0)
+        b.append('=');
+    return QByteArray::fromBase64(b);
+}
+
+QString chatgptAccountIdFromIdToken(const QString &idToken)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(decodeJwtPayload(idToken));
+    if (!doc.isObject())
+        return {};
+    const QJsonObject auth = doc.object().value(QStringLiteral("https://api.openai.com/auth")).toObject();
+    return auth.value(QStringLiteral("chatgpt_account_id")).toString().trimmed();
+}
+
+bool writeJsonFileAtomic600(const QString &path, const QJsonObject &root)
+{
+    const QFileInfo fi(path);
+    if (!QDir().mkpath(fi.absolutePath()))
+        return false;
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly))
+        return false;
+    f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    if (!f.commit())
+        return false;
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    return true;
+}
+
+QString expandHomePath(const QString &path)
+{
+    if (path.startsWith("~/"))
+        return QDir::homePath() + path.mid(1);
+    return path;
+}
 } // namespace
 
 bool AppController::setProviderBaseUrl(const QString &providerId, const QString &baseUrl)
@@ -418,6 +466,7 @@ QString AppController::startHermesLogin(const QString &providerId, const QString
     if (!hermesUrlAllowed(base))
         return QStringLiteral("ERROR: server URL must be https:// (or http:// on localhost/private LAN)");
     cleanupHermesLogin();
+    cleanupBrowserLogin();
     if (!setProviderBaseUrl(providerId, base))
         return QStringLiteral("ERROR: cannot save Hermes server URL");
     m_oauthBaseUrl = base;
@@ -471,6 +520,440 @@ QString AppController::startHermesLogin(const QString &providerId, const QString
         return QStringLiteral("ERROR: could not open the system browser");
     }
     return QStringLiteral("started");
+}
+
+void AppController::cleanupBrowserLogin()
+{
+    ++m_browserGeneration;
+    if (m_browserTimer) {
+        m_browserTimer->stop();
+        m_browserTimer->deleteLater();
+        m_browserTimer = nullptr;
+    }
+    if (m_browserServer) {
+        m_browserServer->close();
+        m_browserServer->deleteLater();
+        m_browserServer = nullptr;
+    }
+    m_browserPolling = false;
+    m_browserProviderId.clear();
+    m_browserMode.clear();
+    m_browserConsoleUrl.clear();
+    m_browserDeviceCode.clear();
+    m_browserExpiresAt = {};
+    m_browserVerifier.clear();
+    m_browserState.clear();
+    m_browserRedirectUri.clear();
+    m_browserTokenUrl.clear();
+}
+
+void AppController::failBrowserLogin(const QString &providerId, const QString &message)
+{
+    cleanupBrowserLogin();
+    emit loginFinished(false, providerId, message);
+}
+
+void AppController::finishBrowserLogin(const QString &providerId, const QString &message)
+{
+    cleanupBrowserLogin();
+    emit loginFinished(true, providerId, message);
+}
+
+QString AppController::providerConsoleUrl(const QString &providerId) const
+{
+    QString console;
+    const QJsonObject snap = QJsonDocument::fromJson(m_snapshotJson.toUtf8()).object();
+    for (const auto &pv : snap.value("settings").toObject().value("providers").toArray()) {
+        const QJsonObject p = pv.toObject();
+        if (p.value("id").toString() == providerId) {
+            console = p.value("options").toObject().value("consoleUrl").toString().trimmed();
+            break;
+        }
+    }
+    if (console.isEmpty())
+        console = QString::fromLocal8Bit(qgetenv("AIUM_OPENCODE_CONSOLE_URL")).trimmed();
+    if (console.isEmpty())
+        console = QStringLiteral("https://opencode.ai/console");
+    while (console.endsWith('/'))
+        console.chop(1);
+    return console;
+}
+
+void AppController::pollOpenCodeDevice(int generation, const QString &providerId)
+{
+    if (generation != m_browserGeneration || m_browserMode != QLatin1String("opencode"))
+        return;
+    if (m_browserPolling)
+        return;
+    if (!m_browserExpiresAt.isValid() || QDateTime::currentDateTimeUtc() >= m_browserExpiresAt) {
+        failBrowserLogin(providerId, QStringLiteral("OpenCode sign-in timed out"));
+        return;
+    }
+    if (!m_browserHttp)
+        m_browserHttp = std::make_unique<FormHttp>();
+    m_browserPolling = true;
+    const QString console = m_browserConsoleUrl;
+    m_browserHttp->postForm(
+        QUrl(console + QStringLiteral("/auth/device/token")),
+        {{QStringLiteral("grant_type"), QStringLiteral("urn:ietf:params:oauth:grant-type:device_code")},
+         {QStringLiteral("device_code"), m_browserDeviceCode},
+         {QStringLiteral("client_id"), QStringLiteral("opencode-cli")}},
+        15000, [this, generation, providerId](const HttpResponse &resp) {
+            if (generation != m_browserGeneration)
+                return;
+            m_browserPolling = false;
+            const QJsonObject o = resp.json.object();
+            const QString access = o.value(QStringLiteral("access_token")).toString().trimmed();
+            if (resp.status >= 200 && resp.status < 300 && !access.isEmpty()) {
+                const QString refresh = o.value(QStringLiteral("refresh_token")).toString().trimmed();
+                const bool expOk = o.value(QStringLiteral("expires_in")).isDouble();
+                const qint64 secs = qint64(o.value(QStringLiteral("expires_in")).toDouble());
+                QJsonObject tokenSet{
+                    {QStringLiteral("type"), QStringLiteral("oauth")},
+                    {QStringLiteral("access_token"), access},
+                    {QStringLiteral("refresh_token"), refresh},
+                };
+                if (expOk && secs > 0)
+                    tokenSet.insert(QStringLiteral("expires_at"),
+                                    double(QDateTime::currentMSecsSinceEpoch() + secs * 1000));
+                const QString org = o.value(QStringLiteral("org_id")).toString().trimmed();
+                if (!org.isEmpty())
+                    tokenSet.insert(QStringLiteral("org_id"), org);
+                const QString tokenJson = QString::fromUtf8(
+                    QJsonDocument(tokenSet).toJson(QJsonDocument::Compact));
+                const QString res = setSecret(providerId, tokenJson);
+                if (res == QLatin1String("OK") || res.startsWith(QLatin1String("OK"))
+                    || res == QLatin1String("stored") || res.startsWith(QLatin1String("stored"))) {
+                    if (m_useLocal && m_local) {
+                        QTimer::singleShot(0, this, [this, providerId]() {
+                            if (m_useLocal && m_local)
+                                m_local->refreshProvider(providerId, true);
+                        });
+                    } else {
+                        QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "refreshProvider");
+                        msg.setArguments({providerId});
+                        QDBusConnection::sessionBus().call(msg, QDBus::NoBlock);
+                    }
+                    refreshSetupInfo();
+                    QTimer::singleShot(1500, this, &AppController::reload);
+                    finishBrowserLogin(providerId, QStringLiteral("Signed in to OpenCode Go"));
+                } else {
+                    failBrowserLogin(providerId, QStringLiteral("Could not save OpenCode Go authorization"));
+                }
+                return;
+            }
+            const QString err = o.value(QStringLiteral("error")).toString();
+            if (err == QLatin1String("authorization_pending"))
+                return;
+            if (err == QLatin1String("slow_down")) {
+                if (m_browserTimer)
+                    m_browserTimer->setInterval(m_browserTimer->interval() + 5000);
+                return;
+            }
+            if (err == QLatin1String("access_denied")) {
+                failBrowserLogin(providerId, QStringLiteral("OpenCode sign-in was cancelled or denied"));
+                return;
+            }
+            if (err == QLatin1String("expired_token")) {
+                failBrowserLogin(providerId, QStringLiteral("OpenCode sign-in expired; try again"));
+                return;
+            }
+            if (err.isEmpty() && (resp.status == 0 || resp.status >= 500))
+                return; // transient network/server failure: keep polling until timeout
+            failBrowserLogin(providerId, err.isEmpty()
+                                             ? QStringLiteral("OpenCode sign-in failed (HTTP %1)").arg(resp.status)
+                                             : QStringLiteral("OpenCode sign-in failed: ") + err);
+        });
+}
+
+QString AppController::startBrowserLogin(const QString &providerId, const QString &providerType)
+{
+    if (providerId.trimmed().isEmpty())
+        return QStringLiteral("ERROR: missing provider id");
+    cleanupHermesLogin();
+    cleanupBrowserLogin();
+
+    if (providerType == QLatin1String("opencode-go")) {
+        const QString console = providerConsoleUrl(providerId);
+        const QUrl consoleUrl(console);
+        if (!consoleUrl.isValid() || consoleUrl.host().isEmpty()
+            || (consoleUrl.scheme() != QLatin1String("https")
+                && consoleUrl.scheme() != QLatin1String("http"))) {
+            cleanupBrowserLogin();
+            return QStringLiteral("ERROR: invalid OpenCode server URL");
+        }
+        if (!m_browserHttp)
+            m_browserHttp = std::make_unique<FormHttp>();
+        m_browserProviderId = providerId;
+        m_browserMode = QStringLiteral("opencode");
+        m_browserConsoleUrl = console;
+        const int gen = ++m_browserGeneration;
+        m_browserHttp->postForm(
+            QUrl(console + QStringLiteral("/auth/device/code")),
+            {{QStringLiteral("client_id"), QStringLiteral("opencode-cli")},
+             {QStringLiteral("supports_org_scope"), QStringLiteral("true")}},
+            15000, [this, gen, providerId](const HttpResponse &resp) {
+                if (gen != m_browserGeneration)
+                    return;
+                const QJsonObject o = resp.json.object();
+                const QString device = o.value(QStringLiteral("device_code")).toString();
+                QString uri = o.value(QStringLiteral("verification_uri_complete")).toString();
+                if (uri.isEmpty())
+                    uri = o.value(QStringLiteral("verification_uri")).toString();
+                if (!uri.isEmpty() && uri.startsWith('/')) {
+                    const QUrl consoleUrl(m_browserConsoleUrl);
+                    uri = consoleUrl.scheme() + QStringLiteral("://") + consoleUrl.host()
+                          + (consoleUrl.port() > 0 ? QStringLiteral(":%1").arg(consoleUrl.port()) : QString())
+                          + uri;
+                }
+                if (!resp.ok() || device.isEmpty() || uri.isEmpty()) {
+                    failBrowserLogin(providerId,
+                                     QStringLiteral("Could not start OpenCode sign-in (HTTP %1)").arg(resp.status));
+                    return;
+                }
+                m_browserDeviceCode = device;
+                int interval = o.value(QStringLiteral("interval")).toInt(5);
+                if (interval < 1)
+                    interval = 5;
+                int expires = o.value(QStringLiteral("expires_in")).toInt(900);
+                if (expires <= 0)
+                    expires = 900;
+                m_browserExpiresAt = QDateTime::currentDateTimeUtc().addSecs(expires);
+                if (qEnvironmentVariableIntValue("AIUM_OPENCODE_NO_BROWSER") != 1) {
+                    if (!QDesktopServices::openUrl(QUrl(uri))) {
+                        failBrowserLogin(providerId, QStringLiteral("ERROR: could not open the system browser"));
+                        return;
+                    }
+                }
+                m_browserTimer = new QTimer(this);
+                m_browserTimer->setSingleShot(false);
+                m_browserTimer->setInterval(interval * 1000);
+                connect(m_browserTimer, &QTimer::timeout, this, [this, gen, providerId]() {
+                    pollOpenCodeDevice(gen, providerId);
+                });
+                m_browserTimer->start();
+            });
+        return QStringLiteral("started");
+    }
+
+    if (providerType == QLatin1String("codex")) {
+        QString authBase = QString::fromLocal8Bit(qgetenv("AIUM_CODEX_AUTH_URL")).trimmed();
+        if (authBase.isEmpty())
+            authBase = QStringLiteral("https://auth.openai.com/oauth/authorize");
+        QString tokenUrl = QString::fromLocal8Bit(qgetenv("AIUM_CODEX_TOKEN_URL")).trimmed();
+        if (tokenUrl.isEmpty())
+            tokenUrl = QStringLiteral("https://auth.openai.com/oauth/token");
+        QString authFile = QString::fromLocal8Bit(qgetenv("AIUM_CODEX_AUTH_FILE")).trimmed();
+        if (authFile.isEmpty())
+            authFile = QStringLiteral("~/.codex/auth.json");
+        authFile = expandHomePath(authFile);
+        int port = qEnvironmentVariableIntValue("AIUM_CODEX_CALLBACK_PORT");
+        if (port <= 0 || port > 65535)
+            port = 1455;
+        if (!m_browserHttp)
+            m_browserHttp = std::make_unique<FormHttp>();
+
+        QByteArray verifierBytes(32, 0);
+        QByteArray stateBytes(24, 0);
+        QRandomGenerator::system()->generate(verifierBytes.begin(), verifierBytes.end());
+        QRandomGenerator::system()->generate(stateBytes.begin(), stateBytes.end());
+        const QString verifier = b64url(verifierBytes);
+        const QString state = b64url(stateBytes);
+        const QString challenge = b64url(
+            QCryptographicHash::hash(verifier.toLatin1(), QCryptographicHash::Sha256));
+        const QString redirectUri = QStringLiteral("http://localhost:%1/auth/callback").arg(port);
+
+        m_browserProviderId = providerId;
+        m_browserMode = QStringLiteral("codex");
+        m_browserVerifier = verifier;
+        m_browserState = state;
+        m_browserRedirectUri = redirectUri;
+        m_browserTokenUrl = tokenUrl;
+
+        m_browserServer = new QTcpServer(this);
+        if (!m_browserServer->listen(QHostAddress::LocalHost, quint16(port))) {
+            const QString err = QStringLiteral("ERROR: cannot start local sign-in listener on port %1").arg(port);
+            cleanupBrowserLogin();
+            return err;
+        }
+        const int gen = ++m_browserGeneration;
+        connect(m_browserServer, &QTcpServer::newConnection, this, [this, gen, providerId]() {
+            while (m_browserServer && gen == m_browserGeneration
+                   && m_browserServer->hasPendingConnections()) {
+                QTcpSocket *sock = m_browserServer->nextPendingConnection();
+                connect(sock, &QTcpSocket::readyRead, this, [this, gen, providerId, sock]() {
+                    QByteArray buf = sock->property("aium_buf").toByteArray();
+                    buf.append(sock->readAll());
+                    sock->setProperty("aium_buf", buf);
+                    if (!buf.contains("\r\n\r\n") && buf.size() < 8192)
+                        return;
+                    handleCodexCallback(gen, providerId, buf, sock);
+                });
+                connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+        QUrl authorize(authBase);
+        QUrlQuery q;
+        q.addQueryItem(QStringLiteral("response_type"), QStringLiteral("code"));
+        q.addQueryItem(QStringLiteral("client_id"), QStringLiteral("app_EMoamEEZ73f0CkXaXp7hrann"));
+        q.addQueryItem(QStringLiteral("redirect_uri"), redirectUri);
+        q.addQueryItem(QStringLiteral("scope"), QStringLiteral("openid profile email offline_access"));
+        q.addQueryItem(QStringLiteral("code_challenge"), challenge);
+        q.addQueryItem(QStringLiteral("code_challenge_method"), QStringLiteral("S256"));
+        q.addQueryItem(QStringLiteral("state"), state);
+        q.addQueryItem(QStringLiteral("id_token_add_organizations"), QStringLiteral("true"));
+        q.addQueryItem(QStringLiteral("codex_cli_simplified_flow"), QStringLiteral("true"));
+        q.addQueryItem(QStringLiteral("originator"), QStringLiteral("codex_cli_rs"));
+        authorize.setQuery(q);
+        m_browserTimer = new QTimer(this);
+        m_browserTimer->setSingleShot(true);
+        connect(m_browserTimer, &QTimer::timeout, this, [this, gen, providerId]() {
+            if (gen != m_browserGeneration)
+                return;
+            failBrowserLogin(providerId, QStringLiteral("Codex sign-in timed out"));
+        });
+        m_browserTimer->start(180000);
+        if (qEnvironmentVariableIntValue("AIUM_CODEX_NO_BROWSER") != 1) {
+            if (!QDesktopServices::openUrl(authorize)) {
+                cleanupBrowserLogin();
+                return QStringLiteral("ERROR: could not open the system browser");
+            }
+        }
+        return QStringLiteral("started");
+    }
+    return QStringLiteral("ERROR: no browser login for this provider");
+}
+
+void AppController::handleCodexCallback(int generation, const QString &providerId,
+                                        const QByteArray &requestData, QTcpSocket *sock)
+{
+    if (generation != m_browserGeneration) {
+        sock->close();
+        return;
+    }
+    const int firstLineEnd = requestData.indexOf("\r\n");
+    const QByteArray firstLine = firstLineEnd >= 0 ? requestData.left(firstLineEnd) : requestData;
+    const QList<QByteArray> parts = firstLine.split(' ');
+    const QString target = parts.size() >= 2 ? QString::fromUtf8(parts.at(1)) : QString();
+    const QUrl cbUrl(QStringLiteral("http://localhost") + target);
+    auto respond = [sock](const QByteArray &status, const QByteArray &html) {
+        sock->write("HTTP/1.1 " + status + "\r\nContent-Type: text/html; charset=utf-8\r\n"
+                    "Content-Length: " + QByteArray::number(html.size()) + "\r\nConnection: close\r\n\r\n" + html);
+        sock->disconnectFromHost();
+    };
+    if (cbUrl.path() != QLatin1String("/auth/callback")) {
+        respond("404 Not Found", "<html><body><p>Not found.</p></body></html>");
+        return;
+    }
+    const QUrlQuery query(cbUrl);
+    const QString state = query.queryItemValue(QStringLiteral("state"));
+    if (state != m_browserState) {
+        respond("400 Bad Request", "<html><body><p>Invalid sign-in state. Return to the app and try again.</p></body></html>");
+        return;
+    }
+    const QString error = query.queryItemValue(QStringLiteral("error"));
+    if (!error.isEmpty()) {
+        respond("200 OK", "<html><body><h3>AI Usage Monitor</h3><p>Sign-in was cancelled or rejected. You can close this tab.</p></body></html>");
+        sock->disconnectFromHost();
+        failBrowserLogin(providerId, QStringLiteral("Codex sign-in was cancelled or rejected"));
+        return;
+    }
+    const QString code = query.queryItemValue(QStringLiteral("code"));
+    if (code.isEmpty()) {
+        respond("400 Bad Request", "<html><body><p>Missing authorization code.</p></body></html>");
+        failBrowserLogin(providerId, QStringLiteral("Codex sign-in did not return an authorization code"));
+        return;
+    }
+    respond("200 OK", "<html><body><h3>AI Usage Monitor</h3><p>Sign-in complete. You can close this tab and return to the app.</p></body></html>");
+    if (m_browserServer) {
+        m_browserServer->close();
+        m_browserServer->deleteLater();
+        m_browserServer = nullptr;
+    }
+    if (m_browserTimer) {
+        m_browserTimer->stop();
+        m_browserTimer->deleteLater();
+        m_browserTimer = nullptr;
+    }
+    exchangeCodexCode(generation, providerId, code);
+}
+
+void AppController::exchangeCodexCode(int generation, const QString &providerId, const QString &code)
+{
+    if (!m_browserHttp)
+        m_browserHttp = std::make_unique<FormHttp>();
+    const QString tokenUrl = m_browserTokenUrl;
+    const QString redirectUri = m_browserRedirectUri;
+    const QString verifier = m_browserVerifier;
+    m_browserHttp->postForm(
+        QUrl(tokenUrl),
+        {{QStringLiteral("grant_type"), QStringLiteral("authorization_code")},
+         {QStringLiteral("code"), code},
+         {QStringLiteral("redirect_uri"), redirectUri},
+         {QStringLiteral("client_id"), QStringLiteral("app_EMoamEEZ73f0CkXaXp7hrann")},
+         {QStringLiteral("code_verifier"), verifier}},
+        15000, [this, generation, providerId](const HttpResponse &resp) {
+            if (generation != m_browserGeneration)
+                return;
+            const QJsonObject o = resp.json.object();
+            const QString access = o.value(QStringLiteral("access_token")).toString().trimmed();
+            if (!resp.ok() || access.isEmpty()) {
+                failBrowserLogin(providerId,
+                                 QStringLiteral("Codex sign-in token exchange failed (HTTP %1)").arg(resp.status));
+                return;
+            }
+            QString refresh = o.value(QStringLiteral("refresh_token")).toString().trimmed();
+            QString idToken = o.value(QStringLiteral("id_token")).toString().trimmed();
+            QString accountId = chatgptAccountIdFromIdToken(idToken);
+            if (accountId.isEmpty())
+                accountId = o.value(QStringLiteral("account_id")).toString().trimmed();
+            if (accountId.isEmpty())
+                accountId = o.value(QStringLiteral("tokens")).toObject()
+                                .value(QStringLiteral("account_id")).toString().trimmed();
+            QString authFile = QString::fromLocal8Bit(qgetenv("AIUM_CODEX_AUTH_FILE")).trimmed();
+            if (authFile.isEmpty())
+                authFile = QStringLiteral("~/.codex/auth.json");
+            authFile = expandHomePath(authFile);
+            QJsonObject root;
+            {
+                QFile f(authFile);
+                if (f.open(QIODevice::ReadOnly)) {
+                    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+                    if (doc.isObject())
+                        root = doc.object();
+                }
+            }
+            QJsonObject tokens = root.value(QStringLiteral("tokens")).toObject();
+            tokens.insert(QStringLiteral("access_token"), access);
+            if (!refresh.isEmpty())
+                tokens.insert(QStringLiteral("refresh_token"), refresh);
+            if (!idToken.isEmpty())
+                tokens.insert(QStringLiteral("id_token"), idToken);
+            if (!accountId.isEmpty())
+                tokens.insert(QStringLiteral("account_id"), accountId);
+            root.insert(QStringLiteral("tokens"), tokens);
+            if (root.value(QStringLiteral("auth_mode")).toString().trimmed().isEmpty())
+                root.insert(QStringLiteral("auth_mode"), QStringLiteral("chatgpt"));
+            root.insert(QStringLiteral("last_refresh"),
+                        QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+            if (!writeJsonFileAtomic600(authFile, root)) {
+                failBrowserLogin(providerId, QStringLiteral("Could not save Codex authorization"));
+                return;
+            }
+            if (m_useLocal && m_local) {
+                QTimer::singleShot(0, this, [this, providerId]() {
+                    if (m_useLocal && m_local)
+                        m_local->refreshProvider(providerId, true);
+                });
+            } else {
+                QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "refreshProvider");
+                msg.setArguments({providerId});
+                QDBusConnection::sessionBus().call(msg, QDBus::NoBlock);
+            }
+            refreshSetupInfo();
+            QTimer::singleShot(1500, this, &AppController::reload);
+            finishBrowserLogin(providerId, QStringLiteral("Signed in to ChatGPT / Codex"));
+        });
 }
 
 QString AppController::startCliLogin(const QString &providerType)

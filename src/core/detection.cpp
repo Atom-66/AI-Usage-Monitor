@@ -1,10 +1,13 @@
 #include "core/detection.h"
 
+#include <QAtomicInt>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -35,34 +38,36 @@ bool executableFile(const QString &path)
     return fi.exists() && fi.isFile() && fi.isExecutable();
 }
 
-QString readOpenCodeAuthJson(QString *source)
+// Extracts the safe bearer credential from an OpenCode credential value:
+//   API key: {"type":"key","key":"..."}
+//   OAuth:   {"type":"oauth","access":"...","refresh":"...","expires":<ms>}
+// Only the key / current access token is returned; refresh tokens are never
+// exposed by detection.
+QString parseOpenCodeCredential(const QJsonObject &entry)
 {
-    const QString path = dataHome() + "/opencode/auth.json";
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
-        return {};
-    const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
-    // Prefer the dedicated Go subscription entry, then the shared OpenCode entry.
-    for (const QString &keyName : {QStringLiteral("opencode-go"), QStringLiteral("opencode")}) {
-        const QJsonObject entry = obj.value(keyName).toObject();
-        const QString key = entry.value("key").toString().trimmed();
-        if (!key.isEmpty()) {
-            if (source)
-                *source = QStringLiteral("opencode-auth.json");
-            return key;
-        }
+    const QString type = entry.value(QStringLiteral("type")).toString();
+    if (type == QLatin1String("oauth") || entry.contains(QStringLiteral("access_token"))
+        || (type.isEmpty() && entry.contains(QStringLiteral("access")))) {
+        const QString access = entry.value(QStringLiteral("access")).toString().trimmed();
+        if (!access.isEmpty())
+            return access;
+        return entry.value(QStringLiteral("access_token")).toString().trimmed();
     }
-    return {};
+    const QString key = entry.value(QStringLiteral("key")).toString().trimmed();
+    if (!key.isEmpty())
+        return key;
+    return entry.value(QStringLiteral("access")).toString().trimmed();
 }
 
-QString readOpenCodeDb(QString *source)
+QVector<QString> readOpenCodeDb(QString *source)
 {
+    QVector<QString> result;
     const QString path = dataHome() + "/opencode/opencode.db";
     if (!QFileInfo::exists(path))
-        return {};
+        return result;
+    static QAtomicInt counter{0};
     const QString conn = QStringLiteral("aium_detect_opencode_%1")
-                             .arg(reinterpret_cast<quintptr>(&path));
-    QString result;
+                             .arg(counter.fetchAndAddRelaxed(1));
     {
         QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
         db.setDatabaseName(path);
@@ -70,18 +75,23 @@ QString readOpenCodeDb(QString *source)
         if (!db.open()) {
             db = QSqlDatabase();
             QSqlDatabase::removeDatabase(conn);
-            return {};
+            return result;
         }
         QSqlQuery q(db);
         if (q.exec(QStringLiteral(
-                "SELECT integration_id, value FROM credential "
+                "SELECT value FROM credential "
                 "WHERE active = 1 AND integration_id IN ('opencode-go','opencode') "
-                "ORDER BY CASE integration_id WHEN 'opencode-go' THEN 0 ELSE 1 END, time_updated DESC LIMIT 1"))) {
-            if (q.next()) {
-                const QJsonObject val = QJsonDocument::fromJson(q.value(1).toString().toUtf8()).object();
-                result = val.value("key").toString().trimmed();
-                if (!result.isEmpty() && source)
-                    *source = QStringLiteral("opencode.db");
+                "ORDER BY CASE integration_id WHEN 'opencode-go' THEN 0 ELSE 1 END, time_updated DESC"))) {
+            QSet<QString> seen;
+            while (q.next()) {
+                const QJsonObject val = QJsonDocument::fromJson(q.value(0).toString().toUtf8()).object();
+                const QString token = parseOpenCodeCredential(val);
+                if (!token.isEmpty() && !seen.contains(token)) {
+                    seen.insert(token);
+                    result.append(token);
+                    if (source)
+                        *source = QStringLiteral("opencode.db");
+                }
             }
         }
         db.close();
@@ -90,27 +100,61 @@ QString readOpenCodeDb(QString *source)
     return result;
 }
 
-QString opencodeKeyWithSource(QString *source)
+QVector<QString> readOpenCodeAuthJson(QString *source)
 {
-    QString src;
-    QString key = readOpenCodeAuthJson(&src);
-    if (key.isEmpty())
-        key = readOpenCodeDb(&src);
-    if (source)
-        *source = src;
-    return key;
+    QVector<QString> result;
+    const QString path = dataHome() + "/opencode/auth.json";
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return result;
+    const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
+    // Prefer the dedicated Go subscription entry, then the shared OpenCode entry.
+    for (const QString &keyName : {QStringLiteral("opencode-go"), QStringLiteral("opencode")}) {
+        const QJsonObject entry = obj.value(keyName).toObject();
+        const QString token = parseOpenCodeCredential(entry);
+        if (!token.isEmpty()) {
+            result.append(token);
+            if (source)
+                *source = QStringLiteral("opencode-auth.json");
+        }
+    }
+    return result;
 }
 } // namespace
 
+QVector<OpenCodeCredential> existingOpenCodeCandidates()
+{
+    QVector<OpenCodeCredential> out;
+    QSet<QString> seen;
+    auto add = [&](const QVector<QString> &values, const QString &source) {
+        for (const QString &v : values) {
+            if (v.isEmpty() || seen.contains(v))
+                continue;
+            seen.insert(v);
+            out.append(OpenCodeCredential{v, source});
+        }
+    };
+    // The live OpenCode v2 credential store must win over legacy auth.json:
+    // v2 no longer updates auth.json, so an old key there can be stale.
+    add(readOpenCodeDb(nullptr), QStringLiteral("opencode.db"));
+    add(readOpenCodeAuthJson(nullptr), QStringLiteral("opencode-auth.json"));
+    return out;
+}
+
 QString existingOpenCodeKey(QString *source)
 {
-    return opencodeKeyWithSource(source);
+    const QVector<OpenCodeCredential> candidates = existingOpenCodeCandidates();
+    if (candidates.isEmpty())
+        return {};
+    if (source)
+        *source = candidates.first().source;
+    return candidates.first().value;
 }
 
 QString existingOpenCodeSource()
 {
     QString source;
-    const QString key = opencodeKeyWithSource(&source);
+    const QString key = existingOpenCodeKey(&source);
     return key.isEmpty() ? QString() : source;
 }
 
@@ -186,10 +230,14 @@ QJsonObject detectAll()
                          {QStringLiteral("component"), QStringLiteral("antigravity-cli")}});
 
     QString openCodeSource;
-    const QString openCodeKey = opencodeKeyWithSource(&openCodeSource);
+    const QVector<OpenCodeCredential> openCodeCandidates = existingOpenCodeCandidates();
+    const QString openCodeKey = openCodeCandidates.isEmpty() ? QString() : openCodeCandidates.first().value;
+    if (!openCodeCandidates.isEmpty())
+        openCodeSource = openCodeCandidates.first().source;
     o.insert(QStringLiteral("opencode-go"),
              QJsonObject{{QStringLiteral("existingAuth"), !openCodeKey.isEmpty()},
                          {QStringLiteral("existingSource"), openCodeSource},
+                         {QStringLiteral("existingCandidates"), openCodeCandidates.size()},
                          {QStringLiteral("envPresent"), envPresent(QStringLiteral("OPENCODE_GO_API_KEY"))
                                                         || envPresent(QStringLiteral("OPENCODE_API_KEY"))}});
 

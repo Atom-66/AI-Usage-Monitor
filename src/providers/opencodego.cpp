@@ -1,16 +1,24 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
 #include "core/detection.h"
+#include "core/secretstore.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QAtomicInt>
 #include <QSqlError>
+#include <functional>
+#include <memory>
 
 namespace aium {
 
@@ -41,6 +49,94 @@ void closeDb(const QString &conn)
     }
     QSqlDatabase::removeDatabase(conn);
 }
+
+struct OCCred {
+    QString bearer;
+    QString refresh;
+    QString orgId;
+    qint64 expiresAtMs = 0;
+    bool oauth = false;
+    bool fromStore = false;
+    QString source;
+};
+
+// Accepts a plain API key or a token-set JSON object. Only the app-managed
+// token set ({"type":"oauth",...}) is refreshed and re-saved.
+OCCred parseOCCred(const QString &raw)
+{
+    OCCred c;
+    const QString t = raw.trimmed();
+    if (t.isEmpty())
+        return c;
+    if (t.startsWith('{')) {
+        QJsonParseError pe;
+        const QJsonDocument doc = QJsonDocument::fromJson(t.toUtf8(), &pe);
+        if (pe.error == QJsonParseError::NoError && doc.isObject()) {
+            const QJsonObject o = doc.object();
+            const QString type = o.value(QStringLiteral("type")).toString();
+            QString access = o.value(QStringLiteral("access_token")).toString().trimmed();
+            if (access.isEmpty())
+                access = o.value(QStringLiteral("access")).toString().trimmed();
+            if (type == QLatin1String("oauth") || !access.isEmpty()) {
+                c.bearer = access;
+                c.refresh = o.value(QStringLiteral("refresh_token")).toString().trimmed();
+                if (c.refresh.isEmpty())
+                    c.refresh = o.value(QStringLiteral("refresh")).toString().trimmed();
+                c.oauth = true;
+                double exp = 0;
+                if (o.contains(QStringLiteral("expires_at")))
+                    exp = o.value(QStringLiteral("expires_at")).toDouble();
+                else if (o.contains(QStringLiteral("expires")))
+                    exp = o.value(QStringLiteral("expires")).toDouble();
+                qint64 e = qint64(exp);
+                if (e > 0 && e < 100000000000LL)
+                    e *= 1000;
+                c.expiresAtMs = e;
+                c.orgId = o.value(QStringLiteral("org_id")).toString();
+                if (c.orgId.isEmpty())
+                    c.orgId = o.value(QStringLiteral("orgId")).toString();
+                return c;
+            }
+            const QString key = o.value(QStringLiteral("key")).toString().trimmed();
+            if (!key.isEmpty()) {
+                c.bearer = key;
+                return c;
+            }
+        }
+    }
+    c.bearer = t;
+    return c;
+}
+
+QString oauthTokenSetJson(const OCCred &c)
+{
+    QJsonObject o{
+        {QStringLiteral("type"), QStringLiteral("oauth")},
+        {QStringLiteral("access_token"), c.bearer},
+        {QStringLiteral("refresh_token"), c.refresh},
+    };
+    if (c.expiresAtMs > 0)
+        o.insert(QStringLiteral("expires_at"), double(c.expiresAtMs));
+    if (!c.orgId.isEmpty())
+        o.insert(QStringLiteral("org_id"), c.orgId);
+    return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+
+struct OCFetch {
+    ProviderSnapshot snap;
+    OpenCodeGoProvider::Done done;
+    QString consoleUrl;
+    QVector<OCCred> fallbacks;
+    int nextFallback = 0;
+    QSet<QString> tried;
+    bool refreshTried = false;
+    bool finished = false;
+    QString lastTechnical;
+    int lastStatus = 0;
+    std::function<void(const OCCred &, bool)> runUsage;
+    std::function<void()> tryFallback;
+    std::function<void(const OCCred &)> refreshAndRetry;
+};
 } // namespace
 
 QString OpenCodeGoProvider::existingSecret(QString *source) const
@@ -214,92 +310,67 @@ void OpenCodeGoProvider::finishWithLocal(ProviderSnapshot snap, Done done)
     done(snap);
 }
 
-void OpenCodeGoProvider::fetchUsage(const QString &token, bool triedFallback, ProviderSnapshot snap, Done done)
+void OpenCodeGoProvider::finishAuthFailure(ProviderSnapshot snap, Done done, const QString &technical,
+                                           int lastStatus)
 {
-    snap.source = QStringLiteral("Go usage API + local OpenCode statistics");
-    const QString base = optionString("baseUrl", "https://opencode.ai/zen/go/v1");
-    const QUrl url(base + "/usage");
-    const QList<QPair<QByteArray, QByteArray>> headers = {
-        {QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + token.toUtf8()},
-        {QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json")}};
-    m_http.get(url, headers, 12000,
-               [this, snap, base, token, triedFallback, done](const HttpResponse &resp) mutable {
-                   if (resp.status == 401 || resp.status == 403) {
-                       // If KWallet/key file contains a stale key, transparently try an existing
-                       // authorized OpenCode CLI credential (auth.json / opencode.db, read-only).
-                       if (!triedFallback) {
-                           QString source;
-                           const QString alt = existingSecret(&source);
-                           if (!alt.isEmpty() && alt != token) {
-                               ProviderSnapshot retry = baseSnapshot();
-                               retry.details.append(QStringLiteral("Using existing OpenCode CLI authorization (%1) because the configured key was rejected")
-                                                        .arg(source));
-                               fetchUsage(alt, true, retry, done);
-                               return;
-                           }
-                       }
-                       snap.authStatus = resp.status == 401 ? "unauthorized" : "expired";
-                       snap.connection = "error";
-                       snap.error = resp.status == 401
-                                        ? QStringLiteral("OpenCode Go rejected the API key (HTTP 401)")
-                                        : QStringLiteral("OpenCode Go key has no subscription entitlement (HTTP 403)");
-                       snap.confidence = "unavailable";
-                       finishWithLocal(snap, done);
-                       return;
-                   }
-                   if (!resp.ok()) {
-                       snap.authStatus = "unknown";
-                       snap.connection = "error";
-                       snap.error = resp.error.isEmpty()
-                                        ? QStringLiteral("OpenCode Go usage request failed (HTTP %1)").arg(resp.status)
-                                        : resp.error;
-                       snap.confidence = "unavailable";
-                       finishWithLocal(snap, done);
-                       return;
-                   }
-                   QString err;
-                   if (!parseUsage(resp.json, snap.limits, err)) {
-                       snap.connection = "degraded";
-                       snap.error = QStringLiteral("Could not parse OpenCode Go usage: %1").arg(err);
-                       snap.confidence = "unavailable";
-                       finishWithLocal(snap, done);
-                       return;
-                   }
-                   snap.authStatus = "authorized";
-                   snap.connection = "online";
-                   snap.confidence = "live";
-                   snap.plan = optionString("planName");
-                   if (snap.plan.isEmpty())
-                       snap.plan = "OpenCode Go";
-                   const QString modelsUrl = base + "/models";
-                   const QList<QPair<QByteArray, QByteArray>> modelHeaders = {
-                       {QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + token.toUtf8()},
-                       {QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json")}};
-                   m_http.get(QUrl(modelsUrl), modelHeaders, 12000,
-                              [this, snap, done](const HttpResponse &mresp) mutable {
-                                  if (mresp.ok() && mresp.json.isObject()) {
-                                      QStringList ids;
-                                      for (const auto &v : mresp.json.object().value("data").toArray()) {
-                                          const QString id = v.toObject().value("id").toString();
-                                          if (!id.isEmpty())
-                                              ids.append(id);
-                                      }
-                                      if (!ids.isEmpty()) {
-                                          snap.details.append(QStringLiteral("Available models: ") + ids.join(", "));
-                                          snap.extras.insert("availableModels", ids.size());
-                                      }
-                                  }
-                                  finishWithLocal(snap, done);
-                              });
-               });
+    snap.authStatus = lastStatus == 403 ? QStringLiteral("expired") : QStringLiteral("unauthorized");
+    snap.connection = "error";
+    snap.error = QStringLiteral("OpenCode Go authorization failed. Sign in again.");
+    snap.confidence = "unavailable";
+    markUnavailable(snap, "usage",
+                    technical.isEmpty() ? QStringLiteral("OpenCode Go usage request was rejected")
+                                        : technical);
+    finishWithLocal(snap, done);
 }
 
 void OpenCodeGoProvider::fetch(Done done)
 {
     ProviderSnapshot snap = baseSnapshot();
-    snap.source = "Go usage API + local OpenCode statistics";
-    const QString token = resolveSecret();
-    if (token.isEmpty()) {
+    snap.source = QStringLiteral("Go usage API + local OpenCode statistics");
+
+    // Resolve the configured credential and remember its origin.
+    QString raw;
+    QString sourceDesc;
+    bool fromStore = false;
+    for (const char *env : {"OPENCODE_GO_API_KEY", "OPENCODE_API_KEY"}) {
+        const QString v = qEnvironmentVariable(env).trimmed();
+        if (!v.isEmpty()) {
+            raw = v;
+            sourceDesc = QStringLiteral("env:") + QString::fromLatin1(env);
+            break;
+        }
+    }
+    if (raw.isEmpty()) {
+        const QString store = secretValue(m_config.secretKey).trimmed();
+        if (!store.isEmpty()) {
+            raw = store;
+            sourceDesc = QStringLiteral("secret-store");
+            fromStore = true;
+        }
+    }
+    if (raw.isEmpty()) {
+        const QString keyFile = expandPath(optionString(QStringLiteral("keyFile")));
+        QFileInfo fi(keyFile);
+        if (!keyFile.isEmpty() && fi.exists() && fi.size() <= 8192) {
+            QFile f(keyFile);
+            if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                const QString v = QString::fromUtf8(f.readAll()).trimmed();
+                if (!v.isEmpty()) {
+                    raw = v;
+                    sourceDesc = QStringLiteral("key-file");
+                }
+            }
+        }
+    }
+    if (raw.isEmpty()) {
+        const QVector<Detection::OpenCodeCredential> candidates = Detection::existingOpenCodeCandidates();
+        if (!candidates.isEmpty()) {
+            raw = candidates.first().value;
+            sourceDesc = QStringLiteral("opencode-cli:") + candidates.first().source;
+        }
+    }
+
+    if (raw.isEmpty()) {
         snap.authStatus = "missing_key";
         snap.connection = "not_configured";
         snap.error = "OpenCode Go API key not configured";
@@ -308,7 +379,196 @@ void OpenCodeGoProvider::fetch(Done done)
         finishWithLocal(snap, done);
         return;
     }
-    fetchUsage(token, false, snap, done);
+
+    OCCred primary = parseOCCred(raw);
+    primary.fromStore = fromStore;
+    primary.source = sourceDesc;
+    if (primary.bearer.isEmpty()) {
+        finishAuthFailure(snap, done, QStringLiteral("stored OpenCode Go credential is empty or malformed"),
+                          401);
+        return;
+    }
+
+    auto st = std::make_shared<OCFetch>();
+    st->snap = snap;
+    st->done = done;
+    QString console = optionString(QStringLiteral("consoleUrl"), QStringLiteral("https://opencode.ai/console")).trimmed();
+    while (console.endsWith('/'))
+        console.chop(1);
+    if (console.isEmpty())
+        console = QStringLiteral("https://opencode.ai/console");
+    st->consoleUrl = console;
+
+    QSet<QString> seen;
+    seen.insert(primary.bearer);
+    for (const auto &cand : Detection::existingOpenCodeCandidates()) {
+        const OCCred c = parseOCCred(cand.value);
+        if (c.bearer.isEmpty() || seen.contains(c.bearer))
+            continue;
+        seen.insert(c.bearer);
+        OCCred fallback = c;
+        fallback.source = cand.source;
+        fallback.fromStore = false;
+        st->fallbacks.append(fallback);
+    }
+
+    const std::weak_ptr<OCFetch> wp = st;
+
+    st->tryFallback = [this, wp]() {
+        auto st = wp.lock();
+        if (!st || st->finished)
+            return;
+        while (st->nextFallback < st->fallbacks.size()) {
+            const OCCred c = st->fallbacks.at(st->nextFallback++);
+            if (c.bearer.isEmpty() || st->tried.contains(c.bearer))
+                continue;
+            st->snap.details.append(
+                QStringLiteral("Trying existing OpenCode CLI authorization (%1)").arg(c.source));
+            st->runUsage(c, false);
+            return;
+        }
+        st->finished = true;
+        const QString technical = st->lastTechnical.isEmpty()
+                                      ? QStringLiteral("all OpenCode Go credentials were rejected")
+                                      : st->lastTechnical;
+        finishAuthFailure(st->snap, st->done, technical, st->lastStatus);
+    };
+
+    st->runUsage = [this, wp](const OCCred &cred, bool primaryAttempt) {
+        auto st = wp.lock();
+        if (!st || st->finished)
+            return;
+        st->tried.insert(cred.bearer);
+        const QString base = optionString("baseUrl", "https://opencode.ai/zen/go/v1");
+        const QString bearer = cred.bearer;
+        const QList<QPair<QByteArray, QByteArray>> headers = {
+            {QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + bearer.toUtf8()},
+            {QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json")}};
+        m_http.get(QUrl(base + "/usage"), headers, 12000,
+                   [this, st, cred, primaryAttempt, base, bearer](const HttpResponse &resp) {
+                       if (st->finished)
+                           return;
+                       if (resp.status == 401 || resp.status == 403) {
+                           st->lastStatus = resp.status;
+                           st->lastTechnical = QStringLiteral("usage request rejected (HTTP %1)").arg(resp.status);
+                           if (primaryAttempt && !st->refreshTried && cred.oauth && !cred.refresh.isEmpty()) {
+                               st->refreshTried = true;
+                               st->refreshAndRetry(cred);
+                               return;
+                           }
+                           st->tryFallback();
+                           return;
+                       }
+                       if (!resp.ok()) {
+                           st->finished = true;
+                           st->snap.authStatus = "unknown";
+                           st->snap.connection = "error";
+                           st->snap.error = resp.error.isEmpty()
+                                                ? QStringLiteral("OpenCode Go usage request failed (HTTP %1)").arg(resp.status)
+                                                : resp.error;
+                           st->snap.confidence = "unavailable";
+                           finishWithLocal(st->snap, st->done);
+                           return;
+                       }
+                       QString err;
+                       if (!parseUsage(resp.json, st->snap.limits, err)) {
+                           st->finished = true;
+                           st->snap.connection = "degraded";
+                           st->snap.error = QStringLiteral("Could not parse OpenCode Go usage: %1").arg(err);
+                           st->snap.confidence = "unavailable";
+                           finishWithLocal(st->snap, st->done);
+                           return;
+                       }
+                       st->snap.authStatus = "authorized";
+                       st->snap.connection = "online";
+                       st->snap.confidence = "live";
+                       st->snap.plan = optionString("planName");
+                       if (st->snap.plan.isEmpty())
+                           st->snap.plan = "OpenCode Go";
+                       const QList<QPair<QByteArray, QByteArray>> modelHeaders = {
+                           {QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + bearer.toUtf8()},
+                           {QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json")}};
+                       m_http.get(QUrl(base + "/models"), modelHeaders, 12000,
+                                  [this, st](const HttpResponse &mresp) {
+                                      if (st->finished)
+                                          return;
+                                      if (mresp.ok() && mresp.json.isObject()) {
+                                          QStringList ids;
+                                          for (const auto &v : mresp.json.object().value("data").toArray()) {
+                                              const QString id = v.toObject().value("id").toString();
+                                              if (!id.isEmpty())
+                                                  ids.append(id);
+                                          }
+                                          if (!ids.isEmpty()) {
+                                              st->snap.details.append(QStringLiteral("Available models: ") + ids.join(", "));
+                                              st->snap.extras.insert("availableModels", ids.size());
+                                          }
+                                      }
+                                      st->finished = true;
+                                      finishWithLocal(st->snap, st->done);
+                                  });
+                   });
+    };
+
+    st->refreshAndRetry = [this, wp](const OCCred &cred) {
+        auto st = wp.lock();
+        if (!st || st->finished)
+            return;
+        const QString console = st->consoleUrl;
+        const QList<QPair<QString, QString>> fields = {
+            {QStringLiteral("grant_type"), QStringLiteral("refresh_token")},
+            {QStringLiteral("refresh_token"), cred.refresh},
+            {QStringLiteral("client_id"), QStringLiteral("opencode-cli")},
+        };
+        m_form.postForm(QUrl(console + QStringLiteral("/auth/device/token")), fields, 15000,
+                        [this, st, cred](const HttpResponse &resp) {
+                            if (st->finished)
+                                return;
+                            const QJsonObject o = resp.json.object();
+                            const QString access = o.value(QStringLiteral("access_token")).toString().trimmed();
+                            if (!resp.ok() || access.isEmpty()) {
+                                QString reason = o.value(QStringLiteral("error")).toString();
+                                if (reason.isEmpty())
+                                    reason = QStringLiteral("HTTP %1").arg(resp.status);
+                                st->lastTechnical = QStringLiteral("OAuth token refresh failed (%1)").arg(reason);
+                                st->tryFallback();
+                                return;
+                            }
+                            OCCred fresh = cred;
+                            fresh.bearer = access;
+                            const QString newRefresh = o.value(QStringLiteral("refresh_token")).toString().trimmed();
+                            if (!newRefresh.isEmpty())
+                                fresh.refresh = newRefresh;
+                            const bool expOk = o.value(QStringLiteral("expires_in")).isDouble();
+                            const qint64 secs = qint64(o.value(QStringLiteral("expires_in")).toDouble());
+                            if (expOk && secs > 0)
+                                fresh.expiresAtMs = QDateTime::currentMSecsSinceEpoch() + secs * 1000;
+                            else if (o.contains(QStringLiteral("expires_at")))
+                                fresh.expiresAtMs = qint64(o.value(QStringLiteral("expires_at")).toDouble());
+                            else
+                                fresh.expiresAtMs = 0;
+                            const QString newOrg = o.value(QStringLiteral("org_id")).toString();
+                            if (!newOrg.isEmpty())
+                                fresh.orgId = newOrg;
+                            if (fresh.fromStore && m_secrets) {
+                                QString serr;
+                                if (!m_secrets->set(m_config.secretKey, oauthTokenSetJson(fresh), &serr))
+                                    st->snap.details.append(
+                                        QStringLiteral("Refreshed OpenCode Go token could not be saved to the secret store"));
+                            }
+                            st->runUsage(fresh, false);
+                        });
+    };
+
+    // Proactive refresh when the app-managed OAuth token is at/near expiry.
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (primary.oauth && !primary.refresh.isEmpty() && primary.expiresAtMs > 0
+        && primary.expiresAtMs <= nowMs + 300000) {
+        st->refreshTried = true;
+        st->refreshAndRetry(primary);
+    } else {
+        st->runUsage(primary, true);
+    }
 }
 
 } // namespace aium

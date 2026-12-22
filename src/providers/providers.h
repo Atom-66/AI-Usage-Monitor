@@ -3,9 +3,67 @@
 #include "core/provider.h"
 #include "core/httpclient.h"
 
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QProcess>
+#include <QTimer>
+#include <QUrl>
+#include <memory>
 
 namespace aium {
+
+// Small form-urlencoded POST helper (OAuth token/device endpoints). Kept in
+// this header so providers and the app controller share one implementation
+// without touching the JSON-only HttpClient.
+class FormHttp {
+public:
+    using Callback = std::function<void(const HttpResponse &)>;
+
+    void postForm(const QUrl &url, const QList<QPair<QString, QString>> &fields,
+                  int timeoutMs, Callback cb)
+    {
+        QNetworkRequest req(url);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/0.1"));
+        req.setHeader(QNetworkRequest::ContentTypeHeader,
+                      QStringLiteral("application/x-www-form-urlencoded"));
+        req.setRawHeader("Accept", "application/json");
+        QByteArray body;
+        for (const auto &f : fields) {
+            if (!body.isEmpty())
+                body.append('&');
+            body.append(QUrl::toPercentEncoding(f.first));
+            body.append('=');
+            body.append(QUrl::toPercentEncoding(f.second));
+        }
+        QNetworkReply *reply = m_nam.post(req, body);
+        QTimer *timer = new QTimer(reply);
+        timer->setSingleShot(true);
+        QObject::connect(timer, &QTimer::timeout, reply, [reply]() {
+            if (reply->isRunning())
+                reply->abort();
+        });
+        timer->start(timeoutMs);
+        QObject::connect(reply, &QNetworkReply::finished, &m_nam, [this, reply, cb, timer]() {
+            timer->stop();
+            HttpResponse resp;
+            resp.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            resp.contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString();
+            resp.body = reply->readAll();
+            if (reply->error() != QNetworkReply::NoError && resp.status == 0)
+                resp.error = reply->errorString();
+            resp.json = QJsonDocument::fromJson(resp.body);
+            reply->deleteLater();
+            if (cb)
+                cb(resp);
+        });
+    }
+
+private:
+    QNetworkAccessManager m_nam;
+};
 
 class OpenCodeGoProvider : public Provider {
     Q_OBJECT
@@ -23,10 +81,12 @@ public:
     QString existingSecret(QString *source = nullptr) const override;
 
 private:
-    void fetchUsage(const QString &token, bool triedFallback, ProviderSnapshot snap, Done done);
     void finishWithLocal(ProviderSnapshot snap, Done done);
+    void finishAuthFailure(ProviderSnapshot snap, Done done, const QString &technical,
+                           int lastStatus);
     void readLocalStats(ProviderSnapshot &snap) const;
     HttpClient m_http;
+    FormHttp m_form;
 };
 
 class OpenRouterProvider : public Provider {
@@ -115,6 +175,8 @@ public:
 
 private:
     HttpClient m_http;
+    FormHttp m_form;
+    std::shared_ptr<void> m_fetchState;
 };
 
 class ClaudeCodeProvider : public Provider {

@@ -14,6 +14,8 @@ class QTcpServer;
 
 namespace aium {
 
+class FormHttp;
+
 class AppController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString snapshotJson READ snapshotJson NOTIFY snapshotChanged)
@@ -59,6 +61,7 @@ public:
     Q_INVOKABLE QString installComponent(const QString &component);
     Q_INVOKABLE QString startCliLogin(const QString &providerType);
     Q_INVOKABLE QString startHermesLogin(const QString &providerId, const QString &baseUrl);
+    Q_INVOKABLE QString startBrowserLogin(const QString &providerId, const QString &providerType);
     Q_INVOKABLE QString setSecret(const QString &providerId, const QString &secret);
     Q_INVOKABLE QString clearSecret(const QString &providerId);
     Q_INVOKABLE QString history(int days);
@@ -76,6 +79,7 @@ signals:
     void setupInfoChanged();
     void componentInstallFinished(bool success, const QString &message);
     void hermesLoginFinished(bool success, const QString &message);
+    void loginFinished(bool success, const QString &providerId, const QString &message);
 
 private slots:
     void onSnapshotChanged();
@@ -93,6 +97,14 @@ private:
     void failHermesLogin(const QString &message);
     void handleHermesCallback(const QByteArray &requestData);
     void exchangeHermesCode(const QString &code);
+    void cleanupBrowserLogin();
+    void failBrowserLogin(const QString &providerId, const QString &message);
+    void finishBrowserLogin(const QString &providerId, const QString &message);
+    QString providerConsoleUrl(const QString &providerId) const;
+    void pollOpenCodeDevice(int generation, const QString &providerId);
+    void exchangeCodexCode(int generation, const QString &providerId, const QString &code);
+    void handleCodexCallback(int generation, const QString &providerId, const QByteArray &requestData,
+                             QTcpSocket *sock);
     QString currentSettingsLanguage() const;
 
     QString m_snapshotJson;
@@ -112,6 +124,20 @@ private:
     QString m_oauthProviderId;
     QString m_oauthVerifier;
     QString m_oauthState;
+    std::unique_ptr<FormHttp> m_browserHttp;
+    QTimer *m_browserTimer = nullptr;
+    QTcpServer *m_browserServer = nullptr;
+    int m_browserGeneration = 0;
+    bool m_browserPolling = false;
+    QString m_browserProviderId;
+    QString m_browserMode;
+    QString m_browserConsoleUrl;
+    QString m_browserDeviceCode;
+    QDateTime m_browserExpiresAt;
+    QString m_browserVerifier;
+    QString m_browserState;
+    QString m_browserRedirectUri;
+    QString m_browserTokenUrl;
     QMenu *m_menu = nullptr;
 };
 
