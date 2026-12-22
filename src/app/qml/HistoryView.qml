@@ -5,6 +5,7 @@ import "helpers.js" as H
 
 Rectangle {
     id: root
+    property var scrollItem: histScroll.contentItem
     color: theme.bg
     property var theme
     property var strings
@@ -39,15 +40,23 @@ Rectangle {
         spacing: 0
         ScrollView {
         id: histScroll
+                    focus: visible
+        activeFocusOnTab: true
+        Keys.onPressed: function(event) {
+            if (H.handleScrollKeys(event, histScroll.contentItem)) event.accepted = true
+        }
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
         contentWidth: availableWidth
+        contentHeight: histContent.height
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
 
         Item {
+            id: histContent
             width: histScroll.availableWidth
-            height: innerPaddedCol.implicitHeight + 44
+            height: innerPaddedCol.implicitHeight + 28
             ColumnLayout {
                 id: innerPaddedCol
                 x: 12

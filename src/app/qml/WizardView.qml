@@ -5,6 +5,7 @@ import "helpers.js" as H
 
 Rectangle {
     id: root
+    property var scrollItem: wizardScroll.contentItem
     color: theme.bg
     property var theme
     property var strings
@@ -17,6 +18,9 @@ Rectangle {
     property bool hermesLoginBusy: false
     property string hermesLoginMessage: ""
     property string cliLoginMessage: ""
+    property bool loginBusy: false
+    property string loginMessage: ""
+    property string loginProviderId: ""
     property bool firstRun: false
     property int step: 0
     property var draft: ({ providers: [] })
@@ -34,6 +38,7 @@ Rectangle {
     signal useExistingAuth(string providerId)
     signal installComponent(string component)
     signal loginProvider(string providerType)
+    signal browserLoginRequested(string providerId, string providerType)
     signal hermesBrowserLogin(string providerId, string baseUrl)
     signal refreshSetupInfo()
     signal finishedSetup()
@@ -312,6 +317,8 @@ Rectangle {
                             color: root.step === modelData[1] ? root.theme.accent : root.theme.cardAlt
                             Label {
                                 anchors.centerIn: parent
+                                width: Math.max(0, parent.width - 8)
+                                horizontalAlignment: Text.AlignHCenter
                                 text: H.t(root.strings, modelData[0])
                                 color: root.step === modelData[1] ? "#ffffff" : root.theme.muted
                                 font.pixelSize: 9; font.bold: root.step === modelData[1]
@@ -325,18 +332,26 @@ Rectangle {
 
         ScrollView {
             id: wizardScroll
+                    focus: visible
+            activeFocusOnTab: true
+            Keys.onPressed: function(event) {
+                if (H.handleScrollKeys(event, wizardScroll.contentItem)) event.accepted = true
+            }
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             contentWidth: availableWidth
+            contentHeight: wizardContent.height
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
             Item {
-                width: wizardScroll.availableWidth - 24
-                height: wizardCol.implicitHeight + 36
+                id: wizardContent
+                width: wizardScroll.availableWidth
+                height: wizardCol.implicitHeight + 28
                 ColumnLayout {
                     id: wizardCol
                     x: 12; y: 10
-                    width: parent.width
+                    width: parent.width - 24
                     spacing: 10
 
                     // Step 0: choose services
@@ -523,18 +538,38 @@ Rectangle {
                                         text: H.t(root.strings, "wizardUseExistingHint")
                                         color: root.theme.accent; font.pixelSize: 10
                                     }
-                                    RowLayout {
+                                    Flow {
+                                        Layout.fillWidth: true
                                         spacing: 6
                                         PrimaryButton {
                                             theme: root.theme
+                                            text: root.loginBusy && root.loginProviderId === accountCard.provId
+                                                  ? H.t(root.strings, "browserLoginWaiting")
+                                                  : H.t(root.strings, "browserLogin")
+                                            enabled: !root.loginBusy
+                                            onClicked: {
+                                                root.browserLoginRequested(accountCard.provId, "opencode-go");
+                                            }
+                                        }
+                                        PrimaryButton {
+                                            theme: root.theme
+                                            visible: accountCard.det.existingAuth === true
                                             text: H.t(root.strings, "wizardUseExisting")
+                                            enabled: !root.loginBusy
                                             onClicked: root.useExisting(accountCard.provId)
                                         }
                                         Button {
                                             text: H.t(root.strings, "testConnection")
                                             flat: true
+                                            enabled: !root.loginBusy
                                             onClicked: root.testAccount(accountCard.provId)
                                         }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        visible: root.loginProviderId === accountCard.provId && root.loginMessage.length > 0
+                                        text: root.loginProviderId === accountCard.provId ? root.loginMessage : ""
+                                        color: root.theme.accent; font.pixelSize: 9
                                     }
                                 }
 
@@ -568,7 +603,8 @@ Rectangle {
                                         echoMode: TextInput.Password
                                         placeholderText: H.t(root.strings, "wizardTokenHint")
                                     }
-                                    RowLayout {
+                                    Flow {
+                                        Layout.fillWidth: true
                                         spacing: 6
                                         PrimaryButton {
                                             theme: root.theme
@@ -615,16 +651,24 @@ Rectangle {
                                         color: accountCard.det.authFound === true ? root.theme.accent : root.theme.muted
                                         font.pixelSize: 10
                                     }
-                                    RowLayout {
+                                    Flow {
+                                        Layout.fillWidth: true
                                         spacing: 6
-                                        Button {
+                                        PrimaryButton {
+                                            theme: root.theme
                                             visible: accountCard.ptype === "codex"
-                                            text: H.t(root.strings, "wizardRunLogin")
-                                            onClicked: root.loginProvider("codex")
+                                            text: root.loginBusy && root.loginProviderId === accountCard.provId
+                                                  ? H.t(root.strings, "browserLoginWaiting")
+                                                  : H.t(root.strings, "browserLogin")
+                                            enabled: !root.loginBusy
+                                            onClicked: {
+                                                root.browserLoginRequested(accountCard.provId, "codex");
+                                            }
                                         }
                                         Button {
                                             text: H.t(root.strings, "testConnection")
                                             highlighted: accountCard.det.authFound === true
+                                            enabled: !root.loginBusy
                                             onClicked: root.testAccount(accountCard.provId)
                                         }
                                         Button {
@@ -632,6 +676,19 @@ Rectangle {
                                             flat: true
                                             onClicked: root.refreshSetupInfo()
                                         }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        visible: accountCard.ptype === "codex"
+                                                 && root.loginProviderId === accountCard.provId && root.loginMessage.length > 0
+                                        text: root.loginProviderId === accountCard.provId ? root.loginMessage : ""
+                                        color: root.theme.accent; font.pixelSize: 9
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        visible: accountCard.ptype === "codex"
+                                        text: H.t(root.strings, "browserLoginHint")
+                                        color: root.theme.muted; font.pixelSize: 9
                                     }
                                 }
 
@@ -645,7 +702,8 @@ Rectangle {
                                         echoMode: TextInput.Password
                                         placeholderText: H.t(root.strings, "wizardApiKey")
                                     }
-                                    RowLayout {
+                                    Flow {
+                                        Layout.fillWidth: true
                                         spacing: 6
                                         PrimaryButton {
                                             theme: root.theme
@@ -677,16 +735,19 @@ Rectangle {
                                         echoMode: TextInput.Password
                                         placeholderText: H.t(root.strings, "wizardApiKey")
                                     }
-                                    RowLayout {
+                                    Flow {
+                                        Layout.fillWidth: true
                                         spacing: 6
                                         Button {
                                             text: H.t(root.strings, "wizardSaveAndTest")
                                             highlighted: accountCard.det.existingAuth !== true
+                                            enabled: !root.loginBusy
                                             onClicked: root.connectWithKey(accountCard.provId, opencodeKeyField.text, true)
                                         }
                                         Button {
                                             text: H.t(root.strings, "testConnection")
                                             flat: true
+                                            enabled: !root.loginBusy
                                             onClicked: root.testAccount(accountCard.provId)
                                         }
                                         Button {
@@ -695,6 +756,11 @@ Rectangle {
                                             font.pixelSize: 10
                                             onClicked: Qt.openUrlExternally(root.linkUrl(accountCard.ptype))
                                         }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        text: H.t(root.strings, "browserLoginHint")
+                                        color: root.theme.muted; font.pixelSize: 9
                                     }
                                 }
 

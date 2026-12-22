@@ -15,7 +15,7 @@
   "showingRemaining": "Showing remaining limits",
   "showingUsed": "Showing used limits",
   "showUsed": "Show used",
-  "showRemaining": "Show remaining",
+  "showRemaining": "Show remaining limit",
   "noProviders": "No providers enabled. Add one in Settings.",
   "perYear": "/year",
   "perMonth": "/month",
@@ -324,5 +324,16 @@
   "addButton": "Add",
   "refreshing": "Refreshing…",
   "showingLimitsShort": "Limits:",
-  "costThisMonth": "Cost this month"
+  "costThisMonth": "Cost this month",
+  "browserLogin": "Sign in with browser",
+  "browserLoginAgain": "Sign in again",
+  "browserLoginWaiting": "Waiting for browser sign-in…",
+  "browserLoginHint": "Opens your default browser. No token copying or terminal commands are needed.",
+  "browserLoginSuccess": "Signed in successfully.",
+  "browserLoginFailed": "Sign-in failed",
+  "authRemediateHint": "Use the button below to sign in again or configure this provider.",
+  "configureAction": "Configure",
+  "localStatistics": "Local CLI statistics",
+  "localStatsNotice": "Informational local CLI token statistics; these are not current subscription limit usage.",
+  "now": "now"
 }

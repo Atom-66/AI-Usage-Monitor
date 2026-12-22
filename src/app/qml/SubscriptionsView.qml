@@ -5,6 +5,7 @@ import "helpers.js" as H
 
 Rectangle {
     id: root
+    property var scrollItem: subsScroll.contentItem
     color: theme.bg
     property var theme
     property var strings
@@ -56,16 +57,24 @@ Rectangle {
         root.updateProvider(root.editProviderId, { manualSubscription: ms });
     }
 
-    ScrollView {
+        ScrollView {
             id: subsScroll
+                    focus: visible
+            activeFocusOnTab: true
+            Keys.onPressed: function(event) {
+                if (H.handleScrollKeys(event, subsScroll.contentItem)) event.accepted = true
+            }
         anchors.fill: parent
         clip: true
         contentWidth: availableWidth
+        contentHeight: subsContent.height
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
 
         Item {
+            id: subsContent
             width: subsScroll.availableWidth
-            height: innerPaddedCol.implicitHeight + 12 + 36
+            height: innerPaddedCol.implicitHeight + 24
             ColumnLayout {
                 id: innerPaddedCol
                 anchors.left: parent.left
@@ -95,7 +104,13 @@ Rectangle {
                             anchors.fill: parent; anchors.margins: 8; spacing: 3
                             RowLayout {
                                 Layout.fillWidth: true
-                                Label { text: modelData.providerName; color: root.theme.text; font.bold: true; font.pixelSize: 13; Layout.fillWidth: true }
+                                spacing: 6
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: modelData.subscription.name || modelData.providerName
+                                    color: root.theme.text; font.bold: true; font.pixelSize: 13
+                                }
                                 Rectangle {
                                     radius: 4; color: root.theme.cardAlt; border.color: root.theme.border
                                     implicitWidth: subBadge.implicitWidth + 8; implicitHeight: subBadge.implicitHeight + 3
@@ -110,8 +125,10 @@ Rectangle {
                             }
                             Label {
                                 visible: !!modelData.subscription.name && modelData.subscription.name !== modelData.providerName
-                                text: H.t(root.strings, "planLabel") + ": " + (modelData.subscription.name || "")
-                                color: root.theme.text; font.pixelSize: 12
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                text: modelData.providerName
+                                color: root.theme.muted; font.pixelSize: 10
                             }
                             Label {
                                 visible: modelData.subscription.hasPrice === true

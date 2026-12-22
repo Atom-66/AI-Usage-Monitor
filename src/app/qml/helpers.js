@@ -87,19 +87,23 @@ function formatAmount(limit, value) {
     return String(Number(value).toFixed(2)) + " " + (limit.unit || "");
 }
 
-function countdown(iso) {
+function countdown(iso, strings) {
     if (!iso) return "—";
     var target = Date.parse(iso);
     if (isNaN(target)) return "—";
     var s = Math.floor((target - Date.now()) / 1000);
-    if (s <= 0) return "now";
+    var pl = strings && strings._lang === "pl";
+    if (s <= 0) return t(strings || {}, "now");
     var d = Math.floor(s / 86400);
     var h = Math.floor((s % 86400) / 3600);
     var m = Math.floor((s % 3600) / 60);
-    if (d > 0) return d + "d " + h + "h";
-    if (h > 0) return h + "h " + m + "m";
-    if (m > 0) return m + "m";
-    return s + "s";
+    if (d > 0) {
+        var dayUnit = pl ? (d === 1 ? "dzień" : "dni") : "d";
+        return d + " " + dayUnit + " " + h + (pl ? " godz." : "h");
+    }
+    if (h > 0) return h + (pl ? " godz. " : "h ") + m + (pl ? " min" : "m");
+    if (m > 0) return m + (pl ? " min" : "m");
+    return s + (pl ? " s" : "s");
 }
 
 function formatDate(iso) {
@@ -248,4 +252,22 @@ function providerTypeName(type, providerTypes, strings) {
 function providerAuthHint(type, providerTypes) {
     var meta = (providerTypes || {})[type] || {};
     return meta.authHint || meta.description || "";
+}
+
+function handleScrollKeys(event, flick) {
+    if (!flick) return false;
+    var maxY = Math.max(0, flick.contentHeight - flick.height);
+    var step = Math.max(40, flick.height * 0.85);
+    var y = flick.contentY;
+    if (event.key === Qt.Key_PageDown) y += step;
+    else if (event.key === Qt.Key_PageUp) y -= step;
+    else if (event.modifiers & Qt.ControlModifier) {
+        if (event.key === Qt.Key_Down) y += 56;
+        else if (event.key === Qt.Key_Up) y -= 56;
+        else return false;
+    } else if (event.key === Qt.Key_End) y = maxY;
+    else if (event.key === Qt.Key_Home) y = 0;
+    else return false;
+    flick.contentY = Math.max(0, Math.min(maxY, y));
+    return true;
 }

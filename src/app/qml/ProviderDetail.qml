@@ -5,16 +5,32 @@ import "helpers.js" as H
 
 Rectangle {
     id: root
+    property var scrollItem: providerDetailScroll.contentItem
     color: theme.bg
     property var theme
     property var strings
     property var provider: ({})
     property var settings: ({})
     property bool showRemaining: false
+    property bool loginBusy: false
+    property string loginProviderId: ""
+    property string loginMessage: ""
+    property bool statsOpen: false
+    property bool statsTouched: false
     signal toggleRemaining()
     signal back()
     signal hideLimit(string limitId, bool hide)
     signal editSubscription(string providerId)
+    signal loginRequested(string providerId, string providerType)
+    signal configureRequested(string providerId)
+
+    readonly property string statusKey: H.shortStatusKey(provider)
+    readonly property bool problematic: statusKey !== "statusOk"
+    readonly property bool hasQuota: H.visiblePercentLimits(provider).length > 0
+                                   || H.usageOnlyLimits(provider).length > 0
+    readonly property bool hasLocalStats: provider.hasTokens === true
+                                          || (provider.models || []).length > 0
+                                          || dailyTotals().length > 0
 
     function dailyTotals() {
         var map = ({});
@@ -32,6 +48,50 @@ Rectangle {
         if (out.length > 14) out = out.slice(out.length - 14);
         return out;
     }
+    function loginBusyForMe() {
+        return root.loginBusy && (root.loginProviderId === "" || root.loginProviderId === root.provider.id);
+    }
+    function canBrowserLogin() {
+        return root.provider.type === "opencode-go" || root.provider.type === "codex";
+    }
+    function subscriptionTitle() {
+        var s = root.provider.subscription || {};
+        if (!s.name) return H.t(root.strings, "unavailable");
+        var st = (s.status && s.status !== "unknown") ? s.status : "";
+        if (st === "" || st === "active")
+            return H.t(root.strings, "subscriptionActive") + ": " + s.name;
+        return s.name + " (" + st + ")";
+    }
+    onProviderChanged: {
+        root.statsOpen = !root.hasQuota;
+        root.statsTouched = false;
+    }
+    Component.onCompleted: root.statsOpen = !root.hasQuota
+
+    component BannerButton: Button {
+        id: bb
+        property bool primary: false
+        implicitHeight: 28
+        font.pixelSize: 10
+        background: Rectangle {
+            radius: 5
+            color: bb.primary
+                   ? (bb.hovered ? Qt.darker(root.theme.accent, 1.1) : root.theme.accent)
+                   : (bb.hovered ? root.theme.cardAlt : root.theme.card)
+            border.color: bb.primary ? root.theme.accent : root.theme.border
+            border.width: 1
+            opacity: bb.enabled ? 1.0 : 0.55
+        }
+        contentItem: Label {
+            text: bb.text
+            color: bb.primary ? "#ffffff" : root.theme.text
+            font.pixelSize: 10
+            font.bold: bb.primary
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -42,18 +102,30 @@ Rectangle {
             color: theme.card
             border.color: theme.border
             border.width: 1
-            implicitHeight: 52
+            implicitHeight: topBar.implicitHeight + 12
             RowLayout {
-                anchors.fill: parent
+                id: topBar
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
                 anchors.leftMargin: 8
-                anchors.rightMargin: 10
-                Button { text: "‹ " + H.t(root.strings, "back"); flat: true; onClicked: root.back() }
-                Item { Layout.fillWidth: true }
+                anchors.rightMargin: 8
+                anchors.topMargin: 6
+                spacing: 6
                 Button {
-                    visible: root.provider.type !== ""
-                    text: H.t(root.strings, "editSubscription")
+                    text: "‹ " + H.t(root.strings, "back")
                     flat: true
                     font.pixelSize: 11
+                    implicitHeight: 30
+                    onClicked: root.back()
+                }
+                Item { Layout.fillWidth: true }
+                Button {
+                    visible: root.provider.type !== undefined && root.provider.type !== ""
+                    text: H.t(root.strings, "editSubscription")
+                    flat: true
+                    font.pixelSize: 10
+                    implicitHeight: 30
                     onClicked: root.editSubscription(root.provider.id)
                 }
             }
@@ -61,25 +133,31 @@ Rectangle {
 
         ScrollView {
             id: providerDetailScroll
+                    focus: visible
+            activeFocusOnTab: true
+            Keys.onPressed: function(event) {
+                if (H.handleScrollKeys(event, providerDetailScroll.contentItem)) event.accepted = true
+            }
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             contentWidth: availableWidth
+            contentHeight: detailContent.height
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
 
             Item {
+                id: detailContent
                 width: providerDetailScroll.availableWidth
-                height: innerPaddedCol.implicitHeight + 12 + 36
+                height: innerPaddedCol.implicitHeight + 24
                 ColumnLayout {
                     id: innerPaddedCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    anchors.topMargin: 12
+                    x: 12
+                    y: 10
+                    width: parent.width - 24
                     spacing: 10
-    
+
+                    // Header
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 10
@@ -95,12 +173,18 @@ Rectangle {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
-                            Label { text: root.provider.name || ""; color: root.theme.text; font.bold: true; font.pixelSize: 16 }
                             Label {
+                                Layout.fillWidth: true
+                                text: root.provider.name || ""
+                                color: root.theme.text; font.bold: true; font.pixelSize: 16
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
                                 text: [root.provider.account, root.provider.plan].filter(function (x) { return !!x && x !== root.provider.name; }).join(" • ")
                                 visible: text.length > 0
                                 color: root.theme.muted; font.pixelSize: 11
-                                elide: Text.ElideRight; Layout.fillWidth: true
+                                elide: Text.ElideRight
                             }
                         }
                         Rectangle {
@@ -116,29 +200,58 @@ Rectangle {
                             }
                         }
                     }
-    
-                    // One short human status; raw errors are shown only in Settings → Diagnostics.
+
+                    // Status and direct remediation action; raw technical errors stay in Settings -> Diagnostics.
                     Rectangle {
-                        visible: H.shortStatusKey(root.provider) !== "statusOk"
+                        visible: root.statusKey !== "statusOk"
                         Layout.fillWidth: true
                         color: root.theme.card; radius: 8
                         border.color: H.statusColor(root.provider, root.theme)
-                        implicitHeight: statusRow.implicitHeight + 12
-                        RowLayout {
-                            id: statusRow
-                            anchors.fill: parent; anchors.margins: 6; spacing: 6
-                            Rectangle { width: 8; height: 8; radius: 4; color: H.statusColor(root.provider, root.theme) }
+                        implicitHeight: statusCol.implicitHeight + 16
+                        ColumnLayout {
+                            id: statusCol
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 6
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Rectangle { width: 8; height: 8; radius: 4; color: H.statusColor(root.provider, root.theme) }
+                                Label {
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    text: H.shortStatusText(root.provider, root.strings)
+                                    color: H.statusColor(root.provider, root.theme)
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
                             Label {
                                 Layout.fillWidth: true; wrapMode: Text.WordWrap
-                                text: H.shortStatusText(root.provider, root.strings)
-                                color: H.statusColor(root.provider, root.theme)
-                                font.pixelSize: 11; font.bold: true
+                                visible: root.loginBusyForMe() && root.loginMessage.length > 0
+                                text: root.loginMessage
+                                color: root.theme.muted; font.pixelSize: 10
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                BannerButton {
+                                    visible: root.canBrowserLogin()
+                                    primary: true
+                                    text: root.loginBusyForMe() ? H.t(root.strings, "browserLoginWaiting")
+                                                                : H.t(root.strings, "browserLoginAgain")
+                                    enabled: !root.loginBusy
+                                    onClicked: root.loginRequested(root.provider.id, root.provider.type)
+                                }
+                                BannerButton {
+                                    text: H.t(root.strings, "configureAction")
+                                    onClicked: root.configureRequested(root.provider.id)
+                                }
                             }
                         }
                     }
 
-                    // Subscription block
+                    // Active subscription block (name, price, renewal, expiry)
                     Rectangle {
+                        visible: root.provider.type !== undefined && root.provider.type !== ""
                         Layout.fillWidth: true
                         color: root.theme.card
                         radius: 8
@@ -151,21 +264,14 @@ Rectangle {
                             spacing: 3
                             Label { text: H.t(root.strings, "subscription"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
                             Label {
-                                text: {
-                                    var s = root.provider.subscription || {};
-                                    if (!s.name) return H.t(root.strings, "unavailable");
-                                    if (s.name === root.provider.name) {
-                                        if (!s.status || s.status === "unknown" || s.status === "active")
-                                            return H.t(root.strings, "subscriptionActive");
-                                        return s.status;
-                                    }
-                                    var bits = [s.name];
-                                    if (s.status && s.status !== "unknown") bits.push("(" + s.status + ")");
-                                    return bits.join(" ");
-                                }
-                                color: root.theme.text; font.pixelSize: 12
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: root.subscriptionTitle()
+                                color: root.theme.text; font.pixelSize: 12; font.bold: true
                             }
                             Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 visible: !!(root.provider.subscription && root.provider.subscription.hasPrice)
                                 text: H.formatMoney(root.provider.subscription ? root.provider.subscription.price : null,
                                                     root.provider.subscription ? root.provider.subscription.currency : "USD")
@@ -174,47 +280,53 @@ Rectangle {
                                 color: root.theme.text; font.pixelSize: 12
                             }
                             Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 visible: !!(root.provider.subscription && root.provider.subscription.renewsAt)
                                 text: H.t(root.strings, "renews") + ": " + H.formatDate(root.provider.subscription ? root.provider.subscription.renewsAt : "")
-                                      + " (" + H.t(root.strings, "in") + " " + H.countdown(root.provider.subscription ? root.provider.subscription.renewsAt : "") + ")"
+                                      + " (" + H.t(root.strings, "in") + " " + H.countdown(root.provider.subscription ? root.provider.subscription.renewsAt : "", root.strings) + ")"
                                 color: root.theme.muted; font.pixelSize: 11
                             }
                             Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 visible: !!(root.provider.subscription && root.provider.subscription.expiresAt)
                                 text: H.t(root.strings, "expires") + ": " + H.formatDate(root.provider.subscription ? root.provider.subscription.expiresAt : "")
                                 color: root.theme.muted; font.pixelSize: 11
                             }
                             Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 visible: !!(root.provider.subscription && root.provider.subscription.note)
                                 text: root.provider.subscription ? (root.provider.subscription.note || "") : ""
-                                color: root.theme.muted; font.pixelSize: 10; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                            }
-                            Label {
-                                visible: !!(root.provider.subscription && root.provider.subscription.source)
-                                text: H.t(root.strings, "source") + ": " + H.t(root.strings, "src_" + String(root.provider.subscription ? root.provider.subscription.source : "").replace("+", "_"))
                                 color: root.theme.muted; font.pixelSize: 10
                             }
                         }
                     }
-    
+
                     // Limits
                     RowLayout {
                         Layout.fillWidth: true
-                        Label { text: H.t(root.strings, "limits"); color: root.theme.text; font.bold: true; font.pixelSize: 13 }
-                        Item { Layout.fillWidth: true }
+                        spacing: 6
+                        Label {
+                            text: H.t(root.strings, "limits"); color: root.theme.text; font.bold: true; font.pixelSize: 13
+                            Layout.fillWidth: true
+                        }
                         Button {
-                            flat: true; font.pixelSize: 11
+                            flat: true; font.pixelSize: 10; implicitHeight: 26
                             text: root.showRemaining ? H.t(root.strings, "showUsed") : H.t(root.strings, "showRemaining")
                             onClicked: root.toggleRemaining()
                         }
                     }
                     Label {
-                        visible: (root.provider.limits || []).length === 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        visible: !root.hasQuota
                         text: H.t(root.strings, "noLimitData")
                         color: root.theme.muted; font.pixelSize: 11
                     }
                     Repeater {
-                        model: root.provider.limits || []
+                        model: H.visiblePercentLimits(root.provider)
                         delegate: Rectangle {
                             Layout.fillWidth: true
                             property var limit: modelData
@@ -235,6 +347,7 @@ Rectangle {
                                 spacing: 4
                                 RowLayout {
                                     Layout.fillWidth: true
+                                    spacing: 6
                                     Label {
                                         text: H.limitName(modelData.name, root.strings)
                                         color: root.theme.text; font.pixelSize: 12; font.bold: true
@@ -242,12 +355,15 @@ Rectangle {
                                     }
                                     Label {
                                         visible: modelData.hasPercent
-                                        text: H.formatNumber(H.displayPercent(modelData, root.showRemaining), 1) + "% "
-                                              + (root.showRemaining ? H.t(root.strings, "remainingWord") : H.t(root.strings, "usedWord"))
-                                        color: parent.parent.parent.barColor; font.pixelSize: 11; font.bold: true
+                                        text: {
+                                            var shown = H.displayPercent(modelData, root.showRemaining);
+                                            return H.formatNumber(shown, 1) + "% "
+                                                + (root.showRemaining ? H.t(root.strings, "remainingWord") : H.t(root.strings, "usedWord"));
+                                        }
+                                        color: parent.parent.parent.barColor; font.pixelSize: 10; font.bold: true
                                     }
                                     Button {
-                                        flat: true; font.pixelSize: 10; implicitHeight: 22
+                                        flat: true; font.pixelSize: 9; implicitHeight: 22
                                         text: modelData.hidden ? H.t(root.strings, "show") : H.t(root.strings, "hide")
                                         onClicked: root.hideLimit(modelData.id, !modelData.hidden)
                                     }
@@ -255,7 +371,7 @@ Rectangle {
                                 Rectangle {
                                     visible: modelData.hasPercent
                                     Layout.fillWidth: true
-                                    height: 10; radius: 5; color: root.theme.track
+                                    implicitHeight: 10; radius: 5; color: root.theme.track
                                     Rectangle {
                                         width: parent.width * H.clamp(H.displayPercent(modelData, root.showRemaining), 0, 100) / 100
                                         height: parent.height; radius: 5
@@ -268,12 +384,21 @@ Rectangle {
                                     font.pixelSize: 10; color: root.theme.muted
                                     text: {
                                         var bits = [];
-                                        if (root.showRemaining) {
-                                            if (modelData.hasUsed) bits.push(H.t(root.strings, "usedLabel") + ": " + H.formatAmount(modelData, modelData.used) + (modelData.hasMax ? " / " + H.formatAmount(modelData, modelData.max) : ""));
-                                        } else if (modelData.hasRemaining) {
-                                            bits.push(H.t(root.strings, "remainingLabel") + ": " + H.formatAmount(modelData, modelData.remaining));
+                                        if (modelData.unit === "percent") {
+                                            if (root.showRemaining && modelData.hasUsed)
+                                                bits.push(H.t(root.strings, "usedLabel") + ": " + H.formatNumber(modelData.percent, 1) + "%");
+                                            else if (!root.showRemaining && modelData.hasRemaining)
+                                                bits.push(H.t(root.strings, "remainingLabel") + ": " + H.formatNumber(modelData.remaining, 1) + "%");
+                                        } else {
+                                            if (modelData.hasRemaining)
+                                                bits.push(H.t(root.strings, "remainingLabel") + ": " + H.formatAmount(modelData, modelData.remaining));
+                                            if (modelData.hasUsed)
+                                                bits.push(H.t(root.strings, "usedLabel") + ": " + H.formatAmount(modelData, modelData.used)
+                                                          + (modelData.hasMax ? " / " + H.formatAmount(modelData, modelData.max) : ""));
                                         }
-                                        if (modelData.resetsAt) bits.push(H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt) + " (" + H.formatDateTime(modelData.resetsAt) + ")");
+                                        if (modelData.resetsAt)
+                                            bits.push(H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt, root.strings)
+                                                      + " (" + H.formatDateTime(modelData.resetsAt) + ")");
                                         return bits.join(" • ");
                                     }
                                 }
@@ -287,8 +412,49 @@ Rectangle {
                             }
                         }
                     }
-    
-                    // Balance
+                    Repeater {
+                        model: H.usageOnlyLimits(root.provider)
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            color: root.theme.card; radius: 8; border.color: root.theme.border
+                            implicitHeight: usageCol.implicitHeight + 14
+                            ColumnLayout {
+                                id: usageCol
+                                anchors.fill: parent
+                                anchors.margins: 7
+                                spacing: 2
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: H.limitName(modelData.name, root.strings)
+                                        color: root.theme.text; font.pixelSize: 11; elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        text: (modelData.hasUsed ? H.t(root.strings, "usedLabel") : H.t(root.strings, "remainingLabel"))
+                                              + ": " + H.formatAmount(modelData, modelData.hasUsed ? modelData.used : modelData.remaining)
+                                        color: root.theme.text; font.pixelSize: 11; font.bold: true
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    visible: !!modelData.resetsAt
+                                    font.pixelSize: 10; color: root.theme.muted
+                                    text: H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt, root.strings)
+                                          + " (" + H.formatDateTime(modelData.resetsAt) + ")"
+                                }
+                                Label {
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    visible: text.length > 0
+                                    font.pixelSize: 10; color: root.theme.muted
+                                    text: modelData.note || ""
+                                }
+                            }
+                        }
+                    }
+
+                    // Balance / credits
                     Rectangle {
                         visible: root.provider.hasBalance === true
                         Layout.fillWidth: true
@@ -299,16 +465,13 @@ Rectangle {
                             anchors.fill: parent; anchors.margins: 8; spacing: 2
                             Label { text: H.t(root.strings, "balance"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
                             Label {
+                                Layout.fillWidth: true; wrapMode: Text.WordWrap
                                 text: H.formatMoney(root.provider.balanceAmount, root.provider.balanceCurrency)
                                 color: root.theme.text; font.pixelSize: 18; font.bold: true
                             }
-                            Label {
-                                text: H.t(root.strings, "source") + ": " + (root.provider.balanceSource || "—")
-                                color: root.theme.muted; font.pixelSize: 10
-                            }
                         }
                     }
-    
+
                     // Costs
                     Rectangle {
                         visible: root.provider.hasCosts === true
@@ -320,154 +483,157 @@ Rectangle {
                             anchors.fill: parent; anchors.margins: 8; spacing: 3
                             Label { text: H.t(root.strings, "costs"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
                             GridLayout {
-                                columns: 3; columnSpacing: 14; rowSpacing: 2
-                                Label { text: H.t(root.strings, "today"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { text: H.t(root.strings, "thisWeek"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { text: H.t(root.strings, "thisMonth"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { text: H.formatMoney(root.provider.costToday, root.provider.costCurrency); color: root.theme.text; font.pixelSize: 13; font.bold: true }
-                                Label { text: H.formatMoney(root.provider.costWeek, root.provider.costCurrency); color: root.theme.text; font.pixelSize: 13; font.bold: true }
-                                Label { text: H.formatMoney(root.provider.costMonth, root.provider.costCurrency); color: root.theme.text; font.pixelSize: 13; font.bold: true }
-                            }
-                        }
-                    }
-    
-                    // Tokens
-                    Rectangle {
-                        visible: root.provider.hasTokens === true
-                        Layout.fillWidth: true
-                        color: root.theme.card; radius: 8; border.color: root.theme.border
-                        implicitHeight: tokCol.implicitHeight + 16
-                        ColumnLayout {
-                            id: tokCol
-                            anchors.fill: parent; anchors.margins: 8; spacing: 3
-                            Label { text: H.t(root.strings, "tokens"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
-                            GridLayout {
                                 Layout.fillWidth: true
-                                columns: 2; columnSpacing: 18; rowSpacing: 2
-                                Label { Layout.fillWidth: true; text: H.t(root.strings, "inputTokens"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: H.formatTokens(root.provider.inputTokens); color: root.theme.text; font.pixelSize: 11; font.bold: true }
-                                Label { Layout.fillWidth: true; text: H.t(root.strings, "outputTokens"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: H.formatTokens(root.provider.outputTokens); color: root.theme.text; font.pixelSize: 11; font.bold: true }
-                                Label { Layout.fillWidth: true; text: H.t(root.strings, "cacheRead"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: H.formatTokens(root.provider.cacheReadTokens); color: root.theme.text; font.pixelSize: 11 }
-                                Label { Layout.fillWidth: true; text: H.t(root.strings, "reasoning"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: H.formatTokens(root.provider.reasoningTokens); color: root.theme.text; font.pixelSize: 11 }
-                                Label { Layout.fillWidth: true; text: H.t(root.strings, "requestsLabel"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: String(root.provider.requests || 0); color: root.theme.text; font.pixelSize: 11 }
+                                columns: 3; columnSpacing: 10; rowSpacing: 2
+                                Label { text: H.t(root.strings, "today"); color: root.theme.muted; font.pixelSize: 10; Layout.fillWidth: true }
+                                Label { text: H.t(root.strings, "thisWeek"); color: root.theme.muted; font.pixelSize: 10; Layout.fillWidth: true }
+                                Label { text: H.t(root.strings, "thisMonth"); color: root.theme.muted; font.pixelSize: 10; Layout.fillWidth: true }
+                                Label { text: H.formatMoney(root.provider.costToday, root.provider.costCurrency); color: root.theme.text; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Label { text: H.formatMoney(root.provider.costWeek, root.provider.costCurrency); color: root.theme.text; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Label { text: H.formatMoney(root.provider.costMonth, root.provider.costCurrency); color: root.theme.text; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
                             }
                         }
                     }
-    
-                    // Models
+
+                    // Local CLI statistics: clearly separated from current subscription limits.
                     Rectangle {
-                        visible: (root.provider.models || []).length > 0
+                        visible: root.hasLocalStats
                         Layout.fillWidth: true
                         color: root.theme.card; radius: 8; border.color: root.theme.border
-                        implicitHeight: modelsCol.implicitHeight + 16
+                        implicitHeight: localCol.implicitHeight + 16
                         ColumnLayout {
-                            id: modelsCol
-                            anchors.fill: parent; anchors.margins: 8; spacing: 4
-                            Label { text: H.t(root.strings, "usageByModel"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
-                            Repeater {
-                                model: root.provider.models || []
-                                delegate: RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    Label {
-                                        text: modelData.model
-                                        color: root.theme.text; font.pixelSize: 11
-                                        Layout.fillWidth: true; elide: Text.ElideRight
-                                    }
-                                    Label {
-                                        text: H.formatTokens(modelData.inputTokens) + " in / " + H.formatTokens(modelData.outputTokens) + " out"
-                                        color: root.theme.muted; font.pixelSize: 10
-                                    }
-                                    Label {
-                                        visible: (modelData.cost || 0) > 0
-                                        text: H.formatMoney(modelData.cost, modelData.currency)
-                                        color: root.theme.muted; font.pixelSize: 10
-                                    }
-                                }
-                            }
-                        }
-                    }
-    
-                    // Daily mini chart
-                    Rectangle {
-                        visible: root.dailyTotals().length > 0
-                        Layout.fillWidth: true
-                        color: root.theme.card; radius: 8; border.color: root.theme.border
-                        implicitHeight: chartCol.implicitHeight + 16
-                        ColumnLayout {
-                            id: chartCol
-                            anchors.fill: parent; anchors.margins: 8; spacing: 4
-                            Label { text: H.t(root.strings, "dailyUsage"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
+                            id: localCol
+                            anchors.fill: parent; anchors.margins: 8; spacing: 6
                             RowLayout {
-                                id: chartRow
                                 Layout.fillWidth: true
-                                spacing: 3
-                                property var points: root.dailyTotals()
-                                property real maxVal: {
-                                    var m = 0;
-                                    for (var i = 0; i < points.length; ++i)
-                                        m = Math.max(m, points[i].tokens, points[i].cost);
-                                    return m > 0 ? m : 1;
+                                spacing: 6
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: H.t(root.strings, "localStatistics")
+                                    color: root.theme.muted; font.pixelSize: 10; font.bold: true
+                                    elide: Text.ElideRight
                                 }
-                                Repeater {
-                                    model: chartRow.points
-                                    delegate: ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 2
-                                        property real value: Math.max(modelData.tokens, modelData.cost)
-                                        Rectangle {
+                                Button {
+                                    flat: true; font.pixelSize: 9; implicitHeight: 24
+                                    text: root.statsOpen ? H.t(root.strings, "hide") : H.t(root.strings, "show")
+                                    onClicked: {
+                                        root.statsTouched = true;
+                                        root.statsOpen = !root.statsOpen;
+                                    }
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                visible: root.statsOpen
+                                text: H.t(root.strings, "localStatsNotice")
+                                color: root.theme.muted; font.pixelSize: 9
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                visible: root.statsOpen
+                                spacing: 8
+
+                                Rectangle {
+                                    visible: root.provider.hasTokens === true
+                                    Layout.fillWidth: true
+                                    color: root.theme.cardAlt; radius: 6
+                                    implicitHeight: tokCol.implicitHeight + 12
+                                    ColumnLayout {
+                                        id: tokCol
+                                        anchors.fill: parent; anchors.margins: 6; spacing: 2
+                                        Label { text: H.t(root.strings, "tokens"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
+                                        GridLayout {
                                             Layout.fillWidth: true
-                                            Layout.preferredHeight: 44
-                                            color: "transparent"
-                                            Rectangle {
-                                                anchors.bottom: parent.bottom
-                                                height: Math.max(2, 44 * parent.parent.value / chartRow.maxVal)
-                                                radius: 2
-                                                color: root.theme.accent
+                                            columns: 2; columnSpacing: 12; rowSpacing: 2
+                                            Label { Layout.fillWidth: true; text: H.t(root.strings, "inputTokens"); color: root.theme.muted; font.pixelSize: 11 }
+                                            Label { text: H.formatTokens(root.provider.inputTokens); color: root.theme.text; font.pixelSize: 11; font.bold: true; horizontalAlignment: Text.AlignRight }
+                                            Label { Layout.fillWidth: true; text: H.t(root.strings, "outputTokens"); color: root.theme.muted; font.pixelSize: 11 }
+                                            Label { text: H.formatTokens(root.provider.outputTokens); color: root.theme.text; font.pixelSize: 11; font.bold: true; horizontalAlignment: Text.AlignRight }
+                                            Label { Layout.fillWidth: true; text: H.t(root.strings, "cacheRead"); color: root.theme.muted; font.pixelSize: 11 }
+                                            Label { text: H.formatTokens(root.provider.cacheReadTokens); color: root.theme.text; font.pixelSize: 11; horizontalAlignment: Text.AlignRight }
+                                            Label { Layout.fillWidth: true; text: H.t(root.strings, "reasoning"); color: root.theme.muted; font.pixelSize: 11 }
+                                            Label { text: H.formatTokens(root.provider.reasoningTokens); color: root.theme.text; font.pixelSize: 11; horizontalAlignment: Text.AlignRight }
+                                            Label { Layout.fillWidth: true; text: H.t(root.strings, "requestsLabel"); color: root.theme.muted; font.pixelSize: 11 }
+                                            Label { text: String(root.provider.requests || 0); color: root.theme.text; font.pixelSize: 11; horizontalAlignment: Text.AlignRight }
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    visible: (root.provider.models || []).length > 0
+                                    Layout.fillWidth: true
+                                    spacing: 3
+                                    Label { text: H.t(root.strings, "usageByModel"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
+                                    Repeater {
+                                        model: root.provider.models || []
+                                        delegate: RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            Label {
+                                                text: modelData.model
+                                                color: root.theme.text; font.pixelSize: 11
+                                                Layout.fillWidth: true; elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: H.formatTokens(modelData.inputTokens) + " in / " + H.formatTokens(modelData.outputTokens) + " out"
+                                                color: root.theme.muted; font.pixelSize: 10
+                                            }
+                                            Label {
+                                                visible: (modelData.cost || 0) > 0
+                                                text: H.formatMoney(modelData.cost, modelData.currency)
+                                                color: root.theme.muted; font.pixelSize: 10
                                             }
                                         }
-                                        Label {
-                                            text: modelData.date.substring(8, 10)
-                                            color: root.theme.muted; font.pixelSize: 8
-                                            Layout.alignment: Qt.AlignHCenter
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    visible: root.dailyTotals().length > 0
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Label { text: H.t(root.strings, "dailyUsage"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
+                                    RowLayout {
+                                        id: chartRow
+                                        Layout.fillWidth: true
+                                        spacing: 3
+                                        property var points: root.dailyTotals()
+                                        property real maxVal: {
+                                            var m = 0;
+                                            for (var i = 0; i < points.length; ++i)
+                                                m = Math.max(m, points[i].tokens, points[i].cost);
+                                            return m > 0 ? m : 1;
+                                        }
+                                        Repeater {
+                                            model: chartRow.points
+                                            delegate: ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 2
+                                                property real value: Math.max(modelData.tokens, modelData.cost)
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 40
+                                                    color: "transparent"
+                                                    Rectangle {
+                                                        anchors.bottom: parent.bottom
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        width: Math.max(2, Math.min(18, parent.width))
+                                                        height: Math.max(2, 40 * parent.parent.value / chartRow.maxVal)
+                                                        radius: 2
+                                                        color: root.theme.accent
+                                                    }
+                                                }
+                                                Label {
+                                                    text: String(modelData.date || "").substring(8, 10)
+                                                    color: root.theme.muted; font.pixelSize: 8
+                                                    Layout.alignment: Qt.AlignHCenter
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-    
-                    // Details
-                    Rectangle {
-                        visible: (root.provider.details || []).length > 0
-                        Layout.fillWidth: true
-                        color: root.theme.card; radius: 8; border.color: root.theme.border
-                        implicitHeight: detCol.implicitHeight + 16
-                        ColumnLayout {
-                            id: detCol
-                            anchors.fill: parent; anchors.margins: 8; spacing: 3
-                            Label { text: H.t(root.strings, "additionalDetails"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
-                            Repeater {
-                                model: root.provider.details || []
-                                delegate: Label {
-                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
-                                    text: "• " + modelData
-                                    color: root.theme.text; font.pixelSize: 11
-                                }
-                            }
-                        }
-                    }
-    
-                    Label {
-                        Layout.fillWidth: true; wrapMode: Text.WordWrap
-                        color: root.theme.muted; font.pixelSize: 10
-                        text: H.t(root.strings, "source") + ": " + (root.provider.source || "—")
-                              + " • " + H.t(root.strings, "confidence") + ": " + (root.provider.confidence || "—")
-                              + " • " + H.t(root.strings, "updated") + ": " + H.formatDateTime(root.provider.updatedAt)
                     }
                 }
             }

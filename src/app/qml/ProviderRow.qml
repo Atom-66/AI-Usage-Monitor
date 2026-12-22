@@ -32,7 +32,7 @@ Rectangle {
         if (s.hasPrice) parts.push(H.formatMoney(s.price, s.currency) + " " +
             (s.billingPeriod === "yearly" ? H.t(root.strings, "perYear") : H.t(root.strings, "perMonth")));
         if (s.renewsAt) parts.push(H.t(root.strings, "renews") + " " + H.formatDate(s.renewsAt)
-            + " (" + H.countdown(s.renewsAt) + ")");
+            + " (" + H.countdown(s.renewsAt, root.strings) + ")");
         return parts.join(" • ");
     }
 
@@ -174,21 +174,28 @@ Rectangle {
                     Label {
                         text: {
                             var parts = [];
-                            if (modelData.hasRemaining)
-                                parts.push(H.t(root.strings, "remainingLabel") + ": " + H.formatAmount(modelData, modelData.remaining));
-                            if (modelData.hasMax && modelData.max > 0 && modelData.unit !== "percent")
-                                parts.push(H.t(root.strings, "usedLabel") + ": " + H.formatAmount(modelData, modelData.used)
-                                           + " / " + H.formatAmount(modelData, modelData.max));
+                            if (modelData.unit === "percent") {
+                                if (root.showRemaining && modelData.hasUsed)
+                                    parts.push(H.t(root.strings, "usedLabel") + ": " + H.formatNumber(modelData.percent, 0) + "%");
+                                else if (!root.showRemaining && modelData.hasRemaining)
+                                    parts.push(H.t(root.strings, "remainingLabel") + ": " + H.formatNumber(modelData.remaining, 0) + "%");
+                            } else {
+                                if (modelData.hasRemaining)
+                                    parts.push(H.t(root.strings, "remainingLabel") + ": " + H.formatAmount(modelData, modelData.remaining));
+                                if (modelData.hasUsed)
+                                    parts.push(H.t(root.strings, "usedLabel") + ": " + H.formatAmount(modelData, modelData.used)
+                                              + (modelData.hasMax ? " / " + H.formatAmount(modelData, modelData.max) : ""));
+                            }
                             return parts.join(" • ");
                         }
                         color: root.theme.muted
                         font.pixelSize: 10
                         Layout.fillWidth: true
-                        elide: Text.ElideRight
+                        wrapMode: Text.WordWrap
                     }
                     Label {
                         visible: !!modelData.resetsAt
-                        text: H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt)
+                        text: H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt, root.strings)
                         color: root.theme.muted
                         font.pixelSize: 10
                     }
@@ -210,7 +217,8 @@ Rectangle {
                     elide: Text.ElideRight
                 }
                 Label {
-                    text: H.formatAmount(modelData, modelData.used)
+                    text: (modelData.hasUsed ? H.t(root.strings, "usedLabel") : H.t(root.strings, "remainingLabel"))
+                          + ": " + H.formatAmount(modelData, modelData.hasUsed ? modelData.used : modelData.remaining)
                     color: root.theme.text
                     font.pixelSize: 11
                     font.bold: true
@@ -227,11 +235,17 @@ Rectangle {
             color: root.theme.cardAlt
             radius: 6
             implicitHeight: tokenCol.implicitHeight + 12
-            ColumnLayout {
+                ColumnLayout {
                 id: tokenCol
                 anchors.fill: parent
                 anchors.margins: 6
                 spacing: 2
+                Label {
+                    text: H.t(root.strings, "localStatistics")
+                    color: root.theme.muted
+                    font.pixelSize: 9
+                    font.bold: true
+                }
                 Label {
                     text: H.t(root.strings, "inputTokens") + ": " + H.formatTokens(root.provider.inputTokens)
                           + "  •  " + H.t(root.strings, "outputTokens") + ": " + H.formatTokens(root.provider.outputTokens)
@@ -263,7 +277,7 @@ Rectangle {
                 color: root.theme.text; font.pixelSize: 11; font.bold: true
             }
             Label {
-                visible: root.provider.hasCosts === true
+                visible: root.provider.hasCosts === true && H.visiblePercentLimits(root.provider).length === 0
                 text: H.t(root.strings, "costThisMonth") + ": "
                       + H.formatMoney(root.provider.costMonth, root.provider.costCurrency)
                 color: root.theme.muted; font.pixelSize: 10

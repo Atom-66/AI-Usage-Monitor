@@ -175,6 +175,11 @@ do_install() {
   confirm "Install AI Usage Monitor to $PREFIX?" || { log "Cancelled"; exit 0; }
 
   log "Installing files to $PREFIX"
+  expected_version="$(sed -n 's/^project(AIUsageMonitor VERSION \([0-9][0-9.]*\).*/\1/p' "$SRC/CMakeLists.txt" | head -1)"
+  # Replace the whole Plasma applet package so removed/renamed QML files never linger from an older version.
+  if [[ -d "$PREFIX/share/plasma/plasmoids/io.github.atom66.aiusagemonitor" ]]; then
+    $SUDO rm -rf -- "$PREFIX/share/plasma/plasmoids/io.github.atom66.aiusagemonitor"
+  fi
   $SUDO cmake --install "$BUILD" --prefix "$PREFIX"
 
   $SUDO install -d "$MANIFEST_DIR"
@@ -200,11 +205,36 @@ do_install() {
   $SUDO test -s "$MANIFEST" || die "Failed to write install manifest: $MANIFEST"
   log "Saved file manifest: $MANIFEST"
 
+  # Verify every installed component reports the same version as the source being installed.
+  installed_app_version="$("$PREFIX/bin/aium-ctl" version 2>/dev/null || true)"
+  applet_metadata="$PREFIX/share/plasma/plasmoids/io.github.atom66.aiusagemonitor/metadata.json"
+  installed_applet_version="$(grep -o '"Version"[[:space:]]*:[[:space:]]*"[^"]*"' "$applet_metadata" 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)"$/\1/' || true)"
+  if [[ -n "$expected_version" ]]; then
+    if [[ "$installed_app_version" != "$expected_version" ]]; then
+      die "Version mismatch: installed aium-ctl reports '$installed_app_version', expected '$expected_version'"
+    fi
+    if [[ "$installed_applet_version" != "$expected_version" ]]; then
+      die "Version mismatch: installed Plasma applet metadata reports '$installed_applet_version', expected '$expected_version'"
+    fi
+    log "Verified installed app and Plasma applet versions: $expected_version"
+  fi
+
   if command -v systemctl >/dev/null 2>&1 && [[ "$PREFIX" == "/usr" ]]; then
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     if systemctl --user enable --now ai-usage-monitor-daemon.service >/dev/null 2>&1 \
        && systemctl --user restart ai-usage-monitor-daemon.service >/dev/null 2>&1; then
       log "Enabled and restarted user service ai-usage-monitor-daemon.service"
+      daemon_version=""
+      for _ in 1 2 3 4 5 6; do
+        sleep 0.4
+        daemon_snapshot="$("$PREFIX/bin/aium-ctl" snapshot --json 2>/dev/null || true)"
+        daemon_version="$(printf '%s' "$daemon_snapshot" | grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/' || true)"
+        [[ "$daemon_version" == "$expected_version" ]] && break
+      done
+      if [[ -n "$expected_version" && "$daemon_version" != "$expected_version" ]]; then
+        die "Running daemon still reports version '${daemon_version:-unknown}', expected '$expected_version'. Run: systemctl --user restart ai-usage-monitor-daemon.service"
+      fi
+      log "Verified running daemon version: ${daemon_version:-$expected_version}"
     else
       warn "Could not enable/restart the user service automatically; run: systemctl --user enable --now ai-usage-monitor-daemon.service && systemctl --user restart ai-usage-monitor-daemon.service"
     fi
@@ -214,16 +244,29 @@ do_install() {
     kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
   fi
 
+  # Force Plasma to reload the updated applet rather than keeping the previous QML in memory/cache.
+  rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/plasmashell/qmlcache" 2>/dev/null || true
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet plasma-plasmashell.service 2>/dev/null; then
+    if systemctl --user restart plasma-plasmashell.service >/dev/null 2>&1; then
+      log "Restarted plasma-plasmashell.service to load the updated applet"
+      shell_restarted=1
+    else
+      warn "Could not restart plasma-plasmashell.service automatically; run: systemctl --user restart plasma-plasmashell.service"
+      shell_restarted=0
+    fi
+  else
+    shell_restarted=0
+  fi
+
   cat <<EOF
 
 $(log "Installed successfully")
 
-1. If you updated an existing install, restart Plasma Shell to reload the applet:
-   systemctl --user restart plasma-plasmashell.service
+1. Plasma applet: $(if [[ "${shell_restarted:-0}" == "1" ]]; then echo "Plasma Shell was restarted so the new applet version is already active."; else echo "Restart Plasma Shell to reload the applet: systemctl --user restart plasma-plasmashell.service"; fi)
 2. Add the panel widget: right-click panel -> Enter Edit Mode -> Add Widgets -> "AI Usage Monitor"
    (if it is not listed, run: systemctl --user restart plasma-plasmashell.service)
 3. Or start the standalone tray app: aium-app --wizard
-4. Configure API keys in Settings -> Providers (stored in KWallet).
+4. Configure API keys in Settings -> Integrations (stored in KWallet).
 5. Uninstall later with:
    bash "$PROGRAM_COPY" --uninstall
    (add --purge to also delete config, history and cache)
@@ -284,10 +327,15 @@ do_uninstall() {
   if command -v kbuildsycoca6 >/dev/null 2>&1; then
     kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
   fi
+  rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/plasmashell/qmlcache" 2>/dev/null || true
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet plasma-plasmashell.service 2>/dev/null; then
+    systemctl --user restart plasma-plasmashell.service >/dev/null 2>&1 || true
+    log "Restarted plasma-plasmashell.service"
+  fi
   cat <<EOF
 
 $(log "Uninstalled AI Usage Monitor")
-Restart Plasma Shell to remove the widget: systemctl --user restart plasma-plasmashell.service
+If Plasma Shell is still running, restart it to remove the widget: systemctl --user restart plasma-plasmashell.service
 EOF
 }
 

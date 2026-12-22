@@ -5,6 +5,11 @@ import "helpers.js" as H
 
 Rectangle {
     id: root
+    function currentScrollItem() {
+        if (root.section === 0) return providerEditorScroll.contentItem;
+        if (root.section === 1) return generalScroll.contentItem;
+        return diagScrollPage.contentItem;
+    }
     color: theme.bg
     property var theme
     property var strings
@@ -17,6 +22,9 @@ Rectangle {
     property string cliLoginMessage: ""
     property bool hermesLoginBusy: false
     property string hermesLoginMessage: ""
+    property bool loginBusy: false
+    property string loginMessage: ""
+    property string loginProviderId: ""
     property int initialSection: 0
     property bool initialAdvanced: false
     property string initialProvider: ""
@@ -31,6 +39,7 @@ Rectangle {
     signal useExistingAuth(string providerId)
     signal installComponent(string component)
     signal loginProvider(string providerType)
+    signal browserLoginRequested(string providerId, string providerType)
     signal hermesBrowserLogin(string providerId, string baseUrl)
     signal disconnectProvider(string providerId)
 
@@ -48,7 +57,7 @@ Rectangle {
     property bool secretVisible: false
     property var providerTypeKeys: []
     property var panelLimitIds: []
-    property int fieldLabelWidth: root.width < 470 ? 96 : 132
+    property int fieldLabelWidth: root.width < 380 ? 88 : (root.width < 520 ? 118 : 140)
 
     function resetDraft() {
         root.draft = JSON.parse(JSON.stringify(root.settings || {}));
@@ -165,12 +174,47 @@ Rectangle {
         secretField.text = "";
         secretStatus = "";
     }
+    function openProvider(id) {
+        if (id === "") return;
+        root.section = 0;
+        root.selectedId = id;
+        root.advancedOpen = false;
+        root.populateProviderEditor();
+    }
     function selectProvider(id) {
         if (root.selectedId === id) return;
         root.selectedId = id;
         root.advancedOpen = false;
         root.populateProviderEditor();
     }
+    function isProblematic(s) {
+        if (!s || !s.id) return false;
+        return s.authStatus === "unauthorized" || s.authStatus === "expired" || s.authStatus === "missing_key"
+            || s.connection === "error" || s.connection === "offline" || s.connection === "not_configured";
+    }
+    function selectedProblematic() { return root.isProblematic(root.selectedSnapshot); }
+    function selectedBusy() {
+        return root.testing || root.installing || root.loginBusy || root.hermesLoginBusy;
+    }
+    function transientMessage() {
+        var p = root.currentProvider();
+        if (!p) return "";
+        if (root.loginBusy && root.loginProviderId === root.selectedId) return root.loginMessage;
+        if (root.loginMessage.length > 0 && root.loginProviderId === root.selectedId) return root.loginMessage;
+        if (root.secretStatus.length > 0) return root.secretStatus;
+        if (root.installMessage.length > 0) return root.installMessage;
+        if (root.hermesLoginMessage.length > 0) return root.hermesLoginMessage;
+        if (root.cliLoginMessage.length > 0) return root.cliLoginMessage;
+        return "";
+    }
+    function editorMessage() {
+        var msg = root.transientMessage();
+        if (msg.length > 0) return msg;
+        if (root.selectedProblematic()) return H.t(root.strings, "authRemediateHint");
+        return "";
+    }
+    function isOpencodeType(p) { return p && p.type === "opencode-go"; }
+    function isCodexType(p) { return p && p.type === "codex"; }
     function providerIndex(id) {
         var arr = root.draft.providers || [];
         for (var i = 0; i < arr.length; ++i)
@@ -468,24 +512,28 @@ Rectangle {
         }
     }
 
-    // Inline responsive form row: label wraps at a compact fixed column, fields fill remaining width.
-    component FormRow: RowLayout {
+    // Inline responsive form row: side-by-side on normal widths, stacked label above fields on very narrow windows.
+    component FormRow: GridLayout {
         property alias label: lbl.text
         default property alias fields: slot.data
         Layout.fillWidth: true
-        spacing: 8
+        columns: root.width < 380 ? 1 : 2
+        columnSpacing: 8
+        rowSpacing: 4
         Label {
             id: lbl
+            Layout.fillWidth: root.width < 380
+            Layout.preferredWidth: root.width < 380 ? -1 : root.fieldLabelWidth
+            Layout.maximumWidth: root.width < 380 ? 16777215 : root.fieldLabelWidth
             color: root.theme.muted
             font.pixelSize: 11
             wrapMode: Text.WordWrap
-            Layout.preferredWidth: root.fieldLabelWidth
-            Layout.maximumWidth: root.fieldLabelWidth
-            Layout.alignment: Qt.AlignVCenter
+            Layout.alignment: root.width < 380 ? Qt.AlignLeft : Qt.AlignVCenter
         }
         RowLayout {
             id: slot
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             spacing: 6
         }
     }
@@ -545,23 +593,15 @@ Rectangle {
             currentIndex: root.section
 
             // ============================================================ Integrations
-            ScrollView {
-                id: providersScroll
-                clip: true
-                contentWidth: availableWidth
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                Item {
-                    width: providersScroll.availableWidth
-                    height: providersInner.implicitHeight + 24
-                    ColumnLayout {
-                        id: providersInner
-                        x: 12
-                        y: 10
-                        width: parent.width - 24
-                        spacing: 10
+            ColumnLayout {
+                spacing: 8
 
-                        SectionCard {
-                            ColumnLayout {
+                SectionCard {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    Layout.topMargin: 8
+                    ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
                                 RowLayout {
@@ -578,13 +618,19 @@ Rectangle {
                                 ListView {
                                     id: provList
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: Math.min(5, (root.draft.providers || []).length) * 35 - 3
+                                    visible: (root.draft.providers || []).length > 0
+                                    Layout.preferredHeight: visible
+                                        ? Math.max(32, Math.min(4, (root.draft.providers || []).length,
+                                                              root.height < 600 ? 2 : (root.height < 700 ? 3 : 4)) * 35 - 3) : 0
                                     clip: true
                                     interactive: contentHeight > height
                                     boundsBehavior: Flickable.StopAtBounds
                                     model: root.draft.providers || []
                                     spacing: 3
-                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AlwaysOn; width: 5 }
+                                    ScrollBar.vertical: ScrollBar {
+                                        policy: provList.contentHeight > provList.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+                                        width: 5
+                                    }
                                     delegate: Rectangle {
                                         id: provDelegate
                                         width: ListView.view.width
@@ -633,7 +679,8 @@ Rectangle {
                                                 font.bold: true
                                                 elide: Text.ElideRight
                                                 horizontalAlignment: Text.AlignRight
-                                                Layout.preferredWidth: root.width < 480 ? 112 : 148
+                                                Layout.preferredWidth: root.width < 380 ? 92 : (root.width < 500 ? 120 : 156)
+                                                Layout.maximumWidth: root.width * 0.36
                                             }
                                         }
                                     }
@@ -659,8 +706,36 @@ Rectangle {
                             }
                         }
 
-                        SectionCard {
-                            visible: root.currentProvider() !== null
+                ScrollView {
+                    id: providerEditorScroll
+                    focus: visible
+                    activeFocusOnTab: true
+                    Keys.onPressed: function(event) {
+                        if (H.handleScrollKeys(event, providerEditorScroll.contentItem)) event.accepted = true
+                    }
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 80
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    Layout.bottomMargin: 8
+                    clip: true
+                    contentWidth: availableWidth
+                    contentHeight: providerEditorContent.height
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+                    Item {
+                        id: providerEditorContent
+                        width: providerEditorScroll.availableWidth
+                        height: providerEditorInner.implicitHeight + 12
+                        ColumnLayout {
+                            id: providerEditorInner
+                            y: 2
+                            width: parent.width
+                            spacing: 8
+
+                            SectionCard {
+                                visible: root.currentProvider() !== null
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
@@ -710,14 +785,14 @@ Rectangle {
                                     }
                                 }
 
-                                // Inline status / messages: single place instead of repeated hints/errors
+                                // Single inline status/message area (transient messages or one actionable hint; raw errors stay in Diagnostics).
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 6
-                                    visible: root.testing || root.installing || statusLabel.text.length > 0
+                                    visible: root.selectedBusy() || statusLabel.text.length > 0
                                     BusyIndicator {
-                                        visible: root.testing || root.installing
-                                        running: root.testing || root.installing
+                                        visible: root.selectedBusy()
+                                        running: root.selectedBusy()
                                         Layout.preferredWidth: 16
                                         Layout.preferredHeight: 16
                                         padding: 0
@@ -726,25 +801,11 @@ Rectangle {
                                         id: statusLabel
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
-                                        text: {
-                                            if (root.secretStatus.length > 0) return root.secretStatus;
-                                            if (root.installMessage.length > 0) return root.installMessage;
-                                            if (root.hermesLoginMessage.length > 0) return root.hermesLoginMessage;
-                                            if (root.cliLoginMessage.length > 0) return root.cliLoginMessage;
-                                            return "";
-                                        }
-                                        color: root.theme.muted
+                                        text: root.editorMessage()
+                                        color: root.transientMessage().length === 0 && root.selectedProblematic()
+                                               ? root.theme.orange : root.theme.muted
                                         font.pixelSize: 10
                                     }
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.WordWrap
-                                    visible: text.length > 0 && root.secretStatus.length === 0
-                                    text: root.currentProvider() && root.selectedSnapshot && root.selectedSnapshot.error
-                                          ? root.selectedSnapshot.error : ""
-                                    color: root.theme.orange
-                                    font.pixelSize: 10
                                 }
 
                                 // Primary actions
@@ -753,13 +814,27 @@ Rectangle {
                                     spacing: 6
                                     AccentButton {
                                         text: H.t(root.strings, "saveAndTest")
-                                        enabled: !root.testing
+                                        enabled: !root.selectedBusy()
                                         onClicked: root.doSaveAndTest()
+                                    }
+                                    SecondaryButton {
+                                        visible: root.currentProvider() !== null
+                                                 && (root.currentProvider().type === "opencode-go" || root.currentProvider().type === "codex")
+                                        text: root.loginBusy && root.loginProviderId === root.selectedId
+                                              ? H.t(root.strings, "browserLoginWaiting")
+                                              : (root.selectedProblematic() ? H.t(root.strings, "browserLoginAgain")
+                                                                            : H.t(root.strings, "browserLogin"))
+                                        enabled: !root.selectedBusy()
+                                        onClicked: {
+                                            root.secretStatus = "";
+                                            root.browserLoginRequested(root.selectedId, root.currentProvider().type);
+                                        }
                                     }
                                     SecondaryButton {
                                         visible: root.currentProvider() !== null && root.currentProvider().type === "opencode-go"
                                                  && root.providerDet().existingAuth === true
                                         text: H.t(root.strings, "useExistingAuth")
+                                        enabled: !root.selectedBusy()
                                         onClicked: {
                                             root.secretStatus = H.t(root.strings, "testingConnection");
                                             root.testing = true;
@@ -771,7 +846,7 @@ Rectangle {
                                         visible: root.currentProvider() !== null && root.currentProvider().type === "antigravity"
                                                  && root.providerDet().cliFound === false
                                         text: root.installing ? H.t(root.strings, "wizardInstalling") : H.t(root.strings, "installComponent")
-                                        enabled: !root.installing
+                                        enabled: !root.selectedBusy()
                                         implicitHeight: 30
                                         onClicked: root.installComponent("antigravity-cli")
                                     }
@@ -779,22 +854,36 @@ Rectangle {
                                         visible: root.currentProvider() !== null && root.currentProvider().type === "antigravity"
                                                  && root.providerDet().cliFound === true
                                         text: H.t(root.strings, "reauthorize")
+                                        enabled: !root.selectedBusy()
                                         implicitHeight: 30
                                         onClicked: root.loginProvider("antigravity")
                                     }
                                     Button {
-                                        visible: root.currentProvider() !== null && root.currentProvider().type === "codex"
-                                        text: H.t(root.strings, "reauthorize")
-                                        implicitHeight: 30
-                                        onClicked: root.loginProvider("codex")
-                                    }
-                                    Button {
                                         visible: root.currentProvider() !== null && root.currentProvider().type === "hermes"
                                         text: root.hermesLoginBusy ? H.t(root.strings, "hermesLoginWaiting") : H.t(root.strings, "hermesBrowserLogin")
-                                        enabled: !root.hermesLoginBusy
+                                        enabled: !root.selectedBusy()
                                         implicitHeight: 30
                                         onClicked: root.hermesBrowserLogin(root.selectedId, provBaseUrlField.text)
                                     }
+                                    Button {
+                                        visible: root.currentProvider() !== null
+                                                 && root.selectedSnapshot !== undefined
+                                                 && root.selectedSnapshot.authStatus === "missing_key"
+                                                 && ["openrouter", "github-copilot", "deepseek", "openai", "anthropic"].indexOf(root.currentProvider().type) >= 0
+                                        text: H.t(root.strings, "configureAction")
+                                        enabled: !root.selectedBusy()
+                                        implicitHeight: 30
+                                        onClicked: secretField.forceActiveFocus()
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    visible: root.currentProvider() !== null
+                                             && (root.currentProvider().type === "opencode-go" || root.currentProvider().type === "codex")
+                                    text: H.t(root.strings, "browserLoginHint")
+                                    color: root.theme.muted
+                                    font.pixelSize: 9
                                 }
                                 Label {
                                     Layout.fillWidth: true
@@ -844,9 +933,11 @@ Rectangle {
                                     Button {
                                         flat: true
                                         implicitHeight: 30
-                                        implicitWidth: 30
+                                        implicitWidth: 46
+                                        Layout.preferredWidth: 46
                                         text: root.secretVisible ? H.t(root.strings, "hide") : H.t(root.strings, "show")
                                         font.pixelSize: 9
+                                        padding: 2
                                         onClicked: root.secretVisible = !root.secretVisible
                                     }
                                 }
@@ -1114,21 +1205,32 @@ Rectangle {
                                 Layout.fillWidth: true
                             }
                         }
+                        }
                     }
                 }
             }
 
             // ============================================================ General
             ColumnLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
                 spacing: 0
                 ScrollView {
                     id: generalScroll
+                    focus: visible
+                    activeFocusOnTab: true
+                    Keys.onPressed: function(event) {
+                        if (H.handleScrollKeys(event, generalScroll.contentItem)) event.accepted = true
+                    }
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
                     contentWidth: availableWidth
+                    contentHeight: generalContent.height
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
                     Item {
+                        id: generalContent
                         width: generalScroll.availableWidth
                         height: generalInner.implicitHeight + 24
                         ColumnLayout {
@@ -1282,10 +1384,20 @@ Rectangle {
             // ============================================================ Diagnostics
             ScrollView {
                 id: diagScrollPage
+                focus: visible
+                activeFocusOnTab: true
+                Keys.onPressed: function(event) {
+                    if (H.handleScrollKeys(event, diagScrollPage.contentItem)) event.accepted = true
+                }
+                Layout.fillWidth: true
+                Layout.fillHeight: true
                 clip: true
                 contentWidth: availableWidth
+                contentHeight: diagContent.height
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
                 Item {
+                    id: diagContent
                     width: diagScrollPage.availableWidth
                     height: diagInner.implicitHeight + 24
                     ColumnLayout {
@@ -1409,28 +1521,21 @@ Rectangle {
                                     color: root.theme.bg
                                     radius: 6
                                     border.color: root.theme.border
-                                    implicitHeight: 240
-                                    ScrollView {
-                                        id: rawDiagScroll
-                                        anchors.fill: parent
-                                        anchors.margins: 6
-                                        clip: true
-                                        contentWidth: availableWidth
-                                        contentHeight: diagArea.implicitHeight + 8
-                                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                                        ScrollBar.vertical.policy: ScrollBar.AlwaysOn
-                                        TextArea {
-                                            id: diagArea
-                                            width: rawDiagScroll.availableWidth - 4
-                                            readOnly: true
-                                            text: root.diagText
-                                            font.family: "monospace"
-                                            font.pixelSize: 9
-                                            color: root.theme.text
-                                            background: null
-                                            wrapMode: TextArea.WrapAnywhere
-                                            selectByMouse: true
-                                        }
+                                    implicitHeight: Math.max(90, diagArea.contentHeight + 20)
+                                    TextArea {
+                                        id: diagArea
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 8
+                                        readOnly: true
+                                        text: root.diagText
+                                        font.family: "monospace"
+                                        font.pixelSize: 9
+                                        color: root.theme.text
+                                        background: null
+                                        wrapMode: TextArea.WrapAnywhere
+                                        selectByMouse: true
                                     }
                                 }
                             }

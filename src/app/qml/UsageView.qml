@@ -5,6 +5,7 @@ import "helpers.js" as H
 
 Rectangle {
     id: root
+    property var scrollItem: usageScroll.contentItem
     color: theme.bg
     property var theme
     property var strings
@@ -45,11 +46,15 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             color: theme.bg
-            implicitHeight: 46
+            implicitHeight: topRow.implicitHeight + 14
             RowLayout {
-                anchors.fill: parent
+                id: topRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
+                anchors.topMargin: 7
                 spacing: 6
                 Label {
                     text: root.shownProviders().length > 0
@@ -61,21 +66,23 @@ Rectangle {
                     font.pixelSize: root.width < 470 ? 10 : 11
                     elide: Text.ElideRight
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                 }
-                Item { Layout.fillWidth: true; visible: root.shownProviders().length === 0 }
                 Button {
                     visible: root.shownProviders().length > 0
                     text: root.showRemaining ? H.t(root.strings, "showUsed") : H.t(root.strings, "showRemaining")
                     flat: true
-                    font.pixelSize: 11
-                    implicitHeight: 30
+                    font.pixelSize: 10
+                    implicitHeight: 28
+                    padding: 4
                     onClicked: root.toggleRemaining()
                 }
                 Button {
                     text: "+ " + H.t(root.strings, "addProviderButton")
                     flat: true
-                    font.pixelSize: 11
-                    implicitHeight: 30
+                    font.pixelSize: 10
+                    implicitHeight: 28
+                    padding: 4
                     onClicked: root.addProviderRequested()
                 }
             }
@@ -83,14 +90,22 @@ Rectangle {
 
         ScrollView {
             id: usageScroll
+                    focus: visible
+            activeFocusOnTab: true
+            Keys.onPressed: function(event) {
+                if (H.handleScrollKeys(event, usageScroll.contentItem)) event.accepted = true
+            }
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             contentWidth: availableWidth
+            contentHeight: usageContent.height
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
             Item {
+                id: usageContent
                 width: usageScroll.availableWidth
-                height: innerPaddedCol.implicitHeight + 38
+                height: innerPaddedCol.implicitHeight + 28
                 ColumnLayout {
                     id: innerPaddedCol
                     anchors.left: parent.left
@@ -104,7 +119,7 @@ Rectangle {
                     ListView {
                         id: providerList
                         Layout.fillWidth: true
-                        height: contentHeight
+                        Layout.preferredHeight: contentHeight
                         interactive: false
                         spacing: 10
                         boundsBehavior: Flickable.StopAtBounds

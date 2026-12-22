@@ -14,6 +14,33 @@ ApplicationWindow {
     minimumWidth: 300
     minimumHeight: 280
     title: t("appTitle")
+    function currentScrollItem() {
+        if (window.showWizard) return wizardView.scrollItem;
+        if (window.selectedProvider.length > 0)
+            return providerDetailLoader.item ? providerDetailLoader.item.scrollItem : null;
+        if (window.view === 0) return usageView.scrollItem;
+        if (window.view === 1) return subsView.scrollItem;
+        if (window.view === 2) return histView.scrollItem;
+        if (window.view === 3) return settingsView.currentScrollItem();
+        return null;
+    }
+    function scrollCurrentPages(dir) {
+        var f = currentScrollItem();
+        if (!f) return;
+        var step = Math.max(40, f.height * 0.85);
+        var maxY = Math.max(0, f.contentHeight - f.height);
+        f.contentY = Math.max(0, Math.min(maxY, f.contentY + dir * step));
+    }
+    function scrollCurrentLines(dir) {
+        var f = currentScrollItem();
+        if (!f) return;
+        var maxY = Math.max(0, f.contentHeight - f.height);
+        f.contentY = Math.max(0, Math.min(maxY, f.contentY + dir * 56));
+    }
+    Shortcut { sequence: "PgDown"; onActivated: window.scrollCurrentPages(1) }
+    Shortcut { sequence: "PgUp"; onActivated: window.scrollCurrentPages(-1) }
+    Shortcut { sequence: "Ctrl+Down"; onActivated: window.scrollCurrentLines(1) }
+    Shortcut { sequence: "Ctrl+Up"; onActivated: window.scrollCurrentLines(-1) }
     color: theme.bg
     palette.window: theme.bg
     palette.windowText: theme.text
@@ -60,8 +87,22 @@ ApplicationWindow {
     property bool showRemaining: false
     property bool startupHandled: false
     property bool refreshing: false
+    property bool loginBusy: false
+    property string loginMessage: ""
+    property string loginProviderId: ""
 
     function t(key) { return H.t(window.tr, key) }
+    function startBrowserLogin(providerId, providerType) {
+        if (window.loginBusy) return;
+        window.loginProviderId = providerId;
+        window.loginMessage = window.t("browserLoginWaiting");
+        window.loginBusy = true;
+        var res = controller.startBrowserLogin(providerId, providerType);
+        if (String(res).indexOf("ERROR") === 0) {
+            window.loginBusy = false;
+            window.loginMessage = String(res).replace(/^ERROR:\s*/, "");
+        }
+    }
     function reloadSnapshot() {
         var parsed = JSON.parse(controller.snapshotJson || "{}");
         window.snap = parsed;
@@ -173,6 +214,14 @@ ApplicationWindow {
             window.hermesLoginMessage = success ? H.t(window.tr, "hermesLoginSuccess") : (H.t(window.tr, "hermesLoginFailed") + (message ? ": " + message : ""));
             statusMessage.text = window.hermesLoginMessage;
         }
+        function onLoginFinished(success, providerId, message) {
+            window.loginBusy = false;
+            window.loginProviderId = providerId;
+            window.loginMessage = success ? window.t("browserLoginSuccess")
+                                           : (message && message.length ? message : window.t("browserLoginFailed"));
+            controller.reload();
+            controller.refreshProvider(providerId);
+        }
         function onThemeChanged() { /* palette bindings update automatically */ }
         function onShowWindowRequested() {
             window.show();
@@ -205,13 +254,13 @@ ApplicationWindow {
         border.width: 1
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 14
-            anchors.rightMargin: 10
-            spacing: 8
+            anchors.leftMargin: window.width < 380 ? 10 : 14
+            anchors.rightMargin: window.width < 380 ? 6 : 10
+            spacing: window.width < 380 ? 4 : 8
             Image {
                 source: "qrc:/assets/icons/ai-usage-monitor.svg"
-                Layout.preferredWidth: 30
-                Layout.preferredHeight: 30
+                Layout.preferredWidth: window.width < 380 ? 26 : 30
+                Layout.preferredHeight: window.width < 380 ? 26 : 30
                 sourceSize.width: 64
                 sourceSize.height: 64
             }
@@ -222,7 +271,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: t("appTitle")
                     color: theme.text
-                    font.pixelSize: 15
+                    font.pixelSize: window.width < 380 ? 13 : 15
                     font.bold: true
                     elide: Text.ElideRight
                 }
@@ -230,13 +279,16 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: window.selectedProvider.length > 0 ? t("providerDetails") : (controller.daemonConnected ? t("daemonConnected") : t("standaloneMode"))
                     color: theme.muted
-                    font.pixelSize: 11
+                    font.pixelSize: window.width < 380 ? 10 : 11
                     elide: Text.ElideRight
                 }
             }
             ToolButton {
                 text: "✨"
                 font.pixelSize: 15
+                implicitWidth: 28
+                implicitHeight: 28
+                padding: 2
                 ToolTip.visible: hovered
                 ToolTip.text: t("setupWizard")
                 onClicked: { window.wizardFirstRun = false; window.showWizard = true; }
@@ -244,8 +296,9 @@ ApplicationWindow {
             ToolButton {
                 id: refreshButton
                 enabled: !window.refreshing
-                implicitWidth: 30
-                implicitHeight: 30
+                implicitWidth: 28
+                implicitHeight: 28
+                padding: 2
                 ToolTip.visible: hovered
                 ToolTip.text: window.refreshing ? t("refreshing") : t("refresh")
                 contentItem: Item {
@@ -269,6 +322,9 @@ ApplicationWindow {
             ToolButton {
                 text: "⚙"
                 font.pixelSize: 17
+                implicitWidth: 28
+                implicitHeight: 28
+                padding: 2
                 ToolTip.visible: hovered
                 ToolTip.text: t("settings")
                 onClicked: { window.selectedProvider = ""; window.view = 3; }
@@ -294,7 +350,7 @@ ApplicationWindow {
             Label {
                 id: statusMessage
                 text: ""
-                color: theme.orange
+                color: text === t("browserLoginSuccess") ? theme.green : theme.orange
                 font.pixelSize: 11
                 elide: Text.ElideMiddle
                 Layout.maximumWidth: Math.min(230, window.width * 0.45)
@@ -314,13 +370,13 @@ ApplicationWindow {
             Repeater {
                 model: ["usageTab", "subscriptionsTab", "historyTab", "settingsTab"]
                 TabButton {
-                    width: (window.width - 20) / 4
+                    width: window.width / 4
                     text: window.t(modelData)
                     contentItem: Text {
                         text: window.t(modelData)
                         color: tabs.currentIndex === index ? window.theme.text : window.theme.muted
                         font.bold: tabs.currentIndex === index
-                        font.pixelSize: window.width < 400 ? 11 : 12
+                        font.pixelSize: window.width < 400 ? 10 : 12
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
@@ -335,6 +391,7 @@ ApplicationWindow {
             currentIndex: window.view
 
             UsageView {
+                id: usageView
                 theme: window.theme
                 strings: window.tr
                 providers: window.snap.providers || []
@@ -347,6 +404,7 @@ ApplicationWindow {
             }
 
             SubscriptionsView {
+                id: subsView
                 theme: window.theme
                 strings: window.tr
                 settings: window.settings
@@ -356,6 +414,7 @@ ApplicationWindow {
             }
 
             HistoryView {
+                id: histView
                 theme: window.theme
                 strings: window.tr
                 historyLoader: function (days) { return JSON.parse(controller.history(days) || "{}"); }
@@ -379,6 +438,10 @@ ApplicationWindow {
                 initialSection: controller.startupSettingsSection
                 initialAdvanced: controller.startupSettingsAdvanced
                 initialProvider: controller.startupSettingsProvider
+                loginBusy: window.loginBusy
+                loginMessage: window.loginMessage
+                loginProviderId: window.loginProviderId
+                onBrowserLoginRequested: function (id, type) { window.startBrowserLogin(id, type) }
                 onSaveSettings: function (obj) {
                     var res = controller.saveSettings(JSON.stringify(obj));
                     statusMessage.text = res === "OK" ? "" : res;
@@ -449,6 +512,7 @@ ApplicationWindow {
     }
 
     Loader {
+        id: providerDetailLoader
         anchors.fill: parent
         active: window.selectedProvider.length > 0
         z: 50
@@ -464,6 +528,9 @@ ApplicationWindow {
                     return ({});
                 }
                 showRemaining: window.showRemaining
+                loginBusy: window.loginBusy
+                loginProviderId: window.loginProviderId
+                loginMessage: window.loginMessage
                 onToggleRemaining: window.toggleRemaining()
                 onBack: window.selectedProvider = ""
                 onHideLimit: function (limitId, hide) { window.hideLimit(window.selectedProvider, limitId, hide); }
@@ -471,10 +538,17 @@ ApplicationWindow {
                     window.selectedProvider = "";
                     window.view = 1;
                 }
+                onLoginRequested: function (id, type) { window.startBrowserLogin(id, type) }
+                onConfigureRequested: function (id) {
+                    window.selectedProvider = "";
+                    window.view = 3;
+                    settingsView.openProvider(id);
+                }
             }
         }
     }
     WizardView {
+        id: wizardView
         anchors.fill: parent
         z: 100
         visible: window.showWizard
@@ -489,6 +563,10 @@ ApplicationWindow {
         hermesLoginBusy: window.hermesLoginBusy
         hermesLoginMessage: window.hermesLoginMessage
         cliLoginMessage: window.cliLoginMessage
+        loginBusy: window.loginBusy
+        loginMessage: window.loginMessage
+        loginProviderId: window.loginProviderId
+        onBrowserLoginRequested: function (id, type) { window.startBrowserLogin(id, type) }
         firstRun: window.wizardFirstRun
         onSaveSettings: function (obj) {
             var res = controller.saveSettings(JSON.stringify(obj));

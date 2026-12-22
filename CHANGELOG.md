@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.3.0 — 2026-12-22
+
+### Fixed
+- Plasma 6 applet popup: removed the horizontal scrollbar and clipping, made height content-driven and capped to the available screen work area (respecting availableScreenRect), kept header/pin and “Add provider” reachable, enabled vertical wheel/touchpad scrolling through first and last provider, fixed expand/collapse height updates, corrected used/remaining percentage math for non-100 and currency limits, removed duplicated subscription/provider names and balance, and added a compact direct “Sign in again / Configure” action for failed or unauthorized providers. Row width, spacing and alignment now follow the popup width and scale. Verified in a rootless Plasma 6 plasmoidviewer/plasmawindowed runtime across widths, scales, themes, languages and 0–8 providers.
+- Settings layout: provider list and selected-provider form are independent scroll areas; ScrollViews bind contentHeight to inner content, disable horizontal scrolling, and support mouse wheel, touchpad and keyboard (PageUp/PageDown, Ctrl+Up/Down); expanded Advanced options, Diagnostics raw JSON and footer actions are fully reachable without clipping at narrow sizes and on resize.
+- Provider details, Subscriptions, History and Setup Wizard use the same content-driven ScrollView pattern; long provider lists adapt their row budget to window height; headers/tabs/buttons wrap or elide without horizontal overflow.
+- Authorization: OpenCode Go reuses active credentials from `~/.local/share/opencode/auth.json` or the active `credential` row in `~/.local/share/opencode/opencode.db` (including `opencode-go` and `opencode` integration ids), stores OAuth tokens through the secret backend, refreshes them automatically, and supports an in-app device-code browser login that polls safely and opens the system default browser. Codex reads `~/.codex/auth.json`, refreshes expired access tokens via the OAuth token endpoint while preserving unknown fields and 0600 permissions, shows a clear re-login banner when expired, and supports PKCE browser login with a loopback callback (state/CSRF validation) writing the CLI-compatible auth file. Login failures surface one inline message instead of duplicates. Existing CLI sessions are never modified during detection; only explicit user login/refresh writes tokens.
+- Limit presentation: one bar per independent limit with used/remaining toggle, remaining amount, reset countdown, renewal date, balance/credits, and no fake 0% for unavailable data. Usage-only limits (for example Copilot AI credits) are labelled “Used: …” without a misleading cap, local CLI token statistics are collapsed under a separate “Local CLI statistics” section with an explicit disclaimer, and duplicate provider/subscription names are removed.
+- Polish localization: clearer “Widok: wykorzystane/pozostałe limity”, day pluralization in countdowns, and consistent limit/reset wording.
+- Update lifecycle: `install-garuda.sh` removes stale applet package files before install, verifies installed `aium-ctl`, applet metadata and running daemon versions, restarts the user service, clears the Plasma QML cache and restarts plasma-plasmashell when active. Added `tests/check_versions.py` to enforce CMake, applet metadata, Arch/Fedora packaging, CHANGELOG and website version consistency.
+
 ## 0.2.2 — 2026-12-22
 
 ### Changed
