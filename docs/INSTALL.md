@@ -8,7 +8,7 @@ Release assets include:
 - `ai-usage-monitor-<version>.*.rpm` — Fedora / openSUSE / RHEL-family
 - `ai-usage-monitor-<version>-Linux.tar.gz` — generic binary archive
 
-Arch Linux: use `packaging/arch/PKGBUILD` (`makepkg -si`). Fedora: use
+Arch Linux / Garuda Linux: run `sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg`, then from a clone of the repository run `cp packaging/arch/PKGBUILD . && makepkg -si`. Fedora: use
 `packaging/fedora/ai-usage-monitor.spec` (`rpmbuild -ba` or `fedpkg`). Debian/Ubuntu
 source package metadata is in `packaging/debian/`; the binary `.deb` can also be
 produced with `scripts/build-packages.sh` (`cpack -G DEB`).
