@@ -8,7 +8,22 @@ Release assets include:
 - `ai-usage-monitor-<version>.*.rpm` — Fedora / openSUSE / RHEL-family
 - `ai-usage-monitor-<version>-Linux.tar.gz` — generic binary archive
 
-Arch Linux / Garuda Linux: run `sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg`, then from a clone of the repository run `cp packaging/arch/PKGBUILD . && makepkg -si`. Fedora: use
+Arch Linux / Garuda Linux: use the one-command installer `install-garuda.sh` (installs build dependencies with pacman, builds, runs tests, installs to `/usr`, enables the user service and records an uninstall manifest):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh -o /tmp/aium-install.sh
+bash /tmp/aium-install.sh
+```
+
+Uninstall later (keeps config/history by default):
+
+```bash
+bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall
+# or also delete config, history and cache:
+bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall --purge
+```
+
+Alternatively build an Arch package with `cp packaging/arch/PKGBUILD . && makepkg -si` (after `sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg`). Fedora: use
 `packaging/fedora/ai-usage-monitor.spec` (`rpmbuild -ba` or `fedpkg`). Debian/Ubuntu
 source package metadata is in `packaging/debian/`; the binary `.deb` can also be
 produced with `scripts/build-packages.sh` (`cpack -G DEB`).

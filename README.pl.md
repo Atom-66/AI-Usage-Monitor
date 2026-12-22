@@ -94,7 +94,18 @@ sudo cmake --install build --prefix /usr
 
 Pakiety: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ` lub
 `scripts/build-packages.sh`. Pliki `PKGBUILD` (Arch) i `.spec` (Fedora) są w
-`packaging/`. Instrukcja instalacji: [docs/INSTALL.pl.md](docs/INSTALL.pl.md).
+`packaging/`.
+
+### Szybka instalacja na Garuda Linux / Arch Linux
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh -o /tmp/aium-install.sh
+bash /tmp/aium-install.sh
+```
+
+Deinstalacja: `bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall`
+(dodaj `--purge`, aby usunąć też konfigurację, historię i cache).
+Instrukcja instalacji: [docs/INSTALL.pl.md](docs/INSTALL.pl.md).
 
 ## Znane ograniczenia 0.1.0
 

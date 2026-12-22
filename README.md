@@ -107,6 +107,16 @@ sudo cmake --install build --prefix /usr
 
 Packages: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ`, or
 `scripts/build-packages.sh`. Arch `PKGBUILD` and Fedora `.spec` are in `packaging/`.
+
+### Quick install on Garuda Linux / Arch Linux
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh -o /tmp/aium-install.sh
+bash /tmp/aium-install.sh
+```
+
+Uninstall later with `bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall`
+(add `--purge` to also delete config, history and cache).
 See [docs/INSTALL.md](docs/INSTALL.md) for enabling the Plasma applet, daemon and
 autostart.
 
