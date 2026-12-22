@@ -331,6 +331,7 @@
   "browserLoginHint": "Opens your default browser. No token copying or terminal commands are needed.",
   "browserLoginSuccess": "Signed in successfully.",
   "browserLoginFailed": "Sign-in failed",
+  "browserLoginCancel": "Cancel sign-in",
   "authRemediateHint": "Use the button below to sign in again or configure this provider.",
   "configureAction": "Configure",
   "localStatistics": "Local CLI statistics",

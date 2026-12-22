@@ -2,6 +2,12 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.3.3 — 2026-12-22
+
+### Fixed
+- OpenCode Go browser sign-in opened no usable page: the live device endpoint returns a root-relative `verification_uri_complete` (`/console/device?user_code=…&client_id=opencode-cli`), which the app passed straight to the browser. It now resolves relative verification URIs against the console origin and rejects invalid/non-HTTP(S) URLs, and the login-flow test covers the relative form.
+- Stuck “Waiting for browser sign-in…” state blocked other actions: browser login can now be cancelled from the provider details and provider editor, starting a sign-in for another provider no longer silently does nothing, and the provider editor’s busy state only applies to the provider currently signing in, so saving/testing an API token is not blocked by an abandoned browser login.
+
 ## 0.3.2 — 2026-12-22
 
 ### Fixed

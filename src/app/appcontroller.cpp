@@ -531,6 +531,11 @@ void AppController::cleanupBrowserLogin()
     m_browserTokenUrl.clear();
 }
 
+void AppController::cancelBrowserLogin()
+{
+    cleanupBrowserLogin();
+}
+
 void AppController::failBrowserLogin(const QString &providerId, const QString &message)
 {
     cleanupBrowserLogin();
@@ -676,7 +681,7 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
             QUrl(console + QStringLiteral("/auth/device/code")),
             {{QStringLiteral("client_id"), QStringLiteral("opencode-cli")},
              {QStringLiteral("supports_org_scope"), QStringLiteral("true")}},
-            15000, [this, gen, providerId](const HttpResponse &resp) {
+            15000, [this, gen, providerId, console](const HttpResponse &resp) {
                 if (gen != m_browserGeneration)
                     return;
                 const QJsonObject o = resp.json.object();
@@ -689,6 +694,18 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
                                      QStringLiteral("Could not start OpenCode sign-in (HTTP %1)").arg(resp.status));
                     return;
                 }
+                // The live endpoint returns a root-relative verification path
+                // (e.g. "/console/device?user_code=...&client_id=opencode-cli").
+                QUrl verificationUrl(uri);
+                if (verificationUrl.isRelative())
+                    verificationUrl = QUrl(console).resolved(verificationUrl);
+                if (!verificationUrl.isValid() || verificationUrl.host().isEmpty()
+                    || (verificationUrl.scheme() != QLatin1String("https")
+                        && verificationUrl.scheme() != QLatin1String("http"))) {
+                    failBrowserLogin(providerId,
+                                     QStringLiteral("Could not start OpenCode sign-in (invalid verification URL)"));
+                    return;
+                }
                 m_browserDeviceCode = device;
                 int interval = o.value(QStringLiteral("interval")).toInt(5);
                 if (interval < 1)
@@ -698,7 +715,7 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
                     expires = 900;
                 m_browserExpiresAt = QDateTime::currentDateTimeUtc().addSecs(expires);
                 if (qEnvironmentVariableIntValue("AIUM_OPENCODE_NO_BROWSER") != 1) {
-                    if (!QDesktopServices::openUrl(QUrl(uri))) {
+                    if (!QDesktopServices::openUrl(verificationUrl)) {
                         failBrowserLogin(providerId, QStringLiteral("Could not open the system default browser for OpenCode sign-in"));
                         return;
                     }

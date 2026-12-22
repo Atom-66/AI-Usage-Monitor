@@ -40,6 +40,7 @@ Rectangle {
     signal installComponent(string component)
     signal loginProvider(string providerType)
     signal browserLoginRequested(string providerId, string providerType)
+    signal cancelLoginRequested()
     signal hermesBrowserLogin(string providerId, string baseUrl)
     signal disconnectProvider(string providerId)
 
@@ -194,7 +195,8 @@ Rectangle {
     }
     function selectedProblematic() { return root.isProblematic(root.selectedSnapshot); }
     function selectedBusy() {
-        return root.testing || root.installing || root.loginBusy || root.hermesLoginBusy;
+        return root.testing || root.installing || root.hermesLoginBusy
+               || (root.loginBusy && root.loginProviderId === root.selectedId);
     }
     function transientMessage() {
         var p = root.currentProvider();
@@ -829,6 +831,11 @@ Rectangle {
                                             root.secretStatus = "";
                                             root.browserLoginRequested(root.selectedId, root.currentProvider().type);
                                         }
+                                    }
+                                    SecondaryButton {
+                                        visible: root.loginBusy && root.loginProviderId === root.selectedId
+                                        text: H.t(root.strings, "browserLoginCancel")
+                                        onClicked: root.cancelLoginRequested()
                                     }
                                     SecondaryButton {
                                         visible: root.currentProvider() !== null && root.currentProvider().type === "opencode-go"

@@ -494,7 +494,7 @@ td:nth-child(3){color:var(--color-text-muted)}
       <h1>AI Usage Monitor</h1>
       <p class="lead">Native Linux / KDE Plasma 6 manager for monitoring AI subscriptions, quotas and usage: multiple independent limits, reset countdowns, subscriptions and costs, history and notifications — from one shared local daemon.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/latest" target="_blank" rel="noopener">Download v0.3.2</a>
+        <a class="btn btn-primary" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/latest" target="_blank" rel="noopener">Download v0.3.3</a>
         <a class="btn btn-secondary" href="https://github.com/Atom-66/AI-Usage-Monitor" target="_blank" rel="noopener">Source on GitHub</a>
       </div>
       <div class="cmd-box">
@@ -505,7 +505,7 @@ td:nth-child(3){color:var(--color-text-muted)}
     <aside class="hero-panel" aria-label="AI Usage Monitor technical summary">
       <div class="panel-head">
         <span class="panel-title">Project snapshot</span>
-        <span class="panel-tag">v0.3.2</span>
+        <span class="panel-tag">v0.3.3</span>
       </div>
       <dl class="panel-list">
         <div><dt>Stack</dt><dd>C++20 · Qt 6 · QML</dd></div>
@@ -515,7 +515,7 @@ td:nth-child(3){color:var(--color-text-muted)}
         <div><dt>Storage</dt><dd>SQLite history</dd></div>
         <div><dt>Providers</dt><dd>11 modules</dd></div>
         <div><dt>License</dt><dd>GPL-3.0-or-later</dd></div>
-        <div><dt>Version</dt><dd>0.3.2</dd></div>
+        <div><dt>Version</dt><dd>0.3.3</dd></div>
         <div><dt>Telemetry</dt><dd>none</dd></div>
       </dl>
       <div class="panel-foot"><span>aiusage.atomicmc.pl</span><span>Linux</span></div>
@@ -629,7 +629,7 @@ td:nth-child(3){color:var(--color-text-muted)}
         <li>Reads <code>aium-ctl snapshot --json</code> through Plasma5Support — the daemon owns providers and the applet never talks to provider APIs directly.</li>
         <li>Uses Plasma 6 / Kirigami APIs, ported from the removed Plasma 5 extras.</li>
       </ul>
-      <div class="callout"><strong>Verification status.</strong> The v0.3.2 applet layout and interactions were verified in a rootless Plasma 6 plasmoidviewer/plasmawindowed runtime (dark/light, English/Polish, 0–8 providers, expand/collapse, wheel scrolling and 100–200% scaling). Full placement inside a running plasmashell panel and Wayland verification remain tracked separately and are not claimed here.</div>
+      <div class="callout"><strong>Verification status.</strong> The v0.3.3 applet layout and interactions were verified in a rootless Plasma 6 plasmoidviewer/plasmawindowed runtime (dark/light, English/Polish, 0–8 providers, expand/collapse, wheel scrolling and 100–200% scaling). Full placement inside a running plasmashell panel and Wayland verification remain tracked separately and are not claimed here.</div>
     </div>
     <aside class="hero-panel" aria-label="Plasma applet specification">
       <div class="panel-head">
@@ -658,12 +658,12 @@ td:nth-child(3){color:var(--color-text-muted)}
     </div>
     <div class="table-wrap" role="region" aria-label="Provider integration table" tabindex="0">
       <table>
-        <caption>AI Usage Monitor provider integrations and v0.3.2 verification status</caption>
+        <caption>AI Usage Monitor provider integrations and v0.3.3 verification status</caption>
         <thead>
-          <tr><th scope="col">Provider</th><th scope="col">What it reads</th><th scope="col">Auth</th><th scope="col">v0.3.2 status</th></tr>
+          <tr><th scope="col">Provider</th><th scope="col">What it reads</th><th scope="col">Auth</th><th scope="col">v0.3.3 status</th></tr>
         </thead>
         <tbody>
-          <tr class="group-row"><th colspan="4" scope="rowgroup">Verified live (v0.3.2)<span class="group-note">Exercised against the real service or CLI on the development host.</span></th></tr>
+          <tr class="group-row"><th colspan="4" scope="rowgroup">Verified live (v0.3.3)<span class="group-note">Exercised against the real service or CLI on the development host.</span></th></tr>
           <tr>
             <td scope="row">OpenCode Go</td>
             <td>Rolling 5-hour, weekly and monthly windows with reset times; available models; local OpenCode session statistics.</td>
@@ -844,13 +844,13 @@ td:nth-child(3){color:var(--color-text-muted)}
         </div>
         <div class="tab-panel" id="panel-packages" role="tabpanel" aria-labelledby="tab-packages" tabindex="0" data-panel="packages">
           <div class="code-block"><span class="c"># Debian / Ubuntu / Linux Mint</span>
-<span class="c">$</span> sudo apt install ./ai-usage-monitor_0.3.2_amd64.deb
+<span class="c">$</span> sudo apt install ./ai-usage-monitor_0.3.3_amd64.deb
 
 <span class="c"># Fedora (or the .rpm from the release page)</span>
-<span class="c">$</span> sudo dnf install ./ai-usage-monitor-0.3.2-1.*.rpm
+<span class="c">$</span> sudo dnf install ./ai-usage-monitor-0.3.3-1.*.rpm
 
 <span class="c"># Generic Linux archive from the release page</span>
-<span class="c">$</span> tar -xzf ai-usage-monitor-0.3.2-Linux.tar.gz</div>
+<span class="c">$</span> tar -xzf ai-usage-monitor-0.3.3-Linux.tar.gz</div>
         </div>
         <div class="tab-panel" id="panel-source" role="tabpanel" aria-labelledby="tab-source" tabindex="0" data-panel="source">
           <div class="code-block"><span class="c"># Configure, build and run the test suite</span>
@@ -892,7 +892,7 @@ td:nth-child(3){color:var(--color-text-muted)}
       <div class="compat-item"><b>Debian / Ubuntu</b><span><code>.deb</code> package, Qt 6 runtime dependencies</span></div>
       <div class="compat-item"><b>Fedora / openSUSE / RHEL</b><span><code>.rpm</code> package or <code>packaging/fedora</code> spec</span></div>
       <div class="compat-item"><b>Arch / Garuda</b><span>One-line installer or <code>packaging/arch/PKGBUILD</code></span></div>
-      <div class="compat-item"><b>Generic Linux</b><span><code>ai-usage-monitor-0.3.2-Linux.tar.gz</code></span></div>
+      <div class="compat-item"><b>Generic Linux</b><span><code>ai-usage-monitor-0.3.3-Linux.tar.gz</code></span></div>
     </div>
     <div class="callout"><strong>Runtime requirements.</strong> Qt 6.5+ and the SQLite Qt driver. KWallet6 and Plasma 6 are recommended for the applet and secure storage. The standalone app and daemon were verified live on X11; the Plasma applet runtime is pending verification as noted above.</div>
   </div>
@@ -902,26 +902,26 @@ td:nth-child(3){color:var(--color-text-muted)}
   <div class="wrap">
     <div class="section-head">
       <span class="eyebrow">Download</span>
-      <h2>v0.3.2 release assets.</h2>
+      <h2>v0.3.3 release assets.</h2>
       <p>Direct downloads from the GitHub release. Checksums are published in <code>SHA256SUMS</code>.</p>
     </div>
     <div class="download-grid">
       <div class="asset-list">
         <div class="asset">
-          <div class="asset-info"><span class="asset-name">ai-usage-monitor_0.3.2_amd64.deb</span><span class="asset-meta">Debian / Ubuntu package</span></div>
-          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.2/ai-usage-monitor_0.3.2_amd64.deb">Download .deb ↓</a>
+          <div class="asset-info"><span class="asset-name">ai-usage-monitor_0.3.3_amd64.deb</span><span class="asset-meta">Debian / Ubuntu package</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.3/ai-usage-monitor_0.3.3_amd64.deb">Download .deb ↓</a>
         </div>
         <div class="asset">
-          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.3.2-Linux.rpm</span><span class="asset-meta">Fedora / openSUSE / RHEL-family package</span></div>
-          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.2/ai-usage-monitor-0.3.2-Linux.rpm">Download .rpm ↓</a>
+          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.3.3-Linux.rpm</span><span class="asset-meta">Fedora / openSUSE / RHEL-family package</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.3/ai-usage-monitor-0.3.3-Linux.rpm">Download .rpm ↓</a>
         </div>
         <div class="asset">
-          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.3.2-Linux.tar.gz</span><span class="asset-meta">Generic Linux archive</span></div>
-          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.2/ai-usage-monitor-0.3.2-Linux.tar.gz">Download .tar.gz ↓</a>
+          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.3.3-Linux.tar.gz</span><span class="asset-meta">Generic Linux archive</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.3/ai-usage-monitor-0.3.3-Linux.tar.gz">Download .tar.gz ↓</a>
         </div>
         <div class="asset">
           <div class="asset-info"><span class="asset-name">SHA256SUMS</span><span class="asset-meta">SHA-256 checksums for all release assets</span></div>
-          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.2/SHA256SUMS">Download SHA256SUMS ↓</a>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.3/SHA256SUMS">Download SHA256SUMS ↓</a>
         </div>
       </div>
       <div class="download-aside">
@@ -951,7 +951,7 @@ td:nth-child(3){color:var(--color-text-muted)}
     <div class="faq">
       <details open>
         <summary>Which providers are verified?</summary>
-        <div class="faq-body"><p>Four providers were verified live in v0.3.2: OpenCode Go, Google Antigravity, GitHub Copilot and Hermes Agent. OpenCode Go also verified automatic reuse of the host CLI credential and the browser device-login flow against a local test server. ChatGPT / Codex browser PKCE login, token refresh and single-error handling were verified against a local OAuth/usage test server; a real OpenAI account login still requires the user. OpenRouter, DeepSeek API, OpenAI API, Anthropic API and Claude / Claude Code are implemented and parser tested but need account credentials or an existing CLI login. Google AI Pro / Gemini API is unavailable by design.</p></div>
+        <div class="faq-body"><p>Four providers were verified live in v0.3.3: OpenCode Go, Google Antigravity, GitHub Copilot and Hermes Agent. OpenCode Go also verified automatic reuse of the host CLI credential and the browser device-login flow against a local test server. ChatGPT / Codex browser PKCE login, token refresh and single-error handling were verified against a local OAuth/usage test server; a real OpenAI account login still requires the user. OpenRouter, DeepSeek API, OpenAI API, Anthropic API and Claude / Claude Code are implemented and parser tested but need account credentials or an existing CLI login. Google AI Pro / Gemini API is unavailable by design.</p></div>
       </details>
       <details>
         <summary>Why do some providers show Unavailable?</summary>
@@ -967,7 +967,7 @@ td:nth-child(3){color:var(--color-text-muted)}
       </details>
       <details>
         <summary>Is the Plasma applet verified?</summary>
-        <div class="faq-body"><p>The v0.3.2 applet was executed in a rootless Plasma 6 plasmoidviewer/plasmawindowed runtime with synthetic snapshots and validated in dark/light themes, English/Polish locales, 0–8 providers, expanded/collapsed details, scrolling, resizing and 100–200% scaling. Full placement inside a running plasmashell panel and Wayland are tracked separately.</p></div>
+        <div class="faq-body"><p>The v0.3.3 applet was executed in a rootless Plasma 6 plasmoidviewer/plasmawindowed runtime with synthetic snapshots and validated in dark/light themes, English/Polish locales, 0–8 providers, expanded/collapsed details, scrolling, resizing and 100–200% scaling. Full placement inside a running plasmashell panel and Wayland are tracked separately.</p></div>
       </details>
       <details>
         <summary>What license does it use?</summary>

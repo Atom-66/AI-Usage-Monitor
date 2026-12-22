@@ -284,8 +284,10 @@ void TestLoginFlow::openCodeBrowserLoginStoresOAuthAndRefreshes()
         xdg.set(tmp.filePath("xdg").toUtf8());
         EnvVar envA("OPENCODE_GO_API_KEY"); envA.unset();
         EnvVar envB("OPENCODE_API_KEY"); envB.unset();
-        EnvVar noBrowser("AIUM_OPENCODE_NO_BROWSER"); noBrowser.set("1");
+        EnvVar noBrowser("AIUM_OPENCODE_NO_BROWSER"); noBrowser.unset();
         EnvVar consoleEnv("AIUM_OPENCODE_CONSOLE_URL"); consoleEnv.unset();
+        UrlCatcher catcher;
+        QDesktopServices::setUrlHandler("http", &catcher, "handleUrl");
 
         MockHttp mock;
         QVERIFY(mock.start());
@@ -299,7 +301,7 @@ void TestLoginFlow::openCodeBrowserLoginStoresOAuthAndRefreshes()
                 deviceCodeClient = r.form.value("client_id");
                 if (r.form.value("supports_org_scope") != "true")
                     return mockJson(400, R"({"error":"invalid_request"})");
-                return mockJson(200, R"({"device_code":"dev-code-1","user_code":"ABCD-EFGH","verification_uri_complete":"https://opencode.ai/activate?code=ABCD-EFGH","expires_in":60,"interval":1})");
+                return mockJson(200, R"({"device_code":"dev-code-1","user_code":"ABCD-EFGH","verification_uri_complete":"/console/device?user_code=ABCD-EFGH&client_id=opencode-cli","expires_in":60,"interval":1})");
             }
             if (r.method == "POST" && r.path == "/console/auth/device/token") {
                 if (r.form.value("grant_type") == "urn:ietf:params:oauth:grant-type:device_code") {
@@ -360,6 +362,11 @@ void TestLoginFlow::openCodeBrowserLoginStoresOAuthAndRefreshes()
         QCOMPARE(controller.startBrowserLogin("opencode-go", "bogus-type"),
                  QString("ERROR: no browser login for this provider"));
         QCOMPARE(controller.startBrowserLogin("opencode-go", "opencode-go"), QString("started"));
+        // The live device endpoint returns a root-relative verification URI; the app must
+        // resolve it against the console origin before opening the browser.
+        QTRY_VERIFY_WITH_TIMEOUT(catcher.lastUrl.isValid(), 2000);
+        QCOMPARE(catcher.lastUrl.toString(),
+                 mock.url("/console/device?user_code=ABCD-EFGH&client_id=opencode-cli"));
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 10000);
         const QList<QVariant> args = finished.takeFirst();
         QCOMPARE(args.at(0).toBool(), true);
@@ -377,6 +384,7 @@ void TestLoginFlow::openCodeBrowserLoginStoresOAuthAndRefreshes()
         QCOMPARE(oc.value("limits").toArray().size(), 3);
         QVERIFY(!controller.snapshotJson().contains("oc-access"));
         QVERIFY(!controller.snapshotJson().contains("oc-refresh"));
+        QDesktopServices::unsetUrlHandler("http");
     }
 
 void TestLoginFlow::codexBrowserLoginPKCEStoresAppSessionAndRefreshes()

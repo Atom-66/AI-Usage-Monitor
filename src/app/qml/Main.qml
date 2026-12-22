@@ -93,7 +93,7 @@ ApplicationWindow {
 
     function t(key) { return H.t(window.tr, key) }
     function startBrowserLogin(providerId, providerType) {
-        if (window.loginBusy) return;
+        if (window.loginBusy && window.loginProviderId === providerId) return;
         window.loginProviderId = providerId;
         window.loginMessage = window.t("browserLoginWaiting");
         window.loginBusy = true;
@@ -102,6 +102,13 @@ ApplicationWindow {
             window.loginBusy = false;
             window.loginMessage = String(res).replace(/^ERROR:\s*/, "");
         }
+    }
+    function cancelBrowserLogin() {
+        controller.cancelBrowserLogin();
+        window.loginBusy = false;
+        window.loginProviderId = "";
+        window.loginMessage = "";
+        statusMessage.text = "";
     }
     function reloadSnapshot() {
         var parsed = JSON.parse(controller.snapshotJson || "{}");
@@ -442,6 +449,7 @@ ApplicationWindow {
                 loginMessage: window.loginMessage
                 loginProviderId: window.loginProviderId
                 onBrowserLoginRequested: function (id, type) { window.startBrowserLogin(id, type) }
+                onCancelLoginRequested: { window.cancelBrowserLogin() }
                 onSaveSettings: function (obj) {
                     var res = controller.saveSettings(JSON.stringify(obj));
                     statusMessage.text = res === "OK" ? "" : res;
@@ -539,6 +547,7 @@ ApplicationWindow {
                     window.view = 1;
                 }
                 onLoginRequested: function (id, type) { window.startBrowserLogin(id, type) }
+                onCancelLoginRequested: { window.cancelBrowserLogin() }
                 onConfigureRequested: function (id) {
                     window.selectedProvider = "";
                     window.view = 3;

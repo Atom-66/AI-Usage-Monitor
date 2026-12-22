@@ -23,6 +23,7 @@ Rectangle {
     signal editSubscription(string providerId)
     signal loginRequested(string providerId, string providerType)
     signal configureRequested(string providerId)
+    signal cancelLoginRequested()
 
     readonly property string statusKey: H.shortStatusKey(provider)
     readonly property bool problematic: statusKey !== "statusOk"
@@ -238,8 +239,13 @@ Rectangle {
                                     primary: true
                                     text: root.loginBusyForMe() ? H.t(root.strings, "browserLoginWaiting")
                                                                 : H.t(root.strings, "browserLoginAgain")
-                                    enabled: !root.loginBusy
+                                    enabled: !root.loginBusyForMe()
                                     onClicked: root.loginRequested(root.provider.id, root.provider.type)
+                                }
+                                BannerButton {
+                                    visible: root.loginBusyForMe()
+                                    text: H.t(root.strings, "browserLoginCancel")
+                                    onClicked: root.cancelLoginRequested()
                                 }
                                 BannerButton {
                                     text: H.t(root.strings, "configureAction")

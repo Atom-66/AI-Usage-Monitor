@@ -63,6 +63,7 @@ public:
     Q_INVOKABLE QString startCliLogin(const QString &providerType);
     Q_INVOKABLE QString startHermesLogin(const QString &providerId, const QString &baseUrl);
     Q_INVOKABLE QString startBrowserLogin(const QString &providerId, const QString &providerType);
+    Q_INVOKABLE void cancelBrowserLogin();
     Q_INVOKABLE QString setSecret(const QString &providerId, const QString &secret);
     Q_INVOKABLE QString clearSecret(const QString &providerId);
     Q_INVOKABLE QString history(int days);

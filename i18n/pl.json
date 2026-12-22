@@ -331,6 +331,7 @@
   "browserLoginHint": "Otwiera domyślną przeglądarkę. Nie trzeba kopiować tokenów ani wpisywać poleceń w terminalu.",
   "browserLoginSuccess": "Zalogowano pomyślnie.",
   "browserLoginFailed": "Logowanie nie powiodło się",
+  "browserLoginCancel": "Anuluj logowanie",
   "authRemediateHint": "Użyj przycisku poniżej, aby zalogować się ponownie lub skonfigurować dostawcę.",
   "configureAction": "Skonfiguruj",
   "localStatistics": "Lokalne statystyki CLI",
