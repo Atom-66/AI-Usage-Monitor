@@ -7,10 +7,12 @@ import "helpers.js" as H
 ApplicationWindow {
     id: window
     visible: !controller.startMinimized
-    width: 560
-    height: 780
-    minimumWidth: 460
-    minimumHeight: 540
+    readonly property int availableWidth: Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1280
+    readonly property int availableHeight: Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 800
+    width: Math.min(620, availableWidth - 24, Math.max(420, Math.round(availableWidth * 0.42)))
+    height: Math.max(280, Math.min(820, availableHeight - 48, Math.round(availableHeight * 0.86)))
+    minimumWidth: 300
+    minimumHeight: 280
     title: t("appTitle")
     color: theme.bg
     palette.window: theme.bg
@@ -57,6 +59,7 @@ ApplicationWindow {
     property string selectedProvider: ""
     property bool showRemaining: false
     property bool startupHandled: false
+    property bool refreshing: false
 
     function t(key) { return H.t(window.tr, key) }
     function reloadSnapshot() {
@@ -106,6 +109,17 @@ ApplicationWindow {
         else
             statusMessage.text = "";
     }
+    Timer {
+        id: refreshGuard
+        interval: 10000
+        onTriggered: window.refreshing = false
+    }
+    function beginRefresh() {
+        if (window.refreshing) return;
+        window.refreshing = true;
+        refreshGuard.restart();
+        controller.refreshAll();
+    }
     function toggleRemaining() {
         window.showRemaining = !window.showRemaining;
         patchSettings(function (s) { s.showRemaining = window.showRemaining; });
@@ -139,7 +153,14 @@ ApplicationWindow {
 
     Connections {
         target: controller
-        function onSnapshotChanged() { window.reloadSnapshot(); window.reloadSetupInfo(); }
+        function onSnapshotChanged() {
+            window.reloadSnapshot();
+            window.reloadSetupInfo();
+            if (window.refreshing) {
+                window.refreshing = false;
+                refreshGuard.stop();
+            }
+        }
         function onStringsChanged() { window.reloadStrings(); }
         function onSetupInfoChanged() { window.reloadSetupInfo(); }
         function onComponentInstallFinished(success, message) {
@@ -195,20 +216,24 @@ ApplicationWindow {
                 sourceSize.height: 64
             }
             ColumnLayout {
+                Layout.fillWidth: true
                 spacing: 0
                 Label {
+                    Layout.fillWidth: true
                     text: t("appTitle")
                     color: theme.text
                     font.pixelSize: 15
                     font.bold: true
+                    elide: Text.ElideRight
                 }
                 Label {
+                    Layout.fillWidth: true
                     text: window.selectedProvider.length > 0 ? t("providerDetails") : (controller.daemonConnected ? t("daemonConnected") : t("standaloneMode"))
                     color: theme.muted
                     font.pixelSize: 11
+                    elide: Text.ElideRight
                 }
             }
-            Item { Layout.fillWidth: true }
             ToolButton {
                 text: "✨"
                 font.pixelSize: 15
@@ -217,11 +242,29 @@ ApplicationWindow {
                 onClicked: { window.wizardFirstRun = false; window.showWizard = true; }
             }
             ToolButton {
-                text: "↻"
-                font.pixelSize: 19
+                id: refreshButton
+                enabled: !window.refreshing
+                implicitWidth: 30
+                implicitHeight: 30
                 ToolTip.visible: hovered
-                ToolTip.text: t("refresh")
-                onClicked: controller.refreshAll()
+                ToolTip.text: window.refreshing ? t("refreshing") : t("refresh")
+                contentItem: Item {
+                    Label {
+                        anchors.centerIn: parent
+                        visible: !window.refreshing
+                        text: "↻"
+                        color: window.theme.text
+                        font.pixelSize: 19
+                    }
+                    BusyIndicator {
+                        anchors.centerIn: parent
+                        visible: window.refreshing
+                        running: window.refreshing
+                        width: 22
+                        height: 22
+                    }
+                }
+                onClicked: window.beginRefresh()
             }
             ToolButton {
                 text: "⚙"
@@ -254,7 +297,7 @@ ApplicationWindow {
                 color: theme.orange
                 font.pixelSize: 11
                 elide: Text.ElideMiddle
-                Layout.maximumWidth: 230
+                Layout.maximumWidth: Math.min(230, window.width * 0.45)
             }
         }
     }
@@ -271,12 +314,13 @@ ApplicationWindow {
             Repeater {
                 model: ["usageTab", "subscriptionsTab", "historyTab", "settingsTab"]
                 TabButton {
+                    width: (window.width - 20) / 4
                     text: window.t(modelData)
                     contentItem: Text {
                         text: window.t(modelData)
                         color: tabs.currentIndex === index ? window.theme.text : window.theme.muted
                         font.bold: tabs.currentIndex === index
-                        font.pixelSize: 12
+                        font.pixelSize: window.width < 400 ? 11 : 12
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
@@ -319,6 +363,7 @@ ApplicationWindow {
             }
 
             SettingsView {
+                id: settingsView
                 theme: window.theme
                 strings: window.tr
                 settings: window.settings
@@ -326,7 +371,14 @@ ApplicationWindow {
                 providerTypes: window.providerTypes
                 setupInfo: window.setupInfo
                 installMessage: window.componentInstallMessage
+                installing: window.installingComponent
+                cliLoginMessage: window.cliLoginMessage
+                hermesLoginBusy: window.hermesLoginBusy
+                hermesLoginMessage: window.hermesLoginMessage
                 diagnosticsLoader: function () { return controller.diagnostics(); }
+                initialSection: controller.startupSettingsSection
+                initialAdvanced: controller.startupSettingsAdvanced
+                initialProvider: controller.startupSettingsProvider
                 onSaveSettings: function (obj) {
                     var res = controller.saveSettings(JSON.stringify(obj));
                     statusMessage.text = res === "OK" ? "" : res;
@@ -335,18 +387,30 @@ ApplicationWindow {
                     var res = controller.addProvider(type);
                     statusMessage.text = res.indexOf("ERROR") === 0 ? res : "";
                 }
-                onRemoveProvider: function (id) { controller.removeProvider(id); }
-                onSetSecret: function (id, secret) {
-                    statusMessage.text = controller.setSecret(id, secret);
+                onRemoveProvider: function (id) {
+                    var res = controller.removeProvider(id);
+                    statusMessage.text = res.indexOf("ERROR") === 0 ? res : "";
                 }
-                onClearSecret: function (id) { controller.clearSecret(id); }
+                onSetSecret: function (id, secret) {
+                    var res = controller.setSecret(id, secret);
+                    var msg = (res === "stored" || res === "OK") ? t("keyStored") : res;
+                    settingsView.secretStatus = msg;
+                    statusMessage.text = msg;
+                }
+                onClearSecret: function (id) {
+                    controller.clearSecret(id);
+                }
                 onTestProvider: function (id) {
                     var res = controller.refreshProvider(id);
-                    statusMessage.text = res.indexOf("rate limited") >= 0 ? res : t("connectionTestStarted");
+                    var msg = res.indexOf("rate limited") >= 0 ? res : t("connectionTestStarted");
+                    settingsView.secretStatus = msg;
+                    statusMessage.text = msg;
                 }
                 onUseExistingAuth: function (id) {
                     var res = controller.useExistingAuth(id);
-                    statusMessage.text = res.indexOf("OK") === 0 ? t("existingAuthUsed") : t("existingAuthFailed");
+                    var msg = res.indexOf("OK") === 0 ? t("existingAuthUsed") : t("existingAuthFailed");
+                    settingsView.secretStatus = msg;
+                    statusMessage.text = msg;
                     controller.refreshSetupInfo();
                 }
                 onInstallComponent: function (component) {
@@ -356,12 +420,14 @@ ApplicationWindow {
                     if (res.indexOf("ERROR") === 0) {
                         window.installingComponent = false;
                         statusMessage.text = res;
+                        settingsView.secretStatus = res;
                     }
                 }
                 onLoginProvider: function (type) {
                     window.cliLoginMessage = t("waitingAuth");
                     var res = controller.startCliLogin(type);
                     statusMessage.text = res.indexOf("ERROR") === 0 ? res : t("waitingAuth");
+                    settingsView.secretStatus = statusMessage.text;
                 }
                 onHermesBrowserLogin: function (id, url) {
                     window.hermesLoginBusy = true;
@@ -376,6 +442,7 @@ ApplicationWindow {
                 onDisconnectProvider: function (id) {
                     controller.clearSecret(id);
                     window.saveProviderPatch(id, { enabled: false });
+                    settingsView.secretStatus = t("keyCleared");
                 }
             }
         }

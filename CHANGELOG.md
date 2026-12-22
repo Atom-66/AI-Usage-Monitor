@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.2.2 — 2026-12-22
+
+### Changed
+- UI polish without a rewrite: provider lists use in-place updates instead of rebuilding every row, refresh/test actions show immediate busy feedback, and the main window adapts its initial size to the available screen, including HiDPI scaling.
+- Settings reorganised into Integrations / General / Diagnostics with consistent cards, grouped fields, compact tabs, collapsible advanced options, show/hide for secret fields and explicit loading states. Often-used provider actions are primary; technical fields are grouped and hidden by default.
+- Responsive layouts across Usage, Subscriptions, History, Settings, Wizard and Provider detail: equal-width tabs, wrapping metadata, compact narrow-width labels, flexible cards and dialogs that fit smaller screens.
+- History chart adds horizontal guides, a max-token scale, capped bar widths and hover details; subscription conversion totals are hidden when no conversion applies.
+- Plasma 6 applet: theme-aware symbolic panel icon (kept separate from the full-colour app icon), popup that auto-sizes to its content and scrolls when needed, usage/remaining percentages consistent with the toggle, localised reset countdowns, clickable provider details and clearer action tooltips.
+- Diagnostics tab shows issues as actionable rows, raw diagnostics are scrollable/copyable, and error text no longer ends with empty colon details.
+- Website screenshots and version references refreshed for 0.2.2.
+
 ## 0.2.1 — 2026-12-22
 
 ### Fixed

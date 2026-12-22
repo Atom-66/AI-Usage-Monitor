@@ -29,11 +29,19 @@ int main(int argc, char **argv)
     }
 
     const QByteArray screenshotPath = qgetenv("AIUM_SCREENSHOT_PATH");
+    auto *rootWindow = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    if (rootWindow) {
+        const int forcedWidth = qEnvironmentVariableIntValue("AIUM_WINDOW_WIDTH");
+        const int forcedHeight = qEnvironmentVariableIntValue("AIUM_WINDOW_HEIGHT");
+        if (forcedWidth > 0 || forcedHeight > 0)
+            rootWindow->resize(forcedWidth > 0 ? forcedWidth : rootWindow->width(),
+                               forcedHeight > 0 ? forcedHeight : rootWindow->height());
+    }
     if (!screenshotPath.isEmpty()) {
         const int delayMs = qEnvironmentVariableIntValue("AIUM_SCREENSHOT_DELAY_MS") > 0
                                 ? qEnvironmentVariableIntValue("AIUM_SCREENSHOT_DELAY_MS")
                                 : 6000;
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QQuickWindow *window = rootWindow;
         if (window) {
             QTimer::singleShot(delayMs, window, [window, screenshotPath]() {
                 const QImage image = window->grabWindow();

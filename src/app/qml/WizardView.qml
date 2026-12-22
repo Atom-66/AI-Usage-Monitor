@@ -356,7 +356,11 @@ Rectangle {
                         model: root.step === 0 ? root.typeKeys() : []
                         delegate: Rectangle {
                             Layout.fillWidth: true
-                            color: root.theme.card; radius: 8; border.color: root.theme.border
+                            property bool isSelected: root.selectedMap[modelData] === true
+                            color: isSelected ? root.theme.cardAlt : root.theme.card
+                            radius: 8
+                            border.color: isSelected ? root.theme.accent : root.theme.border
+                            border.width: isSelected ? 1.5 : 1
                             implicitHeight: svcRow.implicitHeight + 14
                             RowLayout {
                                 id: svcRow
@@ -521,9 +525,9 @@ Rectangle {
                                     }
                                     RowLayout {
                                         spacing: 6
-                                        Button {
+                                        PrimaryButton {
+                                            theme: root.theme
                                             text: H.t(root.strings, "wizardUseExisting")
-                                            highlighted: true
                                             onClicked: root.useExisting(accountCard.provId)
                                         }
                                         Button {
@@ -566,9 +570,9 @@ Rectangle {
                                     }
                                     RowLayout {
                                         spacing: 6
-                                        Button {
+                                        PrimaryButton {
+                                            theme: root.theme
                                             text: root.hermesLoginBusy ? H.t(root.strings, "hermesLoginWaiting") : H.t(root.strings, "hermesBrowserLogin")
-                                            highlighted: true
                                             enabled: !root.hermesLoginBusy
                                             onClicked: root.hermesBrowserLogin(accountCard.provId, hermesUrlField.text)
                                         }
@@ -643,9 +647,9 @@ Rectangle {
                                     }
                                     RowLayout {
                                         spacing: 6
-                                        Button {
+                                        PrimaryButton {
+                                            theme: root.theme
                                             text: H.t(root.strings, "wizardSaveAndTest")
-                                            highlighted: true
                                             onClicked: root.connectWithKey(accountCard.provId, apiKeyField.text, true)
                                         }
                                         Button {
@@ -834,10 +838,10 @@ Rectangle {
                         root.finishedSetup();
                     }
                 }
-                Button {
+                PrimaryButton {
+                    theme: root.theme
                     visible: root.step < 3
                     text: H.t(root.strings, "wizardNext") + " ›"
-                    highlighted: true
                     enabled: root.step !== 0 || root.selectedCount > 0
                     onClicked: {
                         if (root.step === 0) {
@@ -851,10 +855,10 @@ Rectangle {
                         root.step += 1;
                     }
                 }
-                Button {
+                PrimaryButton {
+                    theme: root.theme
                     visible: root.step === 3
                     text: H.t(root.strings, "wizardFinish")
-                    highlighted: true
                     onClicked: {
                         root.applySelectionAndSave();
                         root.finishedSetup();

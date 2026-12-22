@@ -137,14 +137,29 @@ PlasmoidItem {
         return Kirigami.Theme.positiveTextColor;
     }
 
+    function showRemainingEffective() {
+        return Plasmoid.configuration.showRemaining || root.globalShowRemaining;
+    }
+
     function displayPercent(limit) {
-        var rem = Plasmoid.configuration.showRemaining || root.globalShowRemaining;
-        if (rem) {
+        if (root.showRemainingEffective()) {
             if (limit.remaining !== null && limit.remaining !== undefined)
                 return Math.max(0, Math.min(100, limit.remaining));
             return 100 - limit.percent;
         }
         return Math.max(0, Math.min(100, limit.percent));
+    }
+
+    function displayPercentLabel(limit) {
+        return Math.round(root.displayPercent(limit)) + "% "
+               + (root.showRemainingEffective() ? root.t("remaining", "pozostało") : root.t("used", "wykorzystano"));
+    }
+
+    function otherPercentLabel(limit) {
+        var pct = root.showRemainingEffective()
+                  ? Math.round(limit.percent)
+                  : Math.round(limit.remaining !== null && limit.remaining !== undefined ? limit.remaining : 100 - limit.percent);
+        return (root.showRemainingEffective() ? root.t("Used: ", "Wykorzystano: ") : root.t("Remaining: ", "Pozostało: ")) + pct + "%";
     }
 
     function panelLimit() {
@@ -173,10 +188,11 @@ PlasmoidItem {
         var d = Math.floor(s / 86400);
         var h = Math.floor((s % 86400) / 3600);
         var m = Math.floor((s % 3600) / 60);
-        if (d > 0) return d + "d " + h + "h";
-        if (h > 0) return h + "h " + m + "m";
-        if (m > 0) return m + "m";
-        return s + "s";
+        var pl = Qt.locale().name.toLowerCase().indexOf("pl") >= 0;
+        if (d > 0) return d + (pl ? "d " : "d ") + h + (pl ? " godz." : "h");
+        if (h > 0) return h + (pl ? " godz. " : "h ") + m + (pl ? " min" : "m");
+        if (m > 0) return m + (pl ? " min" : "m");
+        return s + (pl ? " s" : "s");
     }
 
     function formatTokens(n) {
@@ -254,15 +270,20 @@ PlasmoidItem {
     }
 
     fullRepresentation: Item {
-        Layout.minimumWidth: 340
-        Layout.preferredWidth: 420
-        Layout.minimumHeight: 420
-        Layout.preferredHeight: 560
-        implicitWidth: 420
-        implicitHeight: 560
+        id: fullRep
+        readonly property int maxListHeight: 416
+        implicitWidth: 380
+        implicitHeight: mainCol.implicitHeight
+        Layout.minimumWidth: 320
+        Layout.preferredWidth: 380
+        Layout.maximumWidth: 430
+        Layout.minimumHeight: 150
+        Layout.preferredHeight: implicitHeight
+        Layout.maximumHeight: maxListHeight + 148
 
         ColumnLayout {
-            anchors.fill: parent
+            id: mainCol
+            width: parent.width
             spacing: 0
 
             // Header: title column can shrink; icon-only buttons with tooltips never clip.
@@ -334,11 +355,12 @@ PlasmoidItem {
             PlasmaComponents3.ScrollView {
                 id: scrollArea
                 Layout.fillWidth: true
-                Layout.fillHeight: true
+                Layout.preferredHeight: Math.min(fullRep.maxListHeight, Math.max(44, listCol.implicitHeight))
                 Layout.leftMargin: 8
                 Layout.rightMargin: 8
                 Layout.topMargin: 8
                 Layout.bottomMargin: 4
+                clip: true
                 contentWidth: availableWidth
                 contentHeight: listCol.implicitHeight
 
@@ -389,6 +411,8 @@ PlasmoidItem {
                                     implicitHeight: headerRow.implicitHeight
                                     MouseArea {
                                         anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
                                         onClicked: root.selectedId = (root.selectedId === modelData.id) ? "" : modelData.id
                                     }
                                     RowLayout {
@@ -449,7 +473,7 @@ PlasmoidItem {
                                             PlasmaComponents3.Label {
                                                 text: {
                                                     root.countdownTick;
-                                                    return Math.round(modelData.percent) + "% " + root.t("used", "wykorzystano");
+                                                    return root.displayPercentLabel(modelData);
                                                 }
                                                 font.bold: true
                                                 font.pointSize: 9
@@ -478,7 +502,7 @@ PlasmoidItem {
                                                 root.countdownTick;
                                                 var bits = [];
                                                 if (modelData.hasRemaining)
-                                                    bits.push(root.t("Remaining: ", "Pozostało: ") + Math.round(modelData.remaining) + "%");
+                                                    bits.push(root.otherPercentLabel(modelData));
                                                 if (modelData.resetsAt)
                                                     bits.push(root.t("resets in ", "reset za ") + root.countdown(modelData.resetsAt));
                                                 return bits.join(" · ");
@@ -517,16 +541,6 @@ PlasmoidItem {
                                           + (modelData.models && modelData.models.length ? " · " + modelData.models.length + " " + root.t("models", "modeli") : "")
                                 }
 
-                                PlasmaComponents3.Label {
-                                    Layout.fillWidth: true
-                                    font.pointSize: 9
-                                    opacity: 0.85
-                                    wrapMode: Text.WordWrap
-                                    visible: !root.isOk(modelData)
-                                    text: root.shortStatus(modelData)
-                                    color: root.statusFor(modelData)
-                                }
-
                                 // Expanded details
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -563,7 +577,7 @@ PlasmoidItem {
                                               + (modelData.requests ? " · " + root.t("requests ", "zapytań ") + modelData.requests : "")
                                     }
                                     Repeater {
-                                        model: (modelData.models || []).slice(0, 8)
+                                        model: (modelData.models || []).slice(0, 5)
                                         delegate: RowLayout {
                                             Layout.fillWidth: true
                                             spacing: 4
@@ -581,22 +595,7 @@ PlasmoidItem {
                                             }
                                         }
                                     }
-                                    PlasmaComponents3.Label {
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
-                                        font.pointSize: 8
-                                        opacity: 0.6
-                                        text: root.t("Data source: ", "Źródło danych: ") + (modelData.source || "—")
-                                              + " · " + root.confidenceLabel(modelData.confidence)
-                                    }
-                                    PlasmaComponents3.Label {
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
-                                        font.pointSize: 8
-                                        opacity: 0.6
-                                        text: root.t("Technical details and diagnostics are in AI Usage Monitor settings.",
-                                                     "Szczegóły techniczne i diagnostyka są w ustawieniach AI Usage Monitor.")
-                                    }
+
                                 }
                             }
                         }

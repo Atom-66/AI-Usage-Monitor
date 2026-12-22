@@ -40,7 +40,12 @@ AppController::AppController(QObject *parent) : QObject(parent)
     connectToBackend();
     refreshSetupInfo();
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
-        m_tray = new QSystemTrayIcon(QIcon(":/assets/icons/ai-usage-monitor.svg"), this);
+        // Prefer the named symbolic icon so the StatusNotifierItem exposes IconName to
+        // Plasma, which recolors symbolic icons for the current panel theme. The full-colour
+        // app icon stays for the window/task manager and is only a fallback here.
+        QIcon trayIcon = QIcon::fromTheme(QStringLiteral("ai-usage-monitor-symbolic"),
+                                           QIcon(QStringLiteral(":/assets/icons/ai-usage-monitor.svg")));
+        m_tray = new QSystemTrayIcon(trayIcon, this);
         m_menu = new QMenu();
         QAction *openAct = m_menu->addAction(QStringLiteral("Open AI Usage Monitor"));
         connect(openAct, &QAction::triggered, this, &AppController::showWindowRequested);
@@ -152,6 +157,22 @@ QString AppController::startupView() const
 bool AppController::startupWizard() const
 {
     return startupView() == "wizard";
+}
+
+int AppController::startupSettingsSection() const
+{
+    const int section = qEnvironmentVariableIntValue("AIUM_SETTINGS_SECTION");
+    return (section >= 0 && section <= 2) ? section : 0;
+}
+
+bool AppController::startupSettingsAdvanced() const
+{
+    return qEnvironmentVariableIntValue("AIUM_SETTINGS_ADVANCED") == 1;
+}
+
+QString AppController::startupSettingsProvider() const
+{
+    return QString::fromLocal8Bit(qgetenv("AIUM_SETTINGS_PROVIDER"));
 }
 
 void AppController::refreshSetupInfo()

@@ -19,6 +19,24 @@ Rectangle {
     function shownProviders() {
         return H.configuredProviders(root.providers);
     }
+    function syncProviders() {
+        var list = root.shownProviders();
+        for (var i = 0; i < list.length; ++i) {
+            var json = JSON.stringify(list[i]);
+            if (i < providerModel.count) {
+                providerModel.setProperty(i, "providerId", list[i].id);
+                providerModel.setProperty(i, "providerJson", json);
+            } else {
+                providerModel.append({ providerId: list[i].id, providerJson: json });
+            }
+        }
+        while (providerModel.count > list.length)
+            providerModel.remove(providerModel.count - 1);
+    }
+    onProvidersChanged: syncProviders()
+    Component.onCompleted: syncProviders()
+
+    ListModel { id: providerModel }
 
     ColumnLayout {
         anchors.fill: parent
@@ -35,11 +53,12 @@ Rectangle {
                 spacing: 6
                 Label {
                     text: root.shownProviders().length > 0
-                          ? (root.showRemaining ? H.t(root.strings, "showingRemaining") : H.t(root.strings, "showingUsed"))
+                          ? (root.width < 470 ? H.t(root.strings, "showingLimitsShort")
+                                              : (root.showRemaining ? H.t(root.strings, "showingRemaining") : H.t(root.strings, "showingUsed")))
                           : ""
                     visible: root.shownProviders().length > 0
                     color: root.theme.muted
-                    font.pixelSize: 11
+                    font.pixelSize: root.width < 470 ? 10 : 11
                     elide: Text.ElideRight
                     Layout.fillWidth: true
                 }
@@ -71,7 +90,7 @@ Rectangle {
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             Item {
                 width: usageScroll.availableWidth
-                height: innerPaddedCol.implicitHeight + 28
+                height: innerPaddedCol.implicitHeight + 38
                 ColumnLayout {
                     id: innerPaddedCol
                     anchors.left: parent.left
@@ -82,22 +101,32 @@ Rectangle {
                     anchors.topMargin: 2
                     spacing: 10
 
-                    Repeater {
-                        model: root.shownProviders()
+                    ListView {
+                        id: providerList
+                        Layout.fillWidth: true
+                        height: contentHeight
+                        interactive: false
+                        spacing: 10
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: providerModel
                         delegate: ProviderRow {
-                            Layout.fillWidth: true
+                            width: providerList.width
                             theme: root.theme
                             strings: root.strings
-                            provider: modelData
+                            provider: {
+                                var p = ({});
+                                try { p = JSON.parse(providerJson || "{}"); } catch (e) {}
+                                return p;
+                            }
                             settings: root.settings
                             showRemaining: root.showRemaining
-                            onClicked: root.providerSelected(modelData.id)
+                            onClicked: root.providerSelected(providerId)
                         }
                     }
 
                     // Empty state: no unconfigured provider takes space or shows errors.
                     Rectangle {
-                        visible: root.shownProviders().length === 0
+                        visible: providerModel.count === 0
                         Layout.fillWidth: true
                         Layout.topMargin: 12
                         color: root.theme.card
@@ -131,9 +160,9 @@ Rectangle {
                             RowLayout {
                                 Layout.alignment: Qt.AlignHCenter
                                 spacing: 8
-                                Button {
+                                PrimaryButton {
+                                    theme: root.theme
                                     text: H.t(root.strings, "configureNow")
-                                    highlighted: true
                                     onClicked: root.addProviderRequested()
                                 }
                                 Button {

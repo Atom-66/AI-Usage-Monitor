@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.2.1
+Version:        0.2.2
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,10 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.2.2-1
+- UI ergonomics, responsive layouts, theme-aware symbolic applet icon and content-sized Plasma popup.
+- Settings reorganised into Integrations, General and Diagnostics; clearer provider setup and diagnostics.
+
 * Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.2.1-1
 - Fix remote Hermes auth test failing with Qt 6.12 header casing; restart daemon on update
 

@@ -26,6 +26,9 @@ class AppController : public QObject {
     Q_PROPERTY(QString startupProvider READ startupProvider CONSTANT)
     Q_PROPERTY(bool startMinimized READ startMinimized CONSTANT)
     Q_PROPERTY(bool startupWizard READ startupWizard CONSTANT)
+    Q_PROPERTY(int startupSettingsSection READ startupSettingsSection CONSTANT)
+    Q_PROPERTY(bool startupSettingsAdvanced READ startupSettingsAdvanced CONSTANT)
+    Q_PROPERTY(QString startupSettingsProvider READ startupSettingsProvider CONSTANT)
 
 public:
     explicit AppController(QObject *parent = nullptr);
@@ -41,6 +44,9 @@ public:
     QString startupProvider() const;
     bool startMinimized() const;
     bool startupWizard() const;
+    int startupSettingsSection() const;
+    bool startupSettingsAdvanced() const;
+    QString startupSettingsProvider() const;
 
     Q_INVOKABLE void reload();
     Q_INVOKABLE void refreshAll();

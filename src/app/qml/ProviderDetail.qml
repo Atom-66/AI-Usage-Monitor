@@ -69,7 +69,7 @@ Rectangle {
 
             Item {
                 width: providerDetailScroll.availableWidth
-                height: innerPaddedCol.implicitHeight + 12 + 20
+                height: innerPaddedCol.implicitHeight + 12 + 36
                 ColumnLayout {
                     id: innerPaddedCol
                     anchors.left: parent.left
@@ -342,17 +342,18 @@ Rectangle {
                             anchors.fill: parent; anchors.margins: 8; spacing: 3
                             Label { text: H.t(root.strings, "tokens"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
                             GridLayout {
+                                Layout.fillWidth: true
                                 columns: 2; columnSpacing: 18; rowSpacing: 2
-                                Label { text: H.t(root.strings, "inputTokens"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { text: H.formatTokens(root.provider.inputTokens); color: root.theme.text; font.pixelSize: 11; font.bold: true }
-                                Label { text: H.t(root.strings, "outputTokens"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { text: H.formatTokens(root.provider.outputTokens); color: root.theme.text; font.pixelSize: 11; font.bold: true }
-                                Label { text: H.t(root.strings, "cacheRead"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { text: H.formatTokens(root.provider.cacheReadTokens); color: root.theme.text; font.pixelSize: 11 }
-                                Label { text: H.t(root.strings, "reasoning"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { text: H.formatTokens(root.provider.reasoningTokens); color: root.theme.text; font.pixelSize: 11 }
-                                Label { text: H.t(root.strings, "requestsLabel"); color: root.theme.muted; font.pixelSize: 11 }
-                                Label { text: String(root.provider.requests || 0); color: root.theme.text; font.pixelSize: 11 }
+                                Label { Layout.fillWidth: true; text: H.t(root.strings, "inputTokens"); color: root.theme.muted; font.pixelSize: 11 }
+                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: H.formatTokens(root.provider.inputTokens); color: root.theme.text; font.pixelSize: 11; font.bold: true }
+                                Label { Layout.fillWidth: true; text: H.t(root.strings, "outputTokens"); color: root.theme.muted; font.pixelSize: 11 }
+                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: H.formatTokens(root.provider.outputTokens); color: root.theme.text; font.pixelSize: 11; font.bold: true }
+                                Label { Layout.fillWidth: true; text: H.t(root.strings, "cacheRead"); color: root.theme.muted; font.pixelSize: 11 }
+                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: H.formatTokens(root.provider.cacheReadTokens); color: root.theme.text; font.pixelSize: 11 }
+                                Label { Layout.fillWidth: true; text: H.t(root.strings, "reasoning"); color: root.theme.muted; font.pixelSize: 11 }
+                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: H.formatTokens(root.provider.reasoningTokens); color: root.theme.text; font.pixelSize: 11 }
+                                Label { Layout.fillWidth: true; text: H.t(root.strings, "requestsLabel"); color: root.theme.muted; font.pixelSize: 11 }
+                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: String(root.provider.requests || 0); color: root.theme.text; font.pixelSize: 11 }
                             }
                         }
                     }

@@ -65,7 +65,7 @@ Rectangle {
 
         Item {
             width: subsScroll.availableWidth
-            height: innerPaddedCol.implicitHeight + 12 + 20
+            height: innerPaddedCol.implicitHeight + 12 + 36
             ColumnLayout {
                 id: innerPaddedCol
                 anchors.left: parent.left
@@ -157,6 +157,8 @@ Rectangle {
                         }
                         Label {
                             visible: !!root.subscriptions.convertedUSD
+                                     && ((root.subscriptions.totalsByCurrency || []).length > 1
+                                         || (((root.subscriptions.totalsByCurrency || [])[0] || {}).currency || "USD") !== "USD")
                             text: H.t(root.strings, "convertedTotal") + ": "
                                   + H.formatMoney(root.subscriptions.convertedUSD ? root.subscriptions.convertedUSD.monthly : 0, "USD") + " " + H.t(root.strings, "perMonth")
                                   + " • " + H.formatMoney(root.subscriptions.convertedUSD ? root.subscriptions.convertedUSD.yearly : 0, "USD") + " " + H.t(root.strings, "perYear")

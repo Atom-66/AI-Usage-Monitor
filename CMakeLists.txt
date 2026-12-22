@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AIUsageMonitor VERSION 0.2.1 LANGUAGES CXX)
+project(AIUsageMonitor VERSION 0.2.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,6 +60,7 @@ set(AIUM_QML_FILES
     src/app/qml/SettingsView.qml
     src/app/qml/WizardView.qml
     src/app/qml/Components.qml
+    src/app/qml/PrimaryButton.qml
     src/app/qml/helpers.js
 )
 set(AIUM_ICON_FILES

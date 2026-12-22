@@ -54,6 +54,12 @@ if "PlasmaComponents3.ToolTip {" not in main_qml:
     errors.append("header tool buttons must provide PlasmaComponents3.ToolTip children")
 if "preferredRepresentation:" not in main_qml:
     errors.append("main.qml must declare preferredRepresentation")
+if "implicitHeight: mainCol.implicitHeight" not in main_qml or "Layout.preferredHeight: implicitHeight" not in main_qml:
+    errors.append("full representation must size itself to its content (no fixed panel height)")
+if "Layout.preferredHeight: 560" in main_qml:
+    errors.append("full representation must not use a fixed 560px height")
+if "displayPercentLabel(modelData)" not in main_qml:
+    errors.append("applet percentage label must reflect used/remaining setting")
 for key in ("showPercentInPanel", "showRemaining", "pinned", "providerId", "limitId"):
     if key not in config_qml or key not in main_qml:
         errors.append(f"config key {key} missing from configGeneral.qml or main.qml")

@@ -102,6 +102,8 @@ Rectangle {
                     color: root.statusColor
                     font.pixelSize: 10
                     font.bold: true
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: root.width < 430 ? 108 : 170
                 }
             }
             Label {
@@ -117,6 +119,8 @@ Rectangle {
             text: root.subscriptionSummary()
             color: root.theme.muted
             font.pixelSize: 10
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
             elide: Text.ElideRight
         }
 
@@ -260,9 +264,8 @@ Rectangle {
             }
             Label {
                 visible: root.provider.hasCosts === true
-                text: H.t(root.strings, "costs") + ": "
-                      + H.formatMoney(root.provider.costMonth, root.provider.costCurrency) + " "
-                      + H.t(root.strings, "thisMonth")
+                text: H.t(root.strings, "costThisMonth") + ": "
+                      + H.formatMoney(root.provider.costMonth, root.provider.costCurrency)
                 color: root.theme.muted; font.pixelSize: 10
                 Layout.fillWidth: true
                 elide: Text.ElideRight

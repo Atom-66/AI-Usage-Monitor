@@ -47,7 +47,7 @@ Rectangle {
 
         Item {
             width: histScroll.availableWidth
-            height: innerPaddedCol.implicitHeight + 32
+            height: innerPaddedCol.implicitHeight + 44
             ColumnLayout {
                 id: innerPaddedCol
                 x: 12
@@ -57,18 +57,29 @@ Rectangle {
     
                 RowLayout {
                     Layout.fillWidth: true
-                    Label { text: H.t(root.strings, "usageHistory"); color: root.theme.text; font.bold: true; font.pixelSize: 14 }
-                    Item { Layout.fillWidth: true }
+                    spacing: 6
+                    Label {
+                        text: H.t(root.strings, "usageHistory")
+                        color: root.theme.text
+                        font.bold: true
+                        font.pixelSize: 14
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
                     ComboBox {
                         model: [7, 30, 90]
                         currentIndex: 1
-                        implicitWidth: 92
+                        implicitWidth: 72
+                        implicitHeight: 30
                         onActivated: root.days = model[currentIndex]
                     }
                     Label { text: H.t(root.strings, "days"); color: root.theme.muted; font.pixelSize: 11 }
-                    Button {
-                        text: H.t(root.strings, "refresh")
-                        flat: true
+                    ToolButton {
+                        text: "↻"
+                        implicitWidth: 30
+                        implicitHeight: 30
+                        ToolTip.visible: hovered
+                        ToolTip.text: H.t(root.strings, "refresh")
                         onClicked: { root.reload(); root.exportStatus = ""; }
                     }
                 }
@@ -80,7 +91,8 @@ Rectangle {
                     columnSpacing: 8
                     rowSpacing: 8
                     Rectangle {
-                        Layout.fillWidth: true; Layout.preferredWidth: 180
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         color: root.theme.card; radius: 8; border.color: root.theme.border
                         implicitHeight: 64
                         ColumnLayout {
@@ -93,7 +105,8 @@ Rectangle {
                         }
                     }
                     Rectangle {
-                        Layout.fillWidth: true; Layout.preferredWidth: 180
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         color: root.theme.card; radius: 8; border.color: root.theme.border
                         implicitHeight: 64
                         ColumnLayout {
@@ -116,38 +129,72 @@ Rectangle {
                     ColumnLayout {
                         id: chartCol
                         anchors.fill: parent; anchors.margins: 8; spacing: 4
-                        Label { text: H.t(root.strings, "dailyUsage") + " (" + H.t(root.strings, "tokens") + ")"; color: root.theme.muted; font.pixelSize: 10; font.bold: true }
                         RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Label {
+                                Layout.fillWidth: true
+                                text: H.t(root.strings, "dailyUsage") + " (" + H.t(root.strings, "tokens") + ")"
+                                color: root.theme.muted; font.pixelSize: 10; font.bold: true
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                text: "max " + H.formatTokens(root.maxDaily())
+                                color: root.theme.muted; font.pixelSize: 9
+                            }
+                        }
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 72
+                            Rectangle { x: 0; y: 1; width: parent.width; height: 1; color: root.theme.border }
+                            Rectangle { x: 0; y: Math.round(parent.height * 0.5); width: parent.width; height: 1; color: root.theme.border; opacity: 0.55 }
+                            Rectangle { x: 0; y: parent.height - 1; width: parent.width; height: 1; color: root.theme.border }
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: 2
+                                Repeater {
+                                    model: root.historyData.daily || []
+                                    delegate: Item {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        property real tokens: (modelData.inputTokens || 0) + (modelData.outputTokens || 0)
+                                        Rectangle {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            anchors.bottom: parent.bottom
+                                            width: Math.max(2, Math.min(28, parent.width * 0.78))
+                                            height: Math.max(2, (parent.height - 2) * tokens / root.maxDaily())
+                                            radius: 2
+                                            color: root.theme.accent
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            ToolTip.visible: containsMouse
+                                            ToolTip.text: String(modelData.date || "") + " · " + H.formatTokens(tokens)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        RowLayout {
+                            id: dayLabels
                             Layout.fillWidth: true
                             spacing: 2
                             Repeater {
                                 model: root.historyData.daily || []
-                                delegate: ColumnLayout {
+                                delegate: Label {
                                     Layout.fillWidth: true
-                                    spacing: 1
-                                    property real tokens: (modelData.inputTokens || 0) + (modelData.outputTokens || 0)
-                                    Item {
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: 70
-                                        Rectangle {
-                                            anchors.bottom: parent.bottom
-                                            width: parent.width
-                                            height: Math.max(3, 70 * tokens / root.maxDaily())
-                                            radius: 2
-                                            color: root.theme.accent
-                                        }
-                                    }
-                                    Label {
-                                        text: String(modelData.date || "").substring(8, 10)
-                                        color: root.theme.muted; font.pixelSize: 8
-                                        Layout.alignment: Qt.AlignHCenter
-                                    }
+                                    visible: (root.historyData.daily || []).length <= 31 || (index % 5 === 0)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: String(modelData.date || "").substring(8, 10)
+                                    color: root.theme.muted
+                                    font.pixelSize: 8
                                 }
                             }
                         }
                     }
                 }
-    
+
                 // Per-provider comparison
                 Rectangle {
                     Layout.fillWidth: true
