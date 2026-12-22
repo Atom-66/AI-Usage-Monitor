@@ -1,0 +1,1128 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Usage Monitor — natywny monitor limitów AI dla KDE Plasma 6</title>
+<meta name="description" content="Natywny menedżer dla Linuksa i KDE Plasma 6 do monitorowania subskrypcji AI, limitów i użycia: wiele niezależnych limitów, odliczanie do resetu, subskrypcje i koszty, historia i powiadomienia z jednego wspólnego lokalnego demona." />
+<meta name="robots" content="noindex, nofollow" />
+<meta name="color-scheme" content="dark" />
+<meta name="theme-color" content="#101214" />
+<link rel="canonical" href="https://aiusage.atomicmc.pl/pl/" />
+<link rel="alternate" hreflang="en" href="https://aiusage.atomicmc.pl/" />
+<link rel="alternate" hreflang="pl" href="https://aiusage.atomicmc.pl/pl/" />
+<link rel="alternate" hreflang="x-default" href="https://aiusage.atomicmc.pl/" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="AI Usage Monitor" />
+<meta property="og:title" content="AI Usage Monitor — natywny monitor limitów AI dla KDE Plasma 6" />
+<meta property="og:description" content="Monitoruj subskrypcje AI, limity i użycie z jednego lokalnego demona. Natywny aplet C++20 / Qt 6 dla KDE Plasma 6 i samodzielna aplikacja w zasobniku." />
+<meta property="og:url" content="https://aiusage.atomicmc.pl/pl/" />
+<meta property="og:locale" content="pl_PL" />
+<meta property="og:locale:alternate" content="en_US" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="AI Usage Monitor — natywny monitor limitów AI dla KDE Plasma 6" />
+<meta name="twitter:description" content="Monitoruj subskrypcje AI, limity i użycie z jednego lokalnego demona. Natywny aplet C++20 / Qt 6 dla KDE Plasma 6." />
+<link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+<script>document.documentElement.classList.add("js");</script>
+<style>
+@font-face{
+  font-family:"Inter"; font-style:normal; font-weight:100 900; font-display:swap;
+  src:url("../fonts/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face{
+  font-family:"Inter"; font-style:normal; font-weight:100 900; font-display:swap;
+  src:url("../fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face{
+  font-family:"JetBrains Mono"; font-style:normal; font-weight:100 800; font-display:swap;
+  src:url("../fonts/jetbrains-mono-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face{
+  font-family:"JetBrains Mono"; font-style:normal; font-weight:100 800; font-display:swap;
+  src:url("../fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+:root{
+  --color-bg:#101214;
+  --color-surface:#181B1E;
+  --color-surface-hover:#22262A;
+  --color-border:#30363C;
+  --color-border-strong:#5F6C79;
+  --color-text:#E8EAED;
+  --color-text-muted:#9BA3AC;
+  --color-accent:#9384D6;
+  --color-accent-strong:#B2A6E8;
+  --color-on-accent:#120F1E;
+  --color-success:#7FC49A;
+  --color-warning:#E4B45F;
+  --color-danger:#E58585;
+  --font-sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --radius-sm:4px;
+  --radius-button:6px;
+  --radius-card:8px;
+  --radius-lg:12px;
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px;
+  --space-6:32px; --space-7:48px; --space-8:64px; --space-9:96px;
+  --container-width:1280px;
+  --header-height:64px;
+  --transition-fast:120ms;
+  --transition-normal:180ms;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth; scroll-padding-top:calc(var(--header-height) + 16px); -webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--color-bg); color:var(--color-text); font-family:var(--font-sans);
+  font-size:16px; line-height:1.6; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+[hidden]{display:none !important}
+img{max-width:100%}
+h1,h2,h3{line-height:1.18; letter-spacing:-.02em; margin:0; font-weight:700; text-wrap:balance}
+p,figcaption,li{text-wrap:pretty}
+p{margin:0}
+strong{color:var(--color-text); font-weight:600}
+code{font-family:var(--font-mono); font-size:.88em}
+a{
+  color:var(--color-accent-strong); text-decoration:underline; text-decoration-thickness:1px;
+  text-decoration-color:rgba(178,166,232,.5); text-underline-offset:3px;
+  transition:color var(--transition-fast) ease, text-decoration-color var(--transition-fast) ease;
+}
+a:hover{color:var(--color-accent-strong); text-decoration-color:currentColor}
+:focus-visible{outline:2px solid var(--color-accent); outline-offset:2px}
+p code, li code, dd code, td code, .lead code{
+  font-family:var(--font-mono); font-size:.86em; color:var(--color-accent-strong);
+  background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius-sm);
+  padding:1px 5px; overflow-wrap:anywhere;
+}
+.wrap{width:100%; max-width:var(--container-width); margin:0 auto; padding:0 var(--space-5)}
+.skip-link{
+  position:fixed; left:16px; top:-64px; z-index:100; padding:10px 14px; border-radius:var(--radius-button);
+  border:1px solid var(--color-accent); background:var(--color-surface); color:var(--color-text);
+  font-size:14px; font-weight:600; text-decoration:none;
+}
+.skip-link:focus{top:10px}
+
+/* Header & navigation */
+.site-header{
+  position:sticky; top:0; z-index:50; height:var(--header-height); background:var(--color-bg);
+  border-bottom:1px solid var(--color-border);
+}
+.nav-inner{display:flex; align-items:center; justify-content:space-between; gap:16px; height:100%}
+.brand{
+  display:inline-flex; align-items:center; gap:10px; color:var(--color-text); font-size:16px;
+  font-weight:700; letter-spacing:-.01em; text-decoration:none; flex:none;
+}
+.brand:hover{color:var(--color-text)}
+.brand img{display:block; width:auto; height:30px}
+.nav-menu{display:flex; align-items:center; gap:2px}
+.nav-menu a{
+  display:inline-flex; align-items:center; padding:8px 12px; border-radius:var(--radius-button);
+  color:var(--color-text-muted); font-size:14px; font-weight:500; line-height:1.2; white-space:nowrap;
+  text-decoration:none; transition:color var(--transition-fast) ease, background-color var(--transition-fast) ease;
+}
+.nav-menu a:hover{color:var(--color-text); background:var(--color-surface)}
+.nav-menu .nav-cta{
+  margin-left:8px; padding:8px 12px; border:1px solid var(--color-border-strong); background:var(--color-surface);
+  color:var(--color-text); font-weight:600;
+}
+.nav-menu .nav-cta:hover{border-color:var(--color-accent); color:var(--color-accent-strong); background:var(--color-surface-hover)}
+.lang-switch{display:inline-flex; align-items:center; gap:2px; padding:2px; border:1px solid var(--color-border); border-radius:var(--radius-button); background:var(--color-surface)}
+.nav-menu .lang-switch a{padding:5px 8px; font-family:var(--font-mono); font-size:12px; font-weight:600; min-height:28px}
+.nav-menu .lang-switch a[aria-current="true"]{background:var(--color-surface-hover); color:var(--color-accent-strong)}
+.nav-toggle{
+  display:none; align-items:center; justify-content:center; width:40px; height:40px; flex:none;
+  border:1px solid var(--color-border-strong); border-radius:var(--radius-button); background:var(--color-surface);
+  color:var(--color-text); cursor:pointer; padding:0;
+  transition:background-color var(--transition-fast) ease, border-color var(--transition-fast) ease;
+}
+.nav-toggle:hover{background:var(--color-surface-hover); border-color:var(--color-accent)}
+.nav-toggle svg{display:block}
+
+/* Shared type & sections */
+.eyebrow{
+  display:inline-block; max-width:100%; padding:4px 8px; border-radius:var(--radius-sm);
+  border:1px solid var(--color-border); background:var(--color-surface);
+  font-family:var(--font-mono); font-size:12px; line-height:1.45; letter-spacing:.06em; text-transform:uppercase;
+  color:var(--color-accent-strong); font-weight:600; text-wrap:balance;
+}
+.eyebrow::before{content:""; display:inline-block; width:6px; height:6px; background:var(--color-accent); margin-right:8px; vertical-align:middle; position:relative; top:-1px}
+section{padding:var(--space-8) 0}
+section + section{border-top:1px solid var(--color-border)}
+.section-head{max-width:760px; margin-bottom:var(--space-6)}
+.section-head h2{font-size:clamp(1.75rem,3vw,2rem); margin:12px 0 10px; font-weight:700}
+.section-head p{color:var(--color-text-muted)}
+
+/* Buttons */
+.btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 16px;
+  border:1px solid transparent; border-radius:var(--radius-button); font:inherit; font-size:14px; font-weight:600;
+  line-height:1.2; text-decoration:none; cursor:pointer;
+  transition:background-color var(--transition-fast) ease, border-color var(--transition-fast) ease, color var(--transition-fast) ease;
+}
+.btn-primary{background:var(--color-accent); border-color:var(--color-accent); color:var(--color-on-accent)}
+.btn-primary:hover{background:var(--color-accent-strong); border-color:var(--color-accent-strong); color:var(--color-on-accent)}
+.btn-primary:active{background:#8375C4; border-color:#8375C4}
+.btn-secondary{background:var(--color-surface); border-color:var(--color-border-strong); color:var(--color-text)}
+.btn-secondary:hover{background:var(--color-surface-hover); border-color:var(--color-accent); color:var(--color-text)}
+.btn:disabled,.btn[aria-disabled="true"]{opacity:.55; cursor:not-allowed}
+
+/* Hero */
+.hero{padding:var(--space-7) 0}
+.hero-grid{display:grid; grid-template-columns:minmax(0,1.15fr) minmax(320px,.85fr); gap:var(--space-7); align-items:start}
+.hero-copy{min-width:0}
+.hero-top{display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+.hero-logo{display:block; height:42px; width:auto}
+.hero h1{
+  font-size:clamp(2.375rem,4.5vw,3rem); font-weight:700; letter-spacing:-.03em;
+  line-height:1.12; margin:18px 0 0; max-width:19ch;
+}
+.hero h1 .accent{color:var(--color-accent-strong)}
+.hero .lead{margin:16px 0 24px; color:var(--color-text-muted); font-size:16px; line-height:1.65; max-width:66ch}
+.cta-row{display:flex; flex-wrap:wrap; gap:10px; align-items:center}
+.cmd-box{
+  display:flex; align-items:center; gap:10px; margin-top:var(--space-5); padding:6px 6px 6px 12px;
+  border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface);
+  font-family:var(--font-mono); font-size:13px; max-width:760px; width:100%;
+}
+.cmd-box::before{content:"$"; color:var(--color-accent-strong); font-weight:600; flex:none}
+.cmd-box code{
+  flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color:var(--color-text); font-size:13px; background:none; border:0; padding:0;
+}
+.copy-btn{
+  flex:none; display:inline-flex; align-items:center; justify-content:center; height:32px; padding:0 12px;
+  border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg);
+  color:var(--color-text); font-family:var(--font-sans); font-size:13px; font-weight:600; line-height:1;
+  cursor:pointer; transition:border-color var(--transition-fast) ease, color var(--transition-fast) ease, background-color var(--transition-fast) ease;
+}
+.copy-btn:hover{border-color:var(--color-accent); color:var(--color-accent-strong); background:var(--color-surface-hover)}
+.hero-panel{
+  min-width:0; border:1px solid var(--color-border); border-radius:var(--radius-card);
+  background:var(--color-surface); overflow:hidden;
+}
+.panel-head{
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;
+  padding:12px 16px; border-bottom:1px solid var(--color-border); background:var(--color-bg);
+}
+.panel-title{font-family:var(--font-mono); font-size:12px; letter-spacing:.07em; text-transform:uppercase; color:var(--color-text-muted); font-weight:600}
+.panel-tag{font-family:var(--font-mono); font-size:12px; color:var(--color-accent-strong); font-weight:600}
+.panel-list{margin:0; padding:4px 16px}
+.panel-list div{display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:8px 0; border-top:1px solid var(--color-border)}
+.panel-list div:first-child{border-top:0}
+.panel-list dt{font-size:13px; color:var(--color-text-muted); flex:none}
+.panel-list dd{margin:0; min-width:0; font-family:var(--font-mono); font-size:12px; color:var(--color-text); text-align:right; overflow-wrap:anywhere}
+.panel-foot{
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 16px;
+  border-top:1px solid var(--color-border); background:var(--color-bg);
+  font-family:var(--font-mono); font-size:12px; color:var(--color-text-muted);
+}
+.nowrap{white-space:nowrap}
+
+/* Screenshots */
+.shots-lead{display:flex; justify-content:flex-start; margin-bottom:20px}
+.gallery{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px; max-width:1040px}
+.gallery-two{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; max-width:700px; margin-top:20px}
+.shot{display:flex; flex-direction:column; gap:10px; margin:0; min-width:0}
+.shot-lead{width:100%; max-width:320px}
+.shot-frame{
+  width:100%; max-width:320px; overflow:hidden; border:1px solid var(--color-border);
+  border-radius:10px; background:var(--color-surface);
+}
+.shot img{display:block; width:100%; height:auto}
+.js .shot{visibility:hidden}
+.js .shot.is-loaded{visibility:visible}
+.shot figcaption{font-size:13px; line-height:1.5; color:var(--color-text-muted); max-width:340px}
+.fig-index{font-family:var(--font-mono); font-size:12px; color:var(--color-accent-strong); margin-right:8px}
+
+/* Cards & features */
+.cards{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px}
+.cards-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.card{
+  display:flex; flex-direction:column; gap:10px; min-width:0; padding:20px;
+  border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface);
+}
+.card h3{font-size:1.125rem; font-weight:600; letter-spacing:-.01em; line-height:1.3}
+.card p{font-size:15px; line-height:1.55; color:var(--color-text-muted)}
+.card .label{font-family:var(--font-mono); font-size:12px; color:var(--color-text-muted); margin-bottom:2px}
+.features{display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:14px}
+.feature{
+  grid-column:span 2; min-width:0; padding:20px; border:1px solid var(--color-border);
+  border-radius:var(--radius-card); background:var(--color-surface);
+}
+.feature.wide{grid-column:span 6}
+.feature .icon{
+  display:grid; place-items:center; width:36px; height:36px; border-radius:var(--radius-button);
+  border:1px solid var(--color-border); background:var(--color-bg); color:var(--color-accent); margin-bottom:14px;
+}
+.feature .icon svg{display:block}
+.feature h3{font-size:1.25rem; font-weight:600; letter-spacing:-.01em; margin-bottom:8px; line-height:1.25}
+.feature p{font-size:15px; line-height:1.55; color:var(--color-text-muted)}
+
+/* Applet section */
+.split{display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr); gap:var(--space-7); align-items:start}
+.prose{min-width:0}
+.prose p{color:var(--color-text-muted); margin-bottom:14px}
+.prose p:last-child{margin-bottom:0}
+.bullet-list{margin:0 0 18px; padding:0; list-style:none; display:grid; gap:10px}
+.bullet-list li{position:relative; padding-left:18px; font-size:15px; line-height:1.55; color:var(--color-text-muted)}
+.bullet-list li::before{content:""; position:absolute; left:0; top:.62em; width:6px; height:6px; background:var(--color-accent)}
+.callout{
+  border:1px solid var(--color-border); border-left:3px solid var(--color-warning);
+  border-radius:var(--radius-card); background:var(--color-surface); padding:16px 18px;
+  font-size:14px; line-height:1.6; color:var(--color-text-muted);
+}
+.callout strong{color:var(--color-text)}
+
+/* Providers table */
+.table-wrap{overflow-x:auto; -webkit-overflow-scrolling:touch; border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface)}
+table{border-collapse:collapse; width:100%; min-width:760px; font-size:14px}
+caption{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap}
+th,td{padding:11px 14px; text-align:left; vertical-align:top; border-top:1px solid var(--color-border); line-height:1.5}
+thead th{font-family:var(--font-mono); font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--color-text-muted); font-weight:600; border-top:0; background:var(--color-bg)}
+tbody tr.group-row th{
+  padding:10px 14px; background:var(--color-bg); font-family:var(--font-mono); font-size:12px;
+  text-transform:uppercase; letter-spacing:.04em; font-weight:600; color:var(--color-text);
+}
+.group-row .group-note{display:block; margin-top:2px; text-transform:none; letter-spacing:0; font-family:var(--font-sans); font-size:12px; font-weight:500; color:var(--color-text-muted)}
+td:first-child{font-weight:600; color:var(--color-text); white-space:nowrap}
+td:nth-child(2){color:var(--color-text-muted)}
+td:nth-child(3){color:var(--color-text-muted)}
+.badge{
+  display:inline-block; font-family:var(--font-mono); font-size:12px; line-height:1.4; padding:2px 7px;
+  border-radius:var(--radius-sm); border:1px solid var(--color-border); color:var(--color-text-muted);
+  background:var(--color-bg); white-space:nowrap;
+}
+.badge.live{color:var(--color-success); border-color:rgba(127,196,154,.45)}
+.badge.auth{color:var(--color-warning); border-color:rgba(228,180,95,.45)}
+.badge.na{color:var(--color-text-muted); border-style:dashed}
+.provider-note{margin-top:16px; max-width:820px; font-size:14px; line-height:1.6; color:var(--color-text-muted)}
+.provider-note + .provider-note{margin-top:8px}
+
+/* Config */
+.config-grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px}
+.config-grid .card p{margin-bottom:6px}
+.config-grid .card p:last-child{margin-bottom:0}
+.path-list{margin:0; padding:0; list-style:none; display:grid; gap:6px; font-size:14px; color:var(--color-text-muted)}
+
+/* Notifications */
+.two-col-list{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:20px}
+.two-col-list .card ul{margin:0; padding-left:18px; display:grid; gap:7px; font-size:14px; line-height:1.55; color:var(--color-text-muted)}
+
+/* Install tabs & terminal */
+.install-grid{display:grid; grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr); gap:var(--space-7); align-items:start}
+.install-intro{min-width:0}
+.install-methods{min-width:0}
+.tabs{
+  display:flex; width:100%; flex-wrap:wrap; gap:4px; padding:4px; margin-bottom:14px;
+  border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface);
+}
+.tab-btn{
+  appearance:none; flex:1 1 auto; min-height:36px; padding:8px 12px; border:1px solid transparent; border-radius:var(--radius-button);
+  background:transparent; color:var(--color-text-muted); font:inherit; font-size:14px; font-weight:600; line-height:1.2;
+  cursor:pointer; transition:color var(--transition-fast) ease, background-color var(--transition-fast) ease, border-color var(--transition-fast) ease;
+}
+.tab-btn:hover{color:var(--color-text); background:var(--color-surface-hover)}
+.tab-btn.active{color:var(--color-accent-strong); background:var(--color-surface-hover); border-color:var(--color-border-strong)}
+.tab-panel{display:none}
+.tab-panel.active{display:block}
+.tab-panel:focus-visible{outline-offset:-2px}
+.terminal{width:100%; border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-bg); overflow:hidden}
+.terminal-bar{display:flex; align-items:center; gap:6px; padding:10px 14px; border-bottom:1px solid var(--color-border); background:var(--color-surface)}
+.terminal-bar i{display:block; width:8px; height:8px; border-radius:50%; background:var(--color-border-strong); opacity:.7}
+.terminal-bar span{margin-left:6px; font-family:var(--font-mono); font-size:12px; color:var(--color-text-muted)}
+.code-block{
+  margin:0; padding:16px 18px; font-family:var(--font-mono); font-size:13px; line-height:1.7;
+  color:var(--color-text); overflow-x:auto; white-space:pre; tab-size:2;
+}
+.code-block .c{color:var(--color-text-muted)}
+.install-note{margin-top:18px; max-width:820px; font-size:14px; line-height:1.6; color:var(--color-text-muted)}
+.install-note code{font-size:.88em}
+
+/* Compatibility */
+.compat{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:0 0 24px}
+.compat-item{
+  display:flex; flex-direction:column; gap:3px; min-width:0; padding:12px 14px;
+  border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface);
+}
+.compat-item b{font-family:var(--font-mono); font-size:12px; font-weight:600; color:var(--color-accent-strong); letter-spacing:.01em}
+.compat-item span{font-size:13px; line-height:1.45; color:var(--color-text-muted)}
+
+/* Download */
+.download-grid{display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr); gap:20px; align-items:start}
+.asset-list{display:grid; gap:10px}
+.asset{
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px;
+  padding:14px 16px; border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface);
+}
+.asset-info{min-width:0}
+.asset-name{display:block; font-family:var(--font-mono); font-size:13px; color:var(--color-text); overflow-wrap:anywhere}
+.asset-meta{font-size:13px; color:var(--color-text-muted)}
+.asset-link{flex:none; font-size:14px; font-weight:600}
+.download-aside{display:flex; flex-direction:column; gap:10px}
+
+/* FAQ */
+.faq-grid{display:grid; grid-template-columns:minmax(0,.75fr) minmax(0,1.25fr); gap:var(--space-7); align-items:start}
+.faq{display:grid; gap:10px; width:100%; min-width:0}
+.faq details{border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface); transition:border-color var(--transition-fast) ease}
+.faq details[open]{border-color:var(--color-border-strong)}
+.faq summary{
+  display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:16px 18px;
+  cursor:pointer; list-style:none; font-size:16px; font-weight:600; line-height:1.4; color:var(--color-text);
+}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+"; flex:none; font-family:var(--font-mono); font-size:18px; line-height:1.2; color:var(--color-accent-strong)}
+.faq details[open] summary::after{content:"\2212"}
+.faq summary:focus-visible{outline:2px solid var(--color-accent); outline-offset:-2px; border-radius:var(--radius-button)}
+.faq-body{padding:0 18px 16px}
+.faq-body p{font-size:15px; line-height:1.6; color:var(--color-text-muted); margin:0 0 10px; max-width:74ch}
+.faq-body p:last-child{margin-bottom:0}
+
+/* Footer */
+.site-footer{border-top:1px solid var(--color-border); padding:40px 0 28px; background:var(--color-bg)}
+.footer-inner{display:flex; flex-wrap:wrap; justify-content:space-between; gap:24px; align-items:flex-start}
+.footer-brand{display:flex; flex-direction:column; gap:10px; max-width:560px}
+.disclaimer{font-size:12.5px; line-height:1.6; color:var(--color-text-muted); margin:0}
+.footer-links{display:flex; flex-wrap:wrap; gap:4px; font-size:14px}
+.footer-links a{
+  color:var(--color-text-muted); padding:8px 10px; border-radius:var(--radius-button); text-decoration:none;
+  transition:color var(--transition-fast) ease, background-color var(--transition-fast) ease;
+}
+.footer-links a:hover{color:var(--color-text); background:var(--color-surface)}
+.footer-bottom{margin-top:24px; padding-top:16px; border-top:1px solid var(--color-border); font-family:var(--font-mono); font-size:12px; line-height:1.6; color:var(--color-text-muted)}
+
+/* Responsive */
+@media(max-width:1024px){
+  .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .compat{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .gallery{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:980px){
+  .features{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .feature,.feature.wide{grid-column:auto}
+  .feature.wide{grid-column:span 2}
+  .download-grid{grid-template-columns:1fr}
+}
+@media(max-width:900px){
+  .hero-grid,.split,.install-grid,.faq-grid{grid-template-columns:1fr; gap:var(--space-6)}
+  .hero-panel{max-width:620px}
+}
+@media(max-width:860px){
+  .nav-toggle{display:inline-flex}
+  .nav-menu{
+    display:none; position:absolute; left:0; right:0; top:100%; flex-direction:column; align-items:stretch; gap:2px;
+    padding:8px var(--space-5) 14px; background:var(--color-bg); border-bottom:1px solid var(--color-border);
+  }
+  .nav-menu.is-open{display:flex}
+  .nav-menu a{padding:10px 12px}
+  .nav-menu .nav-cta{margin:6px 0 0; justify-content:center}
+  .nav-menu .lang-switch{align-self:flex-start; margin-top:6px}
+}
+@media(max-width:780px){
+  .gallery{grid-template-columns:repeat(2,minmax(0,1fr)); max-width:700px}
+  .gallery-two{grid-template-columns:repeat(2,minmax(0,1fr)); max-width:700px}
+  .config-grid,.two-col-list{grid-template-columns:1fr}
+}
+@media(max-width:640px){
+  section{padding:var(--space-7) 0}
+  .hero{padding:var(--space-6) 0 var(--space-7)}
+  .wrap{padding:0 18px}
+  .nav-menu{padding:8px 18px 14px}
+  .features{grid-template-columns:1fr}
+  .feature.wide{grid-column:auto}
+  .tabs{flex-direction:column}
+  .tab-btn{width:100%}
+  .hero h1{letter-spacing:-.025em}
+  .faq summary{padding:14px 16px}
+  .faq-body{padding:0 16px 14px}
+  .card,.feature{padding:18px}
+  .cards{grid-template-columns:1fr}
+  .compat{grid-template-columns:1fr}
+  .gallery,.gallery-two{grid-template-columns:1fr; max-width:340px}
+  .shot-lead{max-width:320px}
+  .asset{align-items:flex-start}
+}
+@media(max-width:480px){
+  .cta-row .btn{flex:1 1 auto}
+  .code-block{font-size:12px; padding:14px}
+  .cmd-box{font-size:12px}
+  .cmd-box code{font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; scroll-behavior:auto !important}
+}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Przejdź do treści</a>
+<header class="site-header">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html" aria-label="AI Usage Monitor — strona główna">
+      <img src="../logo.svg" width="43" height="30" alt="" />
+      AI Usage Monitor
+    </a>
+    <button class="nav-toggle" type="button" aria-label="Przełącz nawigację" aria-expanded="false" aria-controls="primary-nav">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" focusable="false"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+    </button>
+    <nav id="primary-nav" class="nav-menu" aria-label="Nawigacja główna">
+      <a href="#features">Funkcje</a>
+      <a href="#applet">Aplet Plazmy</a>
+      <a href="#providers">Dostawcy</a>
+      <a href="#install">Instalacja</a>
+      <a href="#download">Pobieranie</a>
+      <a href="#faq">FAQ</a>
+      <span class="lang-switch" aria-label="Język">
+        <a href="/" lang="en" hreflang="en">EN</a>
+        <a href="/pl/" lang="pl" hreflang="pl" aria-current="true">PL</a>
+      </span>
+      <a class="nav-cta" href="https://github.com/Atom-66/AI-Usage-Monitor" target="_blank" rel="noopener">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <div class="hero-top">
+        <img class="hero-logo" src="../logo.svg" width="61" height="42" alt="Logo AI Usage Monitor" />
+        <span class="eyebrow">Natywny monitor limitów AI · KDE Plasma&nbsp;6</span>
+      </div>
+      <h1>AI Usage Monitor</h1>
+      <p class="lead">Natywny menedżer dla Linuksa i KDE Plasma 6 do monitorowania subskrypcji AI, limitów i użycia: wiele niezależnych limitów, odliczanie do resetu, subskrypcje i koszty, historia i powiadomienia — z jednego wspólnego lokalnego demona.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/latest" target="_blank" rel="noopener">Pobierz v0.1.0</a>
+        <a class="btn btn-secondary" href="https://github.com/Atom-66/AI-Usage-Monitor" target="_blank" rel="noopener">Kod źródłowy na GitHub</a>
+      </div>
+      <div class="cmd-box">
+        <code>curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash</code>
+        <button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash"><span class="copy-label">Kopiuj</span></button>
+      </div>
+    </div>
+    <aside class="hero-panel" aria-label="Podsumowanie techniczne AI Usage Monitor">
+      <div class="panel-head">
+        <span class="panel-title">Podsumowanie projektu</span>
+        <span class="panel-tag">v0.1.0</span>
+      </div>
+      <dl class="panel-list">
+        <div><dt>Stack</dt><dd>C++20 · Qt 6 · QML</dd></div>
+        <div><dt>Backend</dt><dd>aium-daemon (D-Bus)</dd></div>
+        <div><dt>Aplet</dt><dd>KDE Plasma 6 KPackage</dd></div>
+        <div><dt>Aplikacja</dt><dd>samodzielny zasobnik</dd></div>
+        <div><dt>Pamięć</dt><dd>historia SQLite</dd></div>
+        <div><dt>Dostawcy</dt><dd>11 modułów</dd></div>
+        <div><dt>Licencja</dt><dd>GPL-3.0-or-later</dd></div>
+        <div><dt>Wersja</dt><dd>0.1.0</dd></div>
+        <div><dt>Telemetria</dt><dd>brak</dd></div>
+      </dl>
+      <div class="panel-foot"><span>aiusage.atomicmc.pl</span><span>Linux</span></div>
+    </aside>
+  </div>
+</section>
+
+<section id="screens">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Zrzuty ekranu</span>
+      <h2>Prawdziwe zrzuty. Dane przykładowe.</h2>
+      <p>Autentyczne zrzuty ekranu działającej aplikacji. Wszystkie wartości są danymi przykładowymi; nie pokazują kluczy API ani tokenów.</p>
+    </div>
+    <div class="shots-lead">
+      <figure class="shot shot-lead">
+        <div class="shot-frame">
+          <img src="../shots/usage.png" width="440" height="760" loading="lazy" decoding="async" alt="Widok użycia AI Usage Monitor z osobnymi oknami limitów dostawców, procentami i odliczaniem do resetu" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+        </div>
+        <figcaption><span class="fig-index">01</span>Widok użycia — osobne okna limitów dla każdego dostawcy z odliczaniem do resetu (dane przykładowe).</figcaption>
+      </figure>
+    </div>
+    <div class="gallery">
+      <figure class="shot">
+        <div class="shot-frame">
+          <img src="../shots/subscriptions.png" width="440" height="760" loading="lazy" decoding="async" alt="Widok subskrypcji AI Usage Monitor z cenami, datami odnowienia i oznaczeniami ręcznymi lub automatycznymi (dane przykładowe)" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+        </div>
+        <figcaption><span class="fig-index">02</span>Subskrypcje — ceny, daty odnowienia i wpisy MANUAL / AUTO (dane przykładowe).</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="shot-frame">
+          <img src="../shots/history.png" width="440" height="760" loading="lazy" decoding="async" alt="Widok historii i statystyk AI Usage Monitor z użyciem dziennym, tygodniowym i miesięcznym (dane przykładowe)" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+        </div>
+        <figcaption><span class="fig-index">03</span>Historia i statystyki — użycie dzienne, tygodniowe i miesięczne (dane przykładowe).</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="shot-frame">
+          <img src="../shots/settings.png" width="440" height="760" loading="lazy" decoding="async" alt="Widok ustawień AI Usage Monitor z opcjami odświeżania, dostawców, powiadomień i wyglądu (dane przykładowe)" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+        </div>
+        <figcaption><span class="fig-index">04</span>Ustawienia — odświeżanie, dostawcy, powiadomienia i wygląd (dane przykładowe).</figcaption>
+      </figure>
+    </div>
+    <div class="gallery-two">
+      <figure class="shot">
+        <div class="shot-frame">
+          <img src="../shots/detail.png" width="440" height="760" loading="lazy" decoding="async" alt="Widok szczegółów dostawcy AI Usage Monitor z modelami, limitami i czasami resetu (dane przykładowe)" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+        </div>
+        <figcaption><span class="fig-index">05</span>Szczegóły dostawcy — modele, limity i czasy resetu (dane przykładowe).</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="shot-frame">
+          <img src="../shots/usage-pl-light.png" width="440" height="760" loading="lazy" decoding="async" alt="AI Usage Monitor po polsku w jasnym motywie i trybie pozostałych limitów (dane przykładowe)" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+        </div>
+        <figcaption><span class="fig-index">06</span>Polski jasny motyw w trybie pozostałych limitów (dane przykładowe).</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Co potrafi</span>
+      <h2>Jeden demon. Wszystkie limity osobno.</h2>
+      <p>Model możliwości dostawców określa, co może raportować każda integracja; interfejs się dostosowuje, a brakujące dane pokazuje jako niedostępne z podaniem powodu — nigdy jako 0%.</p>
+    </div>
+    <div class="features">
+      <article class="feature">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></div>
+        <h3>Niezależne limity użycia</h3>
+        <p>Wiele okien dla jednego dostawcy: kroczące 5 godzin, dzienne, tygodniowe, miesięczne, per model, limity kluczy API i budżety użytkownika — nigdy nie łączone w jeden procent.</p>
+      </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
+        <h3>Odliczanie do resetu</h3>
+        <p>Liczone lokalnie na podstawie czasu resetu każdego limitu. Konfigurowalne progi (domyślnie 60 / 80 / 95%) i przełącznik użyte/pozostałe.</p>
+      </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg></div>
+        <h3>Koszty i subskrypcje</h3>
+        <p>Wpisy automatyczne, auto+manual i ręczne jasno oznaczone jako MANUAL / AUTO, z datami odnowienia, sumami w każdej walucie osobno (nigdy bez przeliczenia) i budżetami.</p>
+      </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></div>
+        <h3>Historia i statystyki</h3>
+        <p>Użycie dzienne, tygodniowe i miesięczne, koszty i tokeny; porównanie per dostawca i model; historia limitów i szacowane prognozy wyczerpania oznaczone jako szacunki; retencja i eksport JSON.</p>
+      </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></div>
+        <h3>Powiadomienia z deduplikacją</h3>
+        <p>Progi 80 / 95 / 100%, resety limitów, zbliżające się odnowienia, niskie saldo, alerty budżetowe i utrata autoryzacji — konfigurowane globalnie i dla każdego dostawcy.</p>
+      </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <h3>Bezpieczeństwo domyślnie</h3>
+        <p>Sekrety tylko w KWallet / Secret Service, zmiennych środowiskowych lub istniejących plikach kluczy CLI. Dostęp tylko do odczytu, brak telemetrii, brak wywołań modeli do monitorowania, żadnych zakupów ani zmian subskrypcji.</p>
+      </article>
+      <article class="feature wide">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+        <h3>Aplet Plazmy i samodzielna aplikacja w zasobniku</h3>
+        <p>Kompaktowy aplet KDE Plasma 6 (ikona na panelu, okno popup, opcjonalny procent wybranego limitu na panelu, przypinanie, natywny jasny/ciemny motyw) oraz samodzielna aplikacja w zasobniku dla innych środowisk, korzystające z tego samego backendu. Domyślny język to angielski, z pełnym polskim tłumaczeniem.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="applet">
+  <div class="wrap split">
+    <div class="prose">
+      <span class="eyebrow">Aplet KDE Plasma 6</span>
+      <h2 style="font-size:clamp(1.75rem,3vw,2rem); margin:12px 0 10px">Na panelu, bez zbędnej uwagi.</h2>
+      <p>Pakiet KPackage <code>io.github.atom66.aiusagemonitor</code> dodaje ikonę na panelu i kompaktowe okno z paskami użycia, pozostałym limitem i odliczaniem do resetu.</p>
+      <ul class="bullet-list">
+        <li>Opcjonalny procent jednego wybranego limitu obok ikony na panelu, z wyborem dostawcy i limitu.</li>
+        <li>Przypinanie, odświeżanie i ustawienia w oknie; motywy Plasma Components i Kirigami z automatycznym jasnym/ciemnym.</li>
+        <li>Czyta <code>aium-ctl snapshot --json</code> przez Plasma5Support — demon zarządza dostawcami, a aplet nigdy nie rozmawia bezpośrednio z API dostawców.</li>
+        <li>Korzysta z API Plasma 6 / Kirigami po przeniesieniu z usuniętych dodatków Plasma 5.</li>
+      </ul>
+      <div class="callout"><strong>Status weryfikacji.</strong> Host kompilacji v0.1.0 nie miał środowiska Plasma 6 / KF6, więc aplet jest objęty statycznymi testami QML i CI; samodzielna aplikacja i demon zostały zweryfikowane na żywo na X11. Pełna weryfikacja wewnątrz Plazmy jest śledzona osobno i nie jest tu twierdzona.</div>
+    </div>
+    <aside class="hero-panel" aria-label="Specyfikacja apletu Plazmy">
+      <div class="panel-head">
+        <span class="panel-title">Pakiet apletu</span>
+        <span class="panel-tag">Plasma 6</span>
+      </div>
+      <dl class="panel-list">
+        <div><dt>KPackage</dt><dd>io.github.atom66.aiusagemonitor</dd></div>
+        <div><dt>Środowisko</dt><dd>Plasma 6 · Kirigami · Plasma5Support</dd></div>
+        <div><dt>Źródło danych</dt><dd>aium-ctl snapshot --json</dd></div>
+        <div><dt>Backend</dt><dd>aium-daemon (sesyjny D-Bus)</dd></div>
+        <div><dt>Dostęp</dt><dd>migawka tylko do odczytu</dd></div>
+        <div><dt>Ścieżka</dt><dd>/usr/share/plasma/plasmoids/io.github.atom66.aiusagemonitor</dd></div>
+      </dl>
+      <div class="panel-foot"><span>okno popup · ikona · procent</span><span>EN / PL</span></div>
+    </aside>
+  </div>
+</section>
+
+<section id="providers">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Dostawcy i weryfikacja</span>
+      <h2>11 modułów dostawców, uczciwie oznaczonych.</h2>
+      <p>Trzy grupy statusu oddzielają weryfikację na żywo od samej implementacji. Każdy dostawca deklaruje swoje możliwości, a brakujące dane są pokazywane jako niedostępne z podaniem powodu.</p>
+    </div>
+    <div class="table-wrap" role="region" aria-label="Tabela integracji dostawców" tabindex="0">
+      <table>
+        <caption>Integracje dostawców AI Usage Monitor i status weryfikacji v0.1.0</caption>
+        <thead>
+          <tr><th scope="col">Dostawca</th><th scope="col">Co odczytuje</th><th scope="col">Uwierzytelnianie</th><th scope="col">Status v0.1.0</th></tr>
+        </thead>
+        <tbody>
+          <tr class="group-row"><th colspan="4" scope="rowgroup">Zweryfikowane na żywo (v0.1.0)<span class="group-note">Sprawdzone wobec prawdziwej usługi lub CLI na hoście deweloperskim.</span></th></tr>
+          <tr>
+            <td scope="row">OpenCode Go</td>
+            <td>Kroczące okna 5-godzinne, tygodniowe i miesięczne z czasami resetu; dostępne modele; lokalne statystyki sesji OpenCode.</td>
+            <td><code>OPENCODE_GO_API_KEY</code>, plik klucza lub KWallet</td>
+            <td><span class="badge live">Zweryfikowane na żywo</span></td>
+          </tr>
+          <tr>
+            <td scope="row">Google Antigravity</td>
+            <td>Współdzielone pule Gemini i Claude/GPT (5 godzin i tydzień), czasy resetu i modele przez <code>agy usage --json</code>.</td>
+            <td>Istniejące <code>agy login</code></td>
+            <td><span class="badge live">Zweryfikowane na żywo</span></td>
+          </tr>
+          <tr>
+            <td scope="row">GitHub Copilot</td>
+            <td>Miesięczne kredyty AI, tokeny i rozkład per model przez oficjalne API rozliczeń GitHub.</td>
+            <td>PAT GitHuba z dostępem do rozliczeń/planu</td>
+            <td><span class="badge live">Zweryfikowane na żywo</span></td>
+          </tr>
+          <tr>
+            <td scope="row">Hermes Agent</td>
+            <td>Lokalny SQLite tylko do odczytu: tokeny wg modelu/dostawcy/projektu, aktywne agenty/zadania, koszty jeśli zapisane.</td>
+            <td>Brak (lokalnie)</td>
+            <td><span class="badge live">Zweryfikowane na żywo</span></td>
+          </tr>
+          <tr class="group-row"><th colspan="4" scope="rowgroup">Zaimplementowane, testy parsera — wymagają poświadczeń/logowania<span class="group-note">Testy jednostkowe wobec udokumentowanych endpointów i próbek; nie twierdzimy weryfikacji na żywo.</span></th></tr>
+          <tr>
+            <td scope="row">OpenRouter</td>
+            <td>Kredyty konta, wydatki klucza API dzień/tydzień/miesiąc, limit klucza i budżety.</td>
+            <td>Klucz API (klucz zarządzający dla <code>/credits</code>)</td>
+            <td><span class="badge auth">Wymagane poświadczenia</span></td>
+          </tr>
+          <tr>
+            <td scope="row">DeepSeek API</td>
+            <td>Saldo przedpłacone przez <code>/user/balance</code>.</td>
+            <td>Klucz API</td>
+            <td><span class="badge auth">Wymagane poświadczenia</span></td>
+          </tr>
+          <tr>
+            <td scope="row">OpenAI API</td>
+            <td>Koszty organizacji przez <code>/v1/organization/costs</code>.</td>
+            <td>Klucz API administratora</td>
+            <td><span class="badge auth">Wymagane poświadczenia</span></td>
+          </tr>
+          <tr>
+            <td scope="row">Anthropic API</td>
+            <td>Raport kosztów organizacji.</td>
+            <td>Klucz API administratora</td>
+            <td><span class="badge auth">Wymagane poświadczenia</span></td>
+          </tr>
+          <tr>
+            <td scope="row">ChatGPT / Codex</td>
+            <td>Okna Codex 5 godzin i tydzień oraz lokalne logi sesji Codex.</td>
+            <td>Istniejące logowanie Codex CLI</td>
+            <td><span class="badge auth">Wymagane logowanie</span></td>
+          </tr>
+          <tr>
+            <td scope="row">Claude / Claude Code</td>
+            <td>Okna 5 godzin, tydzień oraz Opus/Sonnet, a także lokalne logi Claude Code.</td>
+            <td>Istniejące logowanie Claude Code</td>
+            <td><span class="badge auth">Wymagane logowanie</span></td>
+          </tr>
+          <tr class="group-row"><th colspan="4" scope="rowgroup">Niedostępne z założenia<span class="group-note">Nie istnieje publiczny ani autoryzowany interfejs; pokazywane jako niedostępne, nigdy jako fałszywe 0%.</span></th></tr>
+          <tr>
+            <td scope="row">Google AI Pro / Gemini API</td>
+            <td>Nie istnieje publiczne API użycia ani limitów — aplikacja pokazuje wyraźny stan niedostępności i obsługuje wyłącznie ręczny wpis subskrypcji.</td>
+            <td>—</td>
+            <td><span class="badge na">Niedostępne z założenia</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="provider-note">Monitor nigdy nie przedstawia planów konsumenckich jako limitów płatnego API, nigdy nie utożsamia limitów Gemini API z Google AI Pro i nigdy nie liczy podwójnie użycia raportowanego przez Hermes.</p>
+    <p class="provider-note">Pełne endpointy, ograniczenia i częstotliwość zapytań opisuje <a href="https://github.com/Atom-66/AI-Usage-Monitor/blob/main/docs/PROVIDER_INTEGRATION.md" target="_blank" rel="noopener">docs/PROVIDER_INTEGRATION.md</a>.</p>
+  </div>
+</section>
+
+<section id="config">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Konto i konfiguracja</span>
+      <h2>Klucze zostają w twoim keyringu.</h2>
+      <p>Ustawienia → Dostawcy zapisują i testują poświadczenia; plik konfiguracyjny nie zawiera sekretów.</p>
+    </div>
+    <div class="config-grid">
+      <article class="card">
+        <div class="label">Plik konfiguracyjny</div>
+        <h3>Bez sekretów w JSON</h3>
+        <p><code>~/.config/ai-usage-monitor/config.json</code> zawiera tylko opcje dostawców, interwały odświeżania, preferencje powiadomień i ustawienia interfejsu.</p>
+      </article>
+      <article class="card">
+        <div class="label">Przechowywanie sekretów</div>
+        <h3>KWallet, Secret Service lub środowisko</h3>
+        <p>Klucze trafiają do KWallet (portfel <code>kdewallet</code>, folder <code>ai-usage-monitor</code>) lub Secret Service przez <code>secret-tool</code>. Alternatywnie użyj zmiennych środowiskowych albo istniejących plików kluczy CLI.</p>
+        <p><code>OPENCODE_GO_API_KEY</code> · <code>OPENROUTER_API_KEY</code> · <code>GH_TOKEN</code> · <code>DEEPSEEK_API_KEY</code> · <code>OPENAI_ADMIN_KEY</code> · <code>ANTHROPIC_ADMIN_KEY</code></p>
+      </article>
+      <article class="card">
+        <div class="label">Ścieżki danych</div>
+        <h3>Lokalna historia i pamięć podręczna</h3>
+        <ul class="path-list">
+          <li>Baza historii: <code>~/.local/share/ai-usage-monitor/history.db</code></li>
+          <li>Migawka w pamięci podręcznej: <code>~/.cache/ai-usage-monitor/snapshot.json</code></li>
+        </ul>
+      </article>
+      <article class="card">
+        <div class="label">Ustawienia → Dostawcy</div>
+        <h3>Kontrola dla każdego dostawcy</h3>
+        <p>Skonfiguruj klucze, interwały odświeżania i powiadomienia dla każdego dostawcy. Subskrypcje ręczne działają w trybach auto, auto+manual lub manual; ręczne ceny i daty odnowienia są oznaczone MANUAL, dane automatyczne AUTO lub AUTO+MANUAL.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="notifications">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Powiadomienia i historia</span>
+      <h2>Alerty, które się nie powtarzają.</h2>
+      <p>Natywne powiadomienia są deduplikowane dla każdego zdarzenia, więc alerty resetu i progów nie zasypują ekranu. Historia jest przechowywana w lokalnym SQLite z konfigurowalną retencją i eksportem JSON.</p>
+    </div>
+    <div class="two-col-list">
+      <article class="card">
+        <h3>Zdarzenia powiadomień</h3>
+        <ul>
+          <li>Progi limitów 80 / 95 / 100%</li>
+          <li>Resety limitów</li>
+          <li>Zbliżające się odnowienia subskrypcji</li>
+          <li>Niskie saldo i alerty budżetowe</li>
+          <li>Utrata autoryzacji lub wygaśnięcie logowania</li>
+          <li>Włączanie i wyłączanie globalnie oraz per dostawca</li>
+        </ul>
+      </article>
+      <article class="card">
+        <h3>Historia i eksport</h3>
+        <ul>
+          <li>Użycie dzienne, tygodniowe i miesięczne, koszty i tokeny</li>
+          <li>Porównanie per dostawca i model</li>
+          <li>Historia limitów i szacowane prognozy wyczerpania (oznaczone jako szacunki)</li>
+          <li>Konfigurowalna retencja SQLite</li>
+          <li>Eksport JSON z interfejsu lub przez <code>aium-ctl export 30 out.json</code></li>
+        </ul>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap install-grid">
+    <div class="install-intro">
+      <div class="section-head">
+        <span class="eyebrow">Pierwsze kroki</span>
+        <h2>Cztery sposoby instalacji.</h2>
+        <p>Wymaga Qt 6.5+ (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql, Svg, Widgets) oraz sterownika SQLite Qt. Zalecane są KWallet6 i Plasma 6.</p>
+      </div>
+      <p class="install-note">Instalator dla Garuda / Arch instaluje zależności budowania przez pacman, kompiluje ze źródeł, uruchamia testy, instaluje do <code>/usr</code>, włącza usługę użytkownika i zapisuje manifest odinstalowania. Kopia jest zapisywana w <code>/usr/share/ai-usage-monitor/install-garuda.sh</code>.</p>
+    </div>
+    <div class="install-methods">
+      <div class="tabs" role="tablist" aria-label="Metody instalacji">
+        <button class="tab-btn active" type="button" role="tab" id="tab-garuda" aria-selected="true" aria-controls="panel-garuda" tabindex="0" data-tab="garuda">Garuda / Arch</button>
+        <button class="tab-btn" type="button" role="tab" id="tab-packages" aria-selected="false" aria-controls="panel-packages" tabindex="-1" data-tab="packages">Debian / Fedora</button>
+        <button class="tab-btn" type="button" role="tab" id="tab-source" aria-selected="false" aria-controls="panel-source" tabindex="-1" data-tab="source">Kompilacja ze źródeł</button>
+        <button class="tab-btn" type="button" role="tab" id="tab-applet" aria-selected="false" aria-controls="panel-applet" tabindex="-1" data-tab="applet">Aplet Plazmy</button>
+      </div>
+      <div class="terminal">
+        <div class="terminal-bar" aria-hidden="true"><i></i><i></i><i></i><span>terminal</span></div>
+        <div class="tab-panel active" id="panel-garuda" role="tabpanel" aria-labelledby="tab-garuda" tabindex="0" data-panel="garuda">
+          <div class="code-block"><span class="c"># Instalacja na Garuda Linux / Arch Linux (jedna komenda)</span>
+<span class="c">$</span> curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash
+
+<span class="c"># Odinstalowanie później (zostawia konfigurację i historię)</span>
+<span class="c">$</span> curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall
+
+<span class="c"># Usuń także konfigurację, historię i pamięć podręczną</span>
+<span class="c">$</span> curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall --purge
+
+<span class="c"># Zapisana kopia lub bezpośrednie budowanie pakietu Arch</span>
+<span class="c">$</span> bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall
+<span class="c">$</span> cp packaging/arch/PKGBUILD . &amp;&amp; makepkg -si</div>
+        </div>
+        <div class="tab-panel" id="panel-packages" role="tabpanel" aria-labelledby="tab-packages" tabindex="0" data-panel="packages">
+          <div class="code-block"><span class="c"># Debian / Ubuntu / Linux Mint</span>
+<span class="c">$</span> sudo apt install ./ai-usage-monitor_0.1.0_amd64.deb
+
+<span class="c"># Fedora (lub pakiet .rpm ze strony wydań)</span>
+<span class="c">$</span> sudo dnf install ./ai-usage-monitor-0.1.0-1.*.rpm
+
+<span class="c"># Ogólne archiwum Linuksa ze strony wydań</span>
+<span class="c">$</span> tar -xzf ai-usage-monitor-0.1.0-Linux.tar.gz</div>
+        </div>
+        <div class="tab-panel" id="panel-source" role="tabpanel" aria-labelledby="tab-source" tabindex="0" data-panel="source">
+          <div class="code-block"><span class="c"># Konfiguracja, kompilacja i testy</span>
+<span class="c">$</span> cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+<span class="c">$</span> cmake --build build
+<span class="c">$</span> ctest --test-dir build --output-on-failure
+
+<span class="c"># Instalacja systemowa (wymagana dla ścieżki usługi aktywacji D-Bus)</span>
+<span class="c">$</span> sudo cmake --install build --prefix /usr
+
+<span class="c"># Włącz demona użytkownika i uruchom samodzielną aplikację</span>
+<span class="c">$</span> systemctl --user daemon-reload
+<span class="c">$</span> systemctl --user enable --now ai-usage-monitor-daemon.service
+<span class="c">$</span> aium-app</div>
+        </div>
+        <div class="tab-panel" id="panel-applet" role="tabpanel" aria-labelledby="tab-applet" tabindex="0" data-panel="applet">
+          <div class="code-block"><span class="c"># CMake instaluje KPackage w:</span>
+/usr/share/plasma/plasmoids/io.github.atom66.aiusagemonitor
+
+<span class="c"># 1. Uruchom ponownie plasmashell albo wyloguj się i zaloguj</span>
+<span class="c"># 2. Panel → Tryb edycji → Dodaj widżety… → AI Usage Monitor</span>
+<span class="c"># 3. Kliknij ikonę, aby otworzyć kompaktowe okno popup</span>
+<span class="c"># 4. Przyciskiem konfiguracji wybierz procent na panelu</span></div>
+        </div>
+      </div>
+      <p class="install-note">Aplet odczytuje migawki przez <code>aium-ctl snapshot --json</code>. Jeśli nie pokazuje danych, sprawdź demona poleceniem <code>systemctl --user status ai-usage-monitor-daemon</code> i uruchom <code>aium-ctl diagnose</code>; sekrety nigdy nie są wypisywane.</p>
+    </div>
+  </div>
+</section>
+
+<section id="compatibility">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Zgodność</span>
+      <h2>Środowiska i pakiety Linuksa.</h2>
+      <p>Pakiety binarne obejmują rodziny Debian i RPM; ogólne archiwum oraz opisana kompilacja ze źródeł obejmują resztę.</p>
+    </div>
+    <div class="compat" aria-label="Zgodność platform">
+      <div class="compat-item"><b>Debian / Ubuntu</b><span>pakiet <code>.deb</code>, zależności Qt 6</span></div>
+      <div class="compat-item"><b>Fedora / openSUSE / RHEL</b><span>pakiet <code>.rpm</code> lub spec <code>packaging/fedora</code></span></div>
+      <div class="compat-item"><b>Arch / Garuda</b><span>Instalator jednoliniowy lub <code>packaging/arch/PKGBUILD</code></span></div>
+      <div class="compat-item"><b>Ogólny Linux</b><span><code>ai-usage-monitor-0.1.0-Linux.tar.gz</code></span></div>
+    </div>
+    <div class="callout"><strong>Wymagania środowiska.</strong> Qt 6.5+ i sterownik SQLite Qt. KWallet6 i Plasma 6 są zalecane dla apletu i bezpiecznego przechowywania. Samodzielna aplikacja i demon zostały zweryfikowane na żywo na X11; środowisko apletu Plazmy czeka na weryfikację, jak opisano wyżej.</div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Pobieranie</span>
+      <h2>Pliki wydania v0.1.0.</h2>
+      <p>Bezpośrednie pobieranie z wydania GitHub. Sumy kontrolne publikuje <code>SHA256SUMS</code>.</p>
+    </div>
+    <div class="download-grid">
+      <div class="asset-list">
+        <div class="asset">
+          <div class="asset-info"><span class="asset-name">ai-usage-monitor_0.1.0_amd64.deb</span><span class="asset-meta">Pakiet Debiana / Ubuntu</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.1.0/ai-usage-monitor_0.1.0_amd64.deb">Pobierz .deb ↓</a>
+        </div>
+        <div class="asset">
+          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.1.0-Linux.rpm</span><span class="asset-meta">Pakiet Fedora / openSUSE / RHEL</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.1.0/ai-usage-monitor-0.1.0-Linux.rpm">Pobierz .rpm ↓</a>
+        </div>
+        <div class="asset">
+          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.1.0-Linux.tar.gz</span><span class="asset-meta">Ogólne archiwum Linuksa</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.1.0/ai-usage-monitor-0.1.0-Linux.tar.gz">Pobierz .tar.gz ↓</a>
+        </div>
+        <div class="asset">
+          <div class="asset-info"><span class="asset-name">SHA256SUMS</span><span class="asset-meta">Sumy kontrolne SHA-256 wszystkich plików wydania</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.1.0/SHA256SUMS">Pobierz SHA256SUMS ↓</a>
+        </div>
+      </div>
+      <div class="download-aside">
+        <div class="card">
+          <div class="label">Najnowsze wydanie</div>
+          <p>Najnowszą opublikowaną wersję zawsze pobieraj ze strony wydań GitHub.</p>
+          <a class="btn btn-primary" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/latest" target="_blank" rel="noopener">Otwórz najnowsze wydanie</a>
+        </div>
+        <div class="card">
+          <div class="label">Źródła</div>
+          <p>Sklonuj repozytorium lub pobierz archiwum źródeł.</p>
+          <p><a href="https://github.com/Atom-66/AI-Usage-Monitor/archive/refs/heads/main.tar.gz" target="_blank" rel="noopener">Archiwum źródeł (.tar.gz) ↗</a></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap faq-grid">
+    <div class="faq-intro">
+      <div class="section-head">
+        <span class="eyebrow">FAQ</span>
+        <h2>Pytania i odpowiedzi.</h2>
+      </div>
+    </div>
+    <div class="faq">
+      <details open>
+        <summary>Którzy dostawcy są zweryfikowani?</summary>
+        <div class="faq-body"><p>Czterech dostawców zweryfikowano na żywo w v0.1.0: OpenCode Go, Google Antigravity, GitHub Copilot i Hermes Agent. OpenRouter, DeepSeek API, OpenAI API, Anthropic API, ChatGPT / Codex oraz Claude / Claude Code są zaimplementowani i przetestowani przez parser, ale wymagają poświadczeń konta lub istniejącego logowania CLI. Google AI Pro / Gemini API jest niedostępne z założenia.</p></div>
+      </details>
+      <details>
+        <summary>Dlaczego niektórzy dostawcy są niedostępni?</summary>
+        <div class="faq-body"><p>Brakuje wymaganego klucza, tokenu lub istniejącego logowania CLI albo dostawca nie udostępnia publicznego API użycia (Google AI Pro / Gemini API). Interfejs pokazuje wyraźny stan niedostępności z powodem i nigdy nie podstawia fałszywego 0%.</p></div>
+      </details>
+      <details>
+        <summary>Czy wysyła telemetrię?</summary>
+        <div class="faq-body"><p>Nie. Demon wykonuje zapytania tylko do odczytu do API dostawców lub czyta lokalne CLI/pliki w skonfigurowanym interwale (domyślnie 300 sekund). Odliczanie do resetu jest liczone lokalnie, a do monitorowania nie są generowane żadne zapytania do modeli.</p></div>
+      </details>
+      <details>
+        <summary>Gdzie są przechowywane klucze API?</summary>
+        <div class="faq-body"><p>W KWallet (portfel <code>kdewallet</code>, folder <code>ai-usage-monitor</code>) lub Secret Service, albo w zmiennych środowiskowych i istniejących plikach kluczy CLI. Plik <code>~/.config/ai-usage-monitor/config.json</code> nie zawiera sekretów, a <code>aium-ctl diagnose</code> nigdy ich nie wypisuje.</p></div>
+      </details>
+      <details>
+        <summary>Czy aplet Plazmy jest zweryfikowany?</summary>
+        <div class="faq-body"><p>Host kompilacji v0.1.0 nie miał środowiska Plasma 6 / KF6, więc aplet został objęty statycznymi testami QML i CI, a nie uruchomiony wewnątrz plasmashell. Samodzielna aplikacja i demon zostały zweryfikowane na żywo na X11. Pełna weryfikacja wewnątrz Plazmy jest śledzona osobno.</p></div>
+      </details>
+      <details>
+        <summary>Na jakiej licencji?</summary>
+        <div class="faq-body"><p>GPL-3.0-or-later. Qt 6, KDE Frameworks / Plasma i SQLite są zgodne licencyjnie; przy rozpowszechnianiu należy zachować informacje o stronach trzecich.</p></div>
+      </details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="index.html" aria-label="AI Usage Monitor — strona główna">
+          <img src="../logo.svg" width="43" height="30" alt="" />
+          AI Usage Monitor
+        </a>
+        <p class="disclaimer">AI Usage Monitor to niezależny projekt <span class="nowrap">ATOM (Atom-66)</span>, niepowiązany z żadnym dostawcą AI, przez niego niepopierany ani nie sponsorowany. Nazwy dostawców są znakami towarowymi ich właścicieli.</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Atom-66/AI-Usage-Monitor" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/Atom-66/AI-Usage-Monitor/releases" target="_blank" rel="noopener">Wydania</a>
+        <a href="https://github.com/Atom-66/AI-Usage-Monitor/blob/main/README.md" target="_blank" rel="noopener">Dokumentacja</a>
+        <a href="https://github.com/Atom-66/AI-Usage-Monitor/blob/main/LICENSE" target="_blank" rel="noopener">Licencja</a>
+        <a href="https://atomicmc.pl" target="_blank" rel="noopener">Część ekosystemu Atom-66</a>
+      </div>
+    </div>
+    <div class="footer-bottom"><span class="nowrap">© 2026 ATOM (Atom-66)</span> · aiusage.atomicmc.pl · <span class="nowrap">GPL-3.0-or-later</span></div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  // Mobilna nawigacja: aria-expanded, Escape zamyka, klik poza menu i w link zamyka.
+  var navToggle = document.querySelector(".nav-toggle");
+  var navMenu = document.getElementById("primary-nav");
+  function setNav(open) {
+    if (!navToggle || !navMenu) { return; }
+    navMenu.classList.toggle("is-open", open);
+    navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  if (navToggle && navMenu) {
+    navToggle.addEventListener("click", function () {
+      setNav(!navMenu.classList.contains("is-open"));
+    });
+    navMenu.addEventListener("click", function (event) {
+      if (event.target.closest && event.target.closest("a")) { setNav(false); }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && navMenu.classList.contains("is-open")) {
+        setNav(false);
+        navToggle.focus();
+      }
+    });
+    window.addEventListener("resize", function () {
+      if (window.innerWidth > 860 && navMenu.classList.contains("is-open")) { setNav(false); }
+    });
+    document.addEventListener("click", function (event) {
+      if (!navMenu.classList.contains("is-open")) { return; }
+      if (navToggle.contains(event.target) || navMenu.contains(event.target)) { return; }
+      setNav(false);
+    });
+  }
+
+  // Zrzuty ekranu: pokaż po wczytaniu; usuń, jeśli pliku brakuje.
+  var shotsSection = document.getElementById("screens");
+  function dropShot(fig) {
+    fig.remove();
+    if (shotsSection && !shotsSection.querySelector(".shot")) { shotsSection.hidden = true; }
+  }
+  if (shotsSection) {
+    Array.prototype.forEach.call(shotsSection.querySelectorAll(".shot"), function (fig) {
+      var img = fig.querySelector("img");
+      if (!img) { fig.remove(); return; }
+      function loaded() { fig.classList.add("is-loaded"); }
+      function failed() { dropShot(fig); }
+      img.addEventListener("load", loaded);
+      img.addEventListener("error", failed);
+      if (img.complete) {
+        if (img.naturalWidth > 0) { loaded(); } else { failed(); }
+      }
+    });
+    if (!shotsSection.querySelector(".shot")) { shotsSection.hidden = true; }
+  }
+
+  // Kopiowanie polecenia do schowka.
+  function fallbackCopy(text, done) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "absolute";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function (btn) {
+    btn.addEventListener("click", function () {
+      var text = btn.getAttribute("data-copy");
+      var label = btn.querySelector(".copy-label");
+      var original = label ? label.textContent : "";
+      var timer = null;
+      function done() {
+        if (!label) { return; }
+        label.textContent = "Skopiowano";
+        if (timer) { clearTimeout(timer); }
+        timer = setTimeout(function () { label.textContent = original; }, 1600);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function () { fallbackCopy(text, done); });
+      } else {
+        fallbackCopy(text, done);
+      }
+    });
+  });
+
+  // Zakładki instalacji z nawigacją strzałkami.
+  var tabButtons = Array.prototype.slice.call(document.querySelectorAll(".tab-btn"));
+  var tabPanels = Array.prototype.slice.call(document.querySelectorAll(".tab-panel"));
+  function activateTab(btn, focus) {
+    var target = btn.getAttribute("data-tab");
+    tabButtons.forEach(function (b) {
+      var on = b === btn;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.setAttribute("tabindex", on ? "0" : "-1");
+    });
+    tabPanels.forEach(function (p) {
+      p.classList.toggle("active", p.getAttribute("data-panel") === target);
+    });
+    if (focus) { btn.focus(); }
+  }
+  tabButtons.forEach(function (btn, index) {
+    btn.addEventListener("click", function () { activateTab(btn, false); });
+    btn.addEventListener("keydown", function (event) {
+      var next = index;
+      if (event.key === "ArrowRight") { next = (index + 1) % tabButtons.length; }
+      else if (event.key === "ArrowLeft") { next = (index - 1 + tabButtons.length) % tabButtons.length; }
+      else if (event.key === "Home") { next = 0; }
+      else if (event.key === "End") { next = tabButtons.length - 1; }
+      else { return; }
+      event.preventDefault();
+      activateTab(tabButtons[next], true);
+    });
+  });
+})();
+</script>
+</body>
+</html>
