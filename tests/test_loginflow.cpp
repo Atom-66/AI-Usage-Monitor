@@ -348,7 +348,11 @@ void TestLoginFlow::openCodeBrowserLoginStoresOAuthAndRefreshes()
         EnvVar dataEnv("AIUM_DATA_DIR"); dataEnv.set(tmp.filePath("data").toUtf8());
         EnvVar cacheEnv("AIUM_CACHE_DIR"); cacheEnv.set(tmp.filePath("cache").toUtf8());
         EnvVar secretsEnv("AIUM_ALLOW_MEMORY_SECRETS"); secretsEnv.set("1");
-        EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS"); busEnv.unset();
+        // Never attach to an installed daemon on the user's session bus: an unset
+        // DBUS_SESSION_BUS_ADDRESS still lets libdbus autolaunch find the real bus.
+        EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+        busEnv.set(QByteArrayLiteral("unix:path=") + QFile::encodeName(tmp.filePath("no-session-bus")));
+        EnvVar forceLocalEnv("AIUM_FORCE_LOCAL"); forceLocalEnv.set("1");
 
         AppController controller;
         QTRY_VERIFY_WITH_TIMEOUT(controller.snapshotJson().contains("opencode-go"), 5000);
@@ -434,7 +438,9 @@ void TestLoginFlow::codexBrowserLoginPKCEStoresAppSessionAndRefreshes()
         EnvVar dataEnv("AIUM_DATA_DIR"); dataEnv.set(tmp.filePath("data").toUtf8());
         EnvVar cacheEnv("AIUM_CACHE_DIR"); cacheEnv.set(tmp.filePath("cache").toUtf8());
         EnvVar secretsEnv("AIUM_ALLOW_MEMORY_SECRETS"); secretsEnv.set("1");
-        EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS"); busEnv.unset();
+        EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+        busEnv.set(QByteArrayLiteral("unix:path=") + QFile::encodeName(tmp.filePath("no-session-bus")));
+        EnvVar forceLocalEnv("AIUM_FORCE_LOCAL"); forceLocalEnv.set("1");
 
         UrlCatcher catcher;
         QDesktopServices::setUrlHandler("https", &catcher, "handleUrl");

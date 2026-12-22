@@ -78,19 +78,25 @@ AppController::~AppController()
 
 void AppController::connectToBackend()
 {
-    QDBusConnection bus = QDBusConnection::sessionBus();
-    if (bus.isConnected() && bus.interface()->isServiceRegistered(kService)) {
-        QDBusInterface iface(kService, kPath, kIface, bus);
-        if (iface.isValid()) {
-            QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "snapshotJson");
-            const QDBusMessage reply = bus.call(msg, QDBus::Block, 2500);
-            if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
-                m_daemonConnected = true;
-                m_snapshotJson = reply.arguments().constFirst().toString();
-                bus.connect(kService, kPath, kIface, "snapshotChanged", this, SLOT(onDaemonSnapshotSignal()));
-                loadStrings(currentSettingsLanguage());
-                updateTray();
-                return;
+    // Tests and isolated runs can force the in-process monitor. Unsetting
+    // DBUS_SESSION_BUS_ADDRESS is not enough: libdbus autolaunch can still discover
+    // the real session bus and attach to an installed daemon with its own config.
+    const bool forceLocal = qEnvironmentVariableIntValue("AIUM_FORCE_LOCAL") == 1;
+    if (!forceLocal) {
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        if (bus.isConnected() && bus.interface()->isServiceRegistered(kService)) {
+            QDBusInterface iface(kService, kPath, kIface, bus);
+            if (iface.isValid()) {
+                QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "snapshotJson");
+                const QDBusMessage reply = bus.call(msg, QDBus::Block, 2500);
+                if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+                    m_daemonConnected = true;
+                    m_snapshotJson = reply.arguments().constFirst().toString();
+                    bus.connect(kService, kPath, kIface, "snapshotChanged", this, SLOT(onDaemonSnapshotSignal()));
+                    loadStrings(currentSettingsLanguage());
+                    updateTray();
+                    return;
+                }
             }
         }
     }

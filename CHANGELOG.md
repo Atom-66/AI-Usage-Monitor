@@ -2,6 +2,12 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.3.2 — 2026-12-22
+
+### Fixed
+- `test_loginflow` no longer talks to an installed AI Usage Monitor daemon when run on a desktop with an active session bus. Previously the test only unset `DBUS_SESSION_BUS_ADDRESS`, but libdbus autolaunch still discovered the real session bus, so the app controller attached to the installed daemon and its own config; the OpenCode device-code request went to the real console instead of the mock server and the Codex callback was rejected by the daemon. The Garuda installer's test step therefore failed on machines where the daemon service was already installed and running.
+- `AppController` accepts `AIUM_FORCE_LOCAL=1` to skip session-bus daemon discovery and always use the in-process monitor; login-flow tests now set it and point `DBUS_SESSION_BUS_ADDRESS` at a private nonexistent socket.
+
 ## 0.3.1 — 2026-12-22
 
 ### Fixed
