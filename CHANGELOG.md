@@ -2,6 +2,12 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.3.5 — 2026-12-22
+
+### Fixed
+- Plasma 6 applet settings buttons now open the real AI Usage Monitor settings window instead of the Plasma applet configuration dialog. The header settings icon opens Settings → Integrations, each provider’s configure/sign-in icon opens that provider’s configuration directly, and “Add provider” opens the integrations management section. The applet’s native Plasma configuration remains available from the standard KDE context menu.
+- `aium-app` is now single-instance: a second launch (for example from the applet) forwards its arguments over a local socket to the running window, which is raised and switched to the requested settings section/provider or setup wizard instead of opening another window. Added `--settings-section`, `--settings-provider` and `--settings-advanced` command-line options (environment variables still work for tests).
+
 ## 0.3.4 — 2026-12-22
 
 ### Fixed

@@ -516,5 +516,50 @@ void TestLoginFlow::codexBrowserLoginPKCEStoresAppSessionAndRefreshes()
         QDesktopServices::unsetUrlHandler("https");
     }
 
+void TestLoginFlow::activationSignals()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    EnvVar xdg("XDG_DATA_HOME"); xdg.set(tmp.filePath("xdg").toUtf8());
+    EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+    busEnv.set(QByteArrayLiteral("unix:path=") + QFile::encodeName(tmp.filePath("no-session-bus")));
+    EnvVar forceLocalEnv("AIUM_FORCE_LOCAL"); forceLocalEnv.set("1");
+    EnvVar secretsEnv("AIUM_ALLOW_MEMORY_SECRETS"); secretsEnv.set("1");
+    EnvVar configEnv("AIUM_CONFIG"); configEnv.set(tmp.filePath("config.json").toUtf8());
+    EnvVar dataEnv("AIUM_DATA_DIR"); dataEnv.set(tmp.filePath("data").toUtf8());
+    EnvVar cacheEnv("AIUM_CACHE_DIR"); cacheEnv.set(tmp.filePath("cache").toUtf8());
+    const QJsonObject cfg = baseConfig(tmp.filePath("codex-auth.json"), QStringLiteral("http://127.0.0.1:9"),
+                                        QStringLiteral("http://127.0.0.1:9/usage"),
+                                        QStringLiteral("http://127.0.0.1:9/oauth/token"));
+    QVERIFY(writeFile(tmp.filePath("config.json"), QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
+
+    AppController controller;
+    QSignalSpy settingsSpy(&controller, &AppController::settingsRequested);
+    QSignalSpy wizardSpy(&controller, &AppController::wizardRequested);
+    QSignalSpy showSpy(&controller, &AppController::showWindowRequested);
+
+    controller.activateFromCommandLine({"--settings", "--settings-section", "1",
+                                        "--settings-provider", "opencode-go", "--settings-advanced"});
+    QCOMPARE(settingsSpy.count(), 1);
+    const QList<QVariant> sargs = settingsSpy.takeFirst();
+    QCOMPARE(sargs.at(0).toInt(), 1);
+    QCOMPARE(sargs.at(1).toBool(), true);
+    QCOMPARE(sargs.at(2).toString(), QString("opencode-go"));
+
+    controller.activateFromCommandLine({"--settings", "--settings-section=0", "--settings-provider=codex"});
+    QCOMPARE(settingsSpy.count(), 1);
+    const QList<QVariant> sargs2 = settingsSpy.takeFirst();
+    QCOMPARE(sargs2.at(0).toInt(), 0);
+    QCOMPARE(sargs2.at(1).toBool(), false);
+    QCOMPARE(sargs2.at(2).toString(), QString("codex"));
+
+    controller.activateFromCommandLine({"--wizard"});
+    QCOMPARE(wizardSpy.count(), 1);
+    QCOMPARE(settingsSpy.count(), 0);
+
+    controller.activateFromCommandLine({});
+    QCOMPARE(showSpy.count(), 1);
+}
+
 QTEST_MAIN(TestLoginFlow)
 #include "test_loginflow.moc"

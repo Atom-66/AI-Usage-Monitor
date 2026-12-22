@@ -121,17 +121,19 @@ PlasmoidItem {
         source.disconnectSource(cmd);
         source.connectSource(cmd);
     }
-    function openWizard() { root.runCommand("aium-app --wizard"); }
-    function openConfigure() {
-        try {
-            var act = Plasmoid.internalAction ? Plasmoid.internalAction("configure") : null;
-            if (act) { act.trigger(); return; }
-        } catch (e) {}
-        try {
-            if (Plasmoid.action && Plasmoid.action("configure"))
-                Plasmoid.action("configure").trigger();
-        } catch (e2) {}
+    function shellQuote(value) {
+        return "'" + String(value).replace(/'/g, "'\\''") + "'";
     }
+    function openAppSettings(section, providerId) {
+        var cmd = "aium-app --settings --settings-section " + String(section);
+        if (providerId !== undefined && providerId !== null && String(providerId).length > 0)
+            cmd += " --settings-provider " + root.shellQuote(String(providerId));
+        root.runCommand(cmd);
+    }
+    function openProviderSettings(providerId) {
+        root.openAppSettings(0, providerId);
+    }
+    function openWizard() { root.runCommand("aium-app --wizard"); }
 
     function parseSnapshot(text) {
         try {
@@ -460,7 +462,7 @@ PlasmoidItem {
                     Layout.preferredWidth: 28
                     Layout.preferredHeight: 28
                     PlasmaComponents3.ToolTip { text: parent.text }
-                    onClicked: root.openConfigure()
+                    onClicked: root.openAppSettings(0, "")
                 }
                 PlasmaComponents3.ToolButton {
                     checkable: true
@@ -574,7 +576,7 @@ PlasmoidItem {
                                                 Layout.preferredWidth: 28
                                                 Layout.preferredHeight: 28
                                                 PlasmaComponents3.ToolTip { text: parent.text }
-                                                onClicked: root.openConfigure()
+                                                onClicked: root.openProviderSettings(modelData.id)
                                             }
                                             PlasmaComponents3.Label {
                                                 text: card.expanded ? "▾" : "▸"
@@ -801,7 +803,7 @@ PlasmoidItem {
                 Layout.rightMargin: 8
                 Layout.bottomMargin: 8
                 text: "+ " + root.t("Add provider", "Dodaj dostawcę")
-                onClicked: root.openWizard()
+                onClicked: root.openAppSettings(0, "")
             }
         }
     }

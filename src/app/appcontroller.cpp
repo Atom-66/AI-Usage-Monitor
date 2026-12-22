@@ -152,12 +152,27 @@ bool AppController::darkMode() const
     return false;
 }
 
+QString AppController::cliOptionValue(const QStringList &args, const QString &name)
+{
+    for (int i = 0; i < args.size(); ++i) {
+        const QString &arg = args.at(i);
+        if (arg == name && i + 1 < args.size())
+            return args.at(i + 1);
+        if (arg.startsWith(name + QLatin1Char('=')))
+            return arg.mid(name.size() + 1);
+    }
+    return {};
+}
+
 QString AppController::startupView() const
 {
     const QStringList args = QCoreApplication::arguments();
     if (args.contains(QStringLiteral("--wizard")))
         return QStringLiteral("wizard");
-    if (args.contains(QStringLiteral("--settings")))
+    if (args.contains(QStringLiteral("--settings"))
+        || args.contains(QStringLiteral("--settings-section"))
+        || args.contains(QStringLiteral("--settings-provider"))
+        || args.contains(QStringLiteral("--settings-advanced")))
         return QStringLiteral("settings");
     const QString env = QString::fromLocal8Bit(qgetenv("AIUM_STARTUP_VIEW"));
     if (!env.isEmpty())
@@ -172,18 +187,57 @@ bool AppController::startupWizard() const
 
 int AppController::startupSettingsSection() const
 {
-    const int section = qEnvironmentVariableIntValue("AIUM_SETTINGS_SECTION");
+    const QStringList args = QCoreApplication::arguments();
+    bool ok = false;
+    int section = cliOptionValue(args, QStringLiteral("--settings-section")).toInt(&ok);
+    if (!ok)
+        section = qEnvironmentVariableIntValue("AIUM_SETTINGS_SECTION");
     return (section >= 0 && section <= 2) ? section : 0;
 }
 
 bool AppController::startupSettingsAdvanced() const
 {
+    const QStringList args = QCoreApplication::arguments();
+    if (args.contains(QStringLiteral("--settings-advanced"))
+        || cliOptionValue(args, QStringLiteral("--settings-advanced")).compare(QLatin1String("1")) == 0)
+        return true;
     return qEnvironmentVariableIntValue("AIUM_SETTINGS_ADVANCED") == 1;
 }
 
 QString AppController::startupSettingsProvider() const
 {
+    const QStringList args = QCoreApplication::arguments();
+    const QString provider = cliOptionValue(args, QStringLiteral("--settings-provider"));
+    if (!provider.isEmpty())
+        return provider;
     return QString::fromLocal8Bit(qgetenv("AIUM_SETTINGS_PROVIDER"));
+}
+
+void AppController::activateFromCommandLine(const QStringList &args)
+{
+    const bool wizard = args.contains(QStringLiteral("--wizard"));
+    const bool hasSettingsOption = args.contains(QStringLiteral("--settings"))
+                                   || args.contains(QStringLiteral("--settings-section"))
+                                   || args.contains(QStringLiteral("--settings-provider"))
+                                   || args.contains(QStringLiteral("--settings-advanced"));
+    bool ok = false;
+    int section = cliOptionValue(args, QStringLiteral("--settings-section")).toInt(&ok);
+    if (!ok || section < 0 || section > 2)
+        section = 0;
+    const bool advanced = args.contains(QStringLiteral("--settings-advanced"))
+                           || cliOptionValue(args, QStringLiteral("--settings-advanced")).compare(QLatin1String("1")) == 0;
+    const QString provider = cliOptionValue(args, QStringLiteral("--settings-provider"));
+    if (wizard) {
+        qInfo("aium-app: activation wizard");
+        emit wizardRequested();
+        return;
+    }
+    if (hasSettingsOption) {
+        qInfo("aium-app: activation settings section=%d provider=%s", section, provider.toUtf8().constData());
+        emit settingsRequested(section, advanced, provider);
+        return;
+    }
+    emit showWindowRequested();
 }
 
 void AppController::refreshSetupInfo()

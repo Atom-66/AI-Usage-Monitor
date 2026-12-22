@@ -175,6 +175,22 @@ Rectangle {
         secretField.text = "";
         secretStatus = "";
     }
+    function activateSettings(section, advanced, providerId) {
+        if (providerId && String(providerId).length > 0) {
+            if (root.providerIndex(providerId) >= 0)
+                root.openProvider(providerId);
+            else if (section >= 0 && section <= 2)
+                root.section = section;
+        } else {
+            if (root.selectedId === "" || !root.currentProvider())
+                root.selectedId = root.draft.providers.length > 0 ? root.draft.providers[0].id : "";
+            if (section >= 0 && section <= 2)
+                root.section = section;
+            root.selectedSnapshot = root.snapshotFor(root.selectedId);
+            root.populateProviderEditor();
+        }
+        root.advancedOpen = advanced === true;
+    }
     function openProvider(id) {
         if (id === "") return;
         root.section = 0;

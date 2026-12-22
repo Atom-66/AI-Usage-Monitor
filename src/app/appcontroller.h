@@ -49,6 +49,7 @@ public:
     int startupSettingsSection() const;
     bool startupSettingsAdvanced() const;
     QString startupSettingsProvider() const;
+    void activateFromCommandLine(const QStringList &args);
 
     Q_INVOKABLE void reload();
     Q_INVOKABLE void refreshAll();
@@ -82,6 +83,8 @@ signals:
     void componentInstallFinished(bool success, const QString &message);
     void hermesLoginFinished(bool success, const QString &message);
     void loginFinished(bool success, const QString &providerId, const QString &message);
+    void settingsRequested(int section, bool advanced, const QString &providerId);
+    void wizardRequested();
 
 private slots:
     void onSnapshotChanged();
@@ -108,6 +111,7 @@ private:
     void handleCodexCallback(int generation, const QString &providerId, const QByteArray &requestData,
                              QTcpSocket *sock);
     QString currentSettingsLanguage() const;
+    static QString cliOptionValue(const QStringList &args, const QString &name);
 
     QString m_snapshotJson;
     QString m_setupInfoJson;

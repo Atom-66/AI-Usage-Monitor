@@ -48,8 +48,14 @@ if "PlasmaComponents3.ScrollView" not in main_qml:
     errors.append("main.qml must use PlasmaComponents3.ScrollView for scrollable content")
 if "Kirigami.Icon" not in main_qml:
     errors.append("main.qml must use Kirigami.Icon (Plasma 6)")
-if 'Plasmoid.internalAction("configure")' not in main_qml:
-    errors.append("applet configure button must trigger Plasmoid.internalAction(\"configure\")")
+if "Plasmoid.internalAction(\"configure\")" in main_qml or "Plasmoid.action(\"configure\")" in main_qml:
+    errors.append("applet buttons must open AI Usage Monitor settings, not the Plasma applet configuration action")
+if "function openAppSettings(" not in main_qml or "aium-app --settings" not in main_qml:
+    errors.append("applet settings buttons must launch aium-app --settings")
+if "--settings-provider " not in main_qml or "openProviderSettings(modelData.id)" not in main_qml:
+    errors.append("applet provider action must open that provider's configuration in AI Usage Monitor")
+if "openAppSettings(0, \"\")" not in main_qml:
+    errors.append("applet header settings and Add provider buttons must open AI Usage Monitor integrations")
 if "PlasmaComponents3.ToolTip {" not in main_qml:
     errors.append("header tool buttons must provide PlasmaComponents3.ToolTip children")
 if "preferredRepresentation:" not in main_qml:
@@ -62,7 +68,7 @@ if "displayPercentLabel(modelData)" not in main_qml:
     errors.append("applet percentage label must reflect used/remaining setting")
 if "QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff" not in main_qml:
     errors.append("smart popup scroll area must disable the horizontal scrollbar")
-if "function needsAction(" not in main_qml or "root.openConfigure()" not in main_qml:
+if "function needsAction(" not in main_qml or "root.openProviderSettings(modelData.id)" not in main_qml:
     errors.append("failed/unauthorized providers must expose a direct configure action")
 if "Plasmoid.availableScreenRect" not in main_qml or "Layout.maximumHeight: maxPopupHeight" not in main_qml:
     errors.append("popup height must be capped to the available screen work area")

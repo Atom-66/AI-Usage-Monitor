@@ -13,7 +13,7 @@
         "License": "GPL-3.0-or-later",
         "Name": "AI Usage Monitor",
         "Name[pl]": "Monitor AI Usage",
-        "Version": "0.3.4",
+        "Version": "0.3.5",
         "Website": "https://github.com/Atom-66/AI-Usage-Monitor"
     },
     "KPackageStructure": "Plasma/Applet",

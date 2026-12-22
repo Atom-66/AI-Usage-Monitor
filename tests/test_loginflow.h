@@ -7,4 +7,5 @@ class TestLoginFlow : public QObject {
 private slots:
     void openCodeBrowserLoginStoresOAuthAndRefreshes();
     void codexBrowserLoginPKCEStoresAppSessionAndRefreshes();
+    void activationSignals();
 };

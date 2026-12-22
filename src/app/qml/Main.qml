@@ -110,6 +110,12 @@ ApplicationWindow {
         window.loginMessage = "";
         statusMessage.text = "";
     }
+    function bringToFront() {
+        if (!window.visible) window.show();
+        if (window.visibility === Window.Minimized) window.showNormal();
+        window.raise();
+        window.requestActivate();
+    }
     function reloadSnapshot() {
         var parsed = JSON.parse(controller.snapshotJson || "{}");
         window.snap = parsed;
@@ -231,9 +237,21 @@ ApplicationWindow {
         }
         function onThemeChanged() { /* palette bindings update automatically */ }
         function onShowWindowRequested() {
-            window.show();
-            window.raise();
-            window.requestActivate();
+            window.bringToFront();
+        }
+        function onSettingsRequested(section, advanced, providerId) {
+            window.reloadSnapshot();
+            window.showWizard = false;
+            window.selectedProvider = "";
+            window.view = 3;
+            settingsView.activateSettings(section, advanced, providerId);
+            window.bringToFront();
+        }
+        function onWizardRequested() {
+            window.reloadSnapshot();
+            window.wizardFirstRun = (window.settings.onboardingComplete !== true);
+            window.showWizard = true;
+            window.bringToFront();
         }
     }
 
