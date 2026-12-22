@@ -60,6 +60,12 @@ if "Layout.preferredHeight: 560" in main_qml:
     errors.append("full representation must not use a fixed 560px height")
 if "displayPercentLabel(modelData)" not in main_qml:
     errors.append("applet percentage label must reflect used/remaining setting")
+if "QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff" not in main_qml:
+    errors.append("smart popup scroll area must disable the horizontal scrollbar")
+if "function needsAction(" not in main_qml or "root.openConfigure()" not in main_qml:
+    errors.append("failed/unauthorized providers must expose a direct configure action")
+if "Plasmoid.availableScreenRect" not in main_qml or "Layout.maximumHeight: maxPopupHeight" not in main_qml:
+    errors.append("popup height must be capped to the available screen work area")
 for key in ("showPercentInPanel", "showRemaining", "pinned", "providerId", "limitId"):
     if key not in config_qml or key not in main_qml:
         errors.append(f"config key {key} missing from configGeneral.qml or main.qml")
