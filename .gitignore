@@ -1,0 +1,12 @@
+build/
+build-*/
+*.deb
+*.rpm
+*.tar.gz
+*.tar.xz
+*.AppImage
+__pycache__/
+*.pyc
+.qt/
+CMakeUserPresets.json
+compile_commands.json

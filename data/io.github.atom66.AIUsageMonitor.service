@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=io.github.atom66.AIUsageMonitor
+Exec=/usr/bin/aium-daemon
+SystemdService=ai-usage-monitor-daemon.service

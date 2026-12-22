@@ -1,0 +1,115 @@
+# Monitor AI Usage
+
+Natywny menedżer dla Linuksa (w szczególności KDE Plasma 6) do monitorowania subskrypcji,
+limitów i wykorzystania usług AI. Zamiast suwaków jasności kompaktowy panel pokazuje paski
+wykorzystania limitów, pozostałe środki, terminy resetowania i informacje o subskrypcjach.
+
+[English README](README.md) · [Analiza integracji](docs/PROVIDER_INTEGRATION.pl.md) ·
+[Architektura](docs/ARCHITECTURE.md) · [Instalacja](docs/INSTALL.pl.md)
+
+![Główny panel](docs/screenshots/usage.png)
+
+## Funkcje
+
+- **Kompaktowy aplet KDE Plasma 6** (`io.github.atom66.aiusagemonitor`): ikona na pasku,
+  panel po kliknięciu, opcjonalny procent wybranego limitu na pasku, przypinanie,
+  natywne komponenty Plasma/Kirigami (automatyczny jasny/ciemny motyw), odświeżanie i
+  ustawienia.
+- **Samodzielna aplikacja z ikoną w zasobniku** (`aium-app`) dla innych środowisk
+  graficznych Linuksa.
+- **Usługa w tle** (`aium-daemon`, D-Bus sesji `io.github.atom66.AIUsageMonitor`):
+  cache, harmonogram, rosnące opóźnienia po błędach, obsługa wybudzenia komputera i
+  powiadomienia.
+- **Model możliwości dostawców**: interfejs dostosowuje się do rzeczywiście dostępnych
+  danych; brak danych jest pokazywany jako „niedostępne” z przyczyną, nigdy jako 0%.
+- **Wiele niezależnych limitów** jednego dostawcy (5-godzinne, dzienne, tygodniowe,
+  miesięczne, modele, limity kluczy API, budżety) bez sprowadzania ich do jednego procentu.
+- **Paski postępu (nie interaktywne)** z konfigurowalnymi progami (domyślnie 60% żółty,
+  80% pomarańczowy, 95% czerwony) i przełącznikiem wykorzystane/pozostałe.
+- **Zarządzanie subskrypcjami**: ceny, daty odnowienia, czas do odnowienia, sumy wg walut
+  (bez sumowania różnych walut bez przeliczenia), ręczne dane oznaczone jako RĘCZNE.
+- **Historia i statystyki**: dzienne/tygodniowe/miesięczne, koszty, tokeny, porównanie
+  dostawców i modeli, historia limitów, prognozy wyczerpania oznaczone jako szacunki,
+  okres przechowywania i eksport JSON.
+- **Powiadomienia systemowe** z deduplikacją: progi 80%/95%/100%, reset limitów,
+  zbliżające się odnowienie, niskie saldo, budżet, utrata autoryzacji — konfigurowalne
+  globalnie i dla dostawcy.
+- **Bezpieczeństwo**: sekrety tylko w KWallet/Secret Service (lub zmienne środowiskowe /
+  istniejące pliki kluczy CLI), dostęp tylko do odczytu, brak telemetrii, brak wywołań
+  modeli przy monitorowaniu, brak zakupów i zmian subskrypcji.
+- **Język angielski (domyślny) i pełne tłumaczenie polskie.**
+
+## Zweryfikowane integracje (0.1.0)
+
+| Dostawca | Co jest pobierane | Autoryzacja | Status 0.1.0 |
+|---|---|---|---|
+| **OpenCode Go** | Okna 5-godzinne, tygodniowe i miesięczne + czasy resetu (`GET /zen/go/v1/usage`), dostępne modele, lokalne statystyki sesji OpenCode | `OPENCODE_GO_API_KEY`, plik klucza lub KWallet | **Zweryfikowane na żywo** |
+| **Google Antigravity** | Współdzielone pule Gemini i Claude/GPT (5h + tygodniowo), czasy resetu, modele (`agy usage --json`) | Istniejące `agy login` | **Zweryfikowane na żywo** |
+| **GitHub Copilot** | Miesięczne kredyty AI, tokeny i modele z oficjalnego API rozliczeń GitHub | PAT z dostępem do rozliczeń/planu | **Zweryfikowane na żywo** |
+| **Hermes Agent** | Tokeny wg modeli/dostawców/projektów, aktywni agenci/zadania, koszty gdy zapisane; lokalny SQLite tylko odczyt | Brak (lokalnie) | **Zweryfikowane na żywo** |
+| **OpenRouter** | Saldo konta, wydatki klucza dzień/tydzień/miesiąc, limit klucza i budżety | Klucz API (klucz zarządzania dla `/credits`) | Zaimplementowane + testy parsera; wymaga klucza |
+| **DeepSeek API** | Saldo (`/user/balance`) | Klucz API | Zaimplementowane + testy; wymaga klucza |
+| **OpenAI API** | Koszty organizacji (`/v1/organization/costs`) | Klucz Admin API | Zaimplementowane + testy; wymaga klucza |
+| **Anthropic API** | Raport kosztów organizacji | Klucz Admin API | Zaimplementowane + testy; wymaga klucza |
+| **ChatGPT / Codex** | Okna 5h/tygodniowe + lokalne logi Codex | Istniejące logowanie Codex CLI | Zaimplementowane + testy; wymaga logowania |
+| **Claude / Claude Code** | Okna 5h/tygodniowe/Opus/Sonnet + lokalne logi Claude Code | Istniejące logowanie Claude Code | Zaimplementowane + testy; wymaga logowania |
+| **Google AI Pro / Gemini API** | Brak publicznego API użycia/limitów → jawny stan niedostępny + ręczna subskrypcja | — | Niedostępne z założenia (zweryfikowane) |
+
+Aplikacja nie utożsamia planów konsumenckich ChatGPT/Claude/Google AI Pro z płatnymi
+limitami API, nie utożsamia limitów Gemini API z Google AI Pro i nie sumuje podwójnie
+wykorzystania raportowanego przez Hermesa i dostawcę. Szczegóły:
+[docs/PROVIDER_INTEGRATION.md](docs/PROVIDER_INTEGRATION.md) (wersja polska:
+[docs/PROVIDER_INTEGRATION.pl.md](docs/PROVIDER_INTEGRATION.pl.md)).
+
+## Zrzuty ekranu
+
+| Subskrypcje | Historia i szacunki |
+|---|---|
+| ![Subskrypcje](docs/screenshots/subscriptions.png) | ![Historia](docs/screenshots/history.png) |
+
+| Szczegóły dostawcy | Ustawienia |
+|---|---|
+| ![Szczegóły dostawcy](docs/screenshots/detail.png) | ![Ustawienia](docs/screenshots/settings.png) |
+
+Polski jasny motyw, tryb pozostałych limitów:
+
+![Polski jasny motyw](docs/screenshots/usage-pl-light.png)
+
+## Budowanie i testy
+
+Wymagania: CMake ≥ 3.21, Ninja, kompilator C++20, Qt 6.5+ (Core, DBus, Gui, Network,
+Qml, Quick, QuickControls2, Sql, Svg, Test, Widgets), sterownik SQLite Qt.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Instalacja (prefiks `/usr` wymagany dla aktywacji D-Bus):
+
+```bash
+sudo cmake --install build --prefix /usr
+```
+
+Pakiety: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ` lub
+`scripts/build-packages.sh`. Pliki `PKGBUILD` (Arch) i `.spec` (Fedora) są w
+`packaging/`. Instrukcja instalacji: [docs/INSTALL.pl.md](docs/INSTALL.pl.md).
+
+## Znane ograniczenia 0.1.0
+
+- Aplet Plasma 6 jest instalowany przez CMake i używa API Plasma 6/Kirigami, ale host
+  deweloperski 0.1.0 nie miał środowiska Plasma 6/KF6, więc aplet nie został uruchomiony
+  wewnątrz plasmashell. Samodzielna aplikacja i usługa w tle zostały przetestowane na
+  żywo pod X11 (Xvfb) i sesją D-Bus. Wsparcie Wayland opiera się na standardowych
+  komponentach Qt 6 / Plasma i nie było testowane na tym hoście.
+- Integracje OpenRouter, DeepSeek, OpenAI/Anthropic Admin, Codex i Claude Code są
+  zaimplementowane zgodnie z oficjalną dokumentacją i pokryte testami jednostkowymi, ale
+  weryfikacja na żywo wymaga odpowiednich danych dostępowych/logowania CLI.
+- Użycie Google AI Pro / Gemini API nie jest publicznie udostępniane; aplikacja pokazuje
+  stan niedostępny i pozwala wpisać dane subskrypcji ręcznie.
+
+## Licencja
+
+GPL-3.0-or-later. Qt 6 (LGPL-3.0/GPL-3.0), KDE Frameworks/Plasma (LGPL-2.1+), SQLite
+(public domain) są zgodne z tą licencją. Zachowaj informacje o licencjach stron trzecich.

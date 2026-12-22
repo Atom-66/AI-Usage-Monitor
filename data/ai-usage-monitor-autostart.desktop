@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AI Usage Monitor Autostart
+Exec=aium-app --minimized
+Icon=ai-usage-monitor
+Terminal=false
+X-KDE-StartupNotify=false
+X-GNOME-Autostart-enabled=true

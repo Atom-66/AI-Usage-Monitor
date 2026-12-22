@@ -1,0 +1,17 @@
+Source: ai-usage-monitor
+Section: utils
+Priority: optional
+Maintainer: Atom-66 <wojtekkrawiec66@gmail.com>
+Build-Depends: debhelper-compat (= 13), cmake, ninja-build, qt6-base-dev, qt6-declarative-dev, qt6-svg-dev, libqt6sql6-sqlite
+Standards-Version: 4.7.0
+Homepage: https://github.com/Atom-66/AI-Usage-Monitor
+Rules-Requires-Root: no
+
+Package: ai-usage-monitor
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, libqt6sql6-sqlite, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-window
+Recommends: kwallet6, plasma-workspace
+Description: Native Linux/KDE Plasma 6 monitor for AI subscriptions and usage
+ Compact KDE Plasma 6 applet and standalone system tray application that shows
+ subscription limits, remaining allowance, reset timers, balances and costs for
+ AI services using official APIs and existing authorized CLI sessions.

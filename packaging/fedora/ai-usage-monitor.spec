@@ -1,0 +1,54 @@
+Name:           ai-usage-monitor
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
+License:        GPL-3.0-or-later
+URL:            https://github.com/Atom-66/AI-Usage-Monitor
+Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz
+
+BuildRequires:  cmake
+BuildRequires:  ninja-build
+BuildRequires:  qt6-qtbase-devel
+BuildRequires:  qt6-qtdeclarative-devel
+BuildRequires:  qt6-qtsvg-devel
+Requires:       qt6-qtbase
+Requires:       qt6-qtdeclarative
+Requires:       qt6-qtsvg
+Recommends:     kwalletmanager5
+
+%description
+Compact KDE Plasma 6 applet and standalone system tray application that monitors
+AI subscription limits, reset timers, balances and costs using official APIs and
+existing authorized CLI sessions.
+
+%prep
+%autosetup -n AI-Usage-Monitor-%{version}
+
+%build
+%cmake -DCMAKE_BUILD_TYPE=Release
+%cmake_build
+
+%check
+ctest --test-dir %{_vpath_builddir} --output-on-failure
+
+%install
+%cmake_install
+
+%files
+%license LICENSE
+%doc README.md README.pl.md CHANGELOG.md
+%{_bindir}/aium-app
+%{_bindir}/aium-ctl
+%{_bindir}/aium-ctl-plasma
+%{_bindir}/aium-daemon
+%{_datadir}/applications/ai-usage-monitor.desktop
+%{_datadir}/icons/hicolor/scalable/apps/ai-usage-monitor.svg
+%{_datadir}/icons/hicolor/symbolic/apps/ai-usage-monitor-symbolic.svg
+%{_datadir}/plasma/plasmoids/io.github.atom66.aiusagemonitor/
+%{_datadir}/dbus-1/services/io.github.atom66.AIUsageMonitor.service
+%{_datadir}/systemd/user/ai-usage-monitor-daemon.service
+%{_datadir}/ai-usage-monitor/
+
+%changelog
+* Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.1.0-1
+- Initial release

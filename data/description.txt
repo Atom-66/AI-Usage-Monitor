@@ -1,0 +1,4 @@
+Compact KDE Plasma 6 applet and standalone tray application monitoring AI
+subscriptions, quotas, reset times, balances and costs using official APIs,
+existing authorized CLI sessions and local statistics. No telemetry, no model
+calls for monitoring, secrets stored in KWallet/Secret Service.

@@ -1,0 +1,81 @@
+#include "core/httpclient.h"
+
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QTimer>
+
+namespace aium {
+
+HttpClient::HttpClient(QObject *parent) : QObject(parent)
+{
+    connect(&m_nam, &QNetworkAccessManager::finished, this, [](QNetworkReply *r) {
+        // replies are handled per-request via lambdas; this slot satisfies Qt's finished signal
+        Q_UNUSED(r)
+    });
+}
+
+QJsonDocument HttpClient::parseJson(const QByteArray &body)
+{
+    return QJsonDocument::fromJson(body);
+}
+
+void HttpClient::finish(QNetworkReply *reply, Callback cb)
+{
+    HttpResponse resp;
+    resp.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    resp.contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString();
+    resp.body = reply->readAll();
+    if (reply->error() != QNetworkReply::NoError && resp.status == 0)
+        resp.error = reply->errorString();
+    resp.json = QJsonDocument::fromJson(resp.body);
+    reply->deleteLater();
+    if (cb)
+        cb(resp);
+}
+
+void HttpClient::get(const QUrl &url, const QList<QPair<QByteArray, QByteArray>> &headers,
+                     int timeoutMs, Callback cb)
+{
+    QNetworkRequest req(url);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/0.1"));
+    for (const auto &h : headers)
+        req.setRawHeader(h.first, h.second);
+    QNetworkReply *reply = m_nam.get(req);
+    QTimer *timer = new QTimer(reply);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, reply, [reply]() {
+        if (reply->isRunning())
+            reply->abort();
+    });
+    timer->start(timeoutMs);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, timer]() {
+        timer->stop();
+        finish(reply, cb);
+    });
+}
+
+void HttpClient::postJson(const QUrl &url, const QList<QPair<QByteArray, QByteArray>> &headers,
+                          const QJsonDocument &body, int timeoutMs, Callback cb)
+{
+    QNetworkRequest req(url);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/0.1"));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    for (const auto &h : headers)
+        req.setRawHeader(h.first, h.second);
+    QNetworkReply *reply = m_nam.post(req, body.toJson(QJsonDocument::Compact));
+    QTimer *timer = new QTimer(reply);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, reply, [reply]() {
+        if (reply->isRunning())
+            reply->abort();
+    });
+    timer->start(timeoutMs);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, timer]() {
+        timer->stop();
+        finish(reply, cb);
+    });
+}
+
+} // namespace aium

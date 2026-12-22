@@ -1,0 +1,124 @@
+# Instalacja
+
+## Pakiety
+
+Wydania zawierają:
+
+- `ai-usage-monitor_<wersja>_<arch>.deb` — Debian / Ubuntu / Linux Mint
+- `ai-usage-monitor-<wersja>.*.rpm` — Fedora / openSUSE / RHEL
+- `ai-usage-monitor-<wersja>-Linux.tar.gz` — uniwersalne archiwum binarne
+
+Arch Linux: użyj `packaging/arch/PKGBUILD` (`makepkg -si`). Fedora:
+`packaging/fedora/ai-usage-monitor.spec` (`rpmbuild -ba` lub `fedpkg`). Metadane pakietu
+źródłowego Debian/Ubuntu są w `packaging/debian/`; pakiet `.deb` można też zbudować przez
+`scripts/build-packages.sh` (`cpack -G DEB`).
+
+### Debian / Ubuntu
+
+```bash
+sudo apt install ./ai-usage-monitor_0.1.0_amd64.deb
+```
+
+Zależności: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql, Svg,
+Widgets) oraz sterownik SQLite Qt. Zalecane: `kwallet6` (bezpieczne przechowywanie
+kluczy) i `plasma-workspace` (aplet Plasma 6).
+
+### Fedora
+
+```bash
+sudo dnf install ./ai-usage-monitor-0.1.0-1.*.rpm
+```
+
+### Ręczne budowanie i instalacja
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+sudo cmake --install build --prefix /usr
+```
+
+Prefiks `/usr` jest wymagany, aby usługa aktywacji D-Bus
+(`/usr/share/dbus-1/services/io.github.atom66.AIUsageMonitor.service`) znalazła
+`/usr/bin/aium-daemon`.
+
+## Aplet KDE Plasma 6
+
+CMake instaluje KPackage w `/usr/share/plasma/plasmoids/io.github.atom66.aiusagemonitor`.
+
+1. Zrestartuj Plasma Shell lub wyloguj się i zaloguj ponownie.
+2. Kliknij prawym przyciskiem na panel → **Enter Edit Mode** → **Add Widgets…** →
+   znajdź **AI Usage Monitor** → przeciągnij na panel.
+3. Kliknij ikonę, aby otworzyć kompaktowy panel. W konfiguracji wybierz, czy procent
+   wybranego limitu ma być pokazywany obok ikony, czy pokazywać wartości pozostałe,
+   oraz który dostawca/limit ma być widoczny na pasku.
+4. Przycisk przypięcia oznacza panel jako przypięty (`Plasmoid.status` aktywny).
+5. Aplet pobiera migawkę przez `aium-ctl snapshot --json`, który pyta usługę przez D-Bus
+   sesji i korzysta z pliku cache, jeśli usługa nie działa. Aplet nie łączy się
+   bezpośrednio z API dostawców.
+
+Plasma 6/Kirigami automatycznie obsługuje jasny/ciemny motyw oraz sesje Wayland i X11.
+
+## Samodzielna aplikacja i usługa w tle
+
+Uruchom aplikację z menu lub:
+
+```bash
+aium-app
+```
+
+Aplikacja tworzy ikonę w zasobniku i kompaktowe okno. Jeśli usługa D-Bus działa, łączy
+się z nią; w przeciwnym razie uruchamia monitor w swoim procesie.
+
+Włącz usługę w tle dla użytkownika (zalecane):
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now ai-usage-monitor-daemon.service
+```
+
+Aktywacja D-Bus uruchomi usługę na żądanie, gdy aplet lub `aium-ctl` zapyta o dane.
+Automatyczne uruchamianie można też włączyć w Ustawieniach
+(`~/.config/autostart/ai-usage-monitor.desktop`).
+
+## Konfiguracja i diagnostyka
+
+- Konfiguracja: `~/.config/ai-usage-monitor/config.json` (bez sekretów).
+- Historia: `~/.local/share/ai-usage-monitor/history.db`.
+- Cache migawek: `~/.cache/ai-usage-monitor/snapshot.json`.
+- Sekrety: KWallet (portfel `kdewallet`, folder `ai-usage-monitor`) lub Secret Service
+  (`secret-tool`). Alternatywnie zmienne środowiskowe i istniejące pliki kluczy CLI.
+- CLI:
+
+```bash
+aium-ctl snapshot --json
+aium-ctl snapshot --direct
+aium-ctl refresh
+aium-ctl diagnose
+aium-ctl history 30
+aium-ctl export 30 out.json
+aium-ctl providers
+```
+
+## Uwierzytelnianie dostawców
+
+- **OpenCode Go**: `OPENCODE_GO_API_KEY` w KWallet (Ustawienia → Dostawcy) lub w
+  środowisku, albo `options.keyFile` wskazujący istniejący plik klucza.
+- **OpenRouter**: `OPENROUTER_API_KEY` (klucz zarządzania/właściciela dla salda).
+- **Google Antigravity**: zaloguj się raz przez `agy login`.
+- **GitHub Copilot**: `GH_TOKEN` z uprawnieniem do rozliczeń/planu lub token w
+  Ustawieniach.
+- **Hermes Agent**: działa lokalnie bez konfiguracji; opcjonalnie własne ścieżki
+  `dbPath`, `projectsDb`, `kanbanDb`.
+- **Codex / Claude Code**: istniejące logowanie `codex login` / Claude Code; monitor
+  tylko odczytuje dane uwierzytelniające i nigdy ich nie odświeża ani nie zmienia.
+- **DeepSeek / OpenAI Admin / Anthropic Admin**: klucz API (dla OpenAI/Anthropic klucz
+  admina) w Ustawieniach lub zmiennych środowiskowych.
+
+## Rozwiązywanie problemów
+
+- `aium-ctl diagnose` pokazuje backend sekretów, stan D-Bus, status dostawców, źródło i
+  czas migawki; sekrety nigdy nie są drukowane.
+- Gdy aplet nie pokazuje danych, uruchom `aium-ctl snapshot --json` i sprawdź
+  `systemctl --user status ai-usage-monitor-daemon`.
+- CLI Antigravity musi działać w sesji użytkownika (`agy usage --json`).

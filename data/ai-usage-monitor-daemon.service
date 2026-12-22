@@ -1,0 +1,15 @@
+[Unit]
+Description=AI Usage Monitor background daemon
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=DBUS_SESSION_BUS_ADDRESS
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/aium-daemon
+Restart=on-failure
+RestartSec=5
+Slice=background.slice
+
+[Install]
+WantedBy=graphical-session.target

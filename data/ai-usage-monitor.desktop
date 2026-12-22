@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=AI Usage Monitor
+Name[pl]=Monitor AI Usage
+Comment=Monitor AI subscriptions, quotas and usage
+Comment[pl]=Monitoruj subskrypcje, limity i wykorzystanie usług AI
+Exec=aium-app
+Icon=ai-usage-monitor
+Terminal=false
+Categories=Utility;System;Monitor;
+Keywords=AI;quota;usage;subscription;OpenCode;OpenRouter;Hermes;
+StartupNotify=false

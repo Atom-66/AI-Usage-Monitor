@@ -1,0 +1,82 @@
+#pragma once
+
+#include "core/monitor.h"
+
+#include <QMenu>
+#include <QObject>
+#include <QSystemTrayIcon>
+#include <QTimer>
+#include <memory>
+
+namespace aium {
+
+class AppController : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString snapshotJson READ snapshotJson NOTIFY snapshotChanged)
+    Q_PROPERTY(QString stringsJson READ stringsJson NOTIFY stringsChanged)
+    Q_PROPERTY(QString providerTypesJson READ providerTypesJson NOTIFY snapshotChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeChanged)
+    Q_PROPERTY(bool daemonConnected READ daemonConnected NOTIFY connectionChanged)
+    Q_PROPERTY(QString startupView READ startupView CONSTANT)
+    Q_PROPERTY(QString startupProvider READ startupProvider CONSTANT)
+    Q_PROPERTY(bool startMinimized READ startMinimized CONSTANT)
+
+public:
+    explicit AppController(QObject *parent = nullptr);
+    ~AppController() override;
+
+    QString snapshotJson() const { return m_snapshotJson; }
+    QString stringsJson() const { return m_stringsJson; }
+    QString providerTypesJson() const;
+    bool darkMode() const;
+    bool daemonConnected() const { return m_daemonConnected; }
+    QString startupView() const;
+    QString startupProvider() const;
+    bool startMinimized() const;
+
+    Q_INVOKABLE void reload();
+    Q_INVOKABLE void refreshAll();
+    Q_INVOKABLE QString refreshProvider(const QString &id);
+    Q_INVOKABLE QString saveSettings(const QString &settingsJson);
+    Q_INVOKABLE QString addProvider(const QString &type);
+    Q_INVOKABLE QString removeProvider(const QString &id);
+    Q_INVOKABLE QString setSecret(const QString &providerId, const QString &secret);
+    Q_INVOKABLE QString clearSecret(const QString &providerId);
+    Q_INVOKABLE QString history(int days);
+    Q_INVOKABLE QString diagnostics();
+    Q_INVOKABLE QString exportHistory(int days, const QString &path);
+    Q_INVOKABLE QString exportHistoryDefault(int days);
+    Q_INVOKABLE void triggerTrayActivation();
+
+signals:
+    void snapshotChanged();
+    void stringsChanged();
+    void themeChanged();
+    void connectionChanged();
+    void showWindowRequested();
+
+private slots:
+    void onSnapshotChanged();
+    void onDaemonSnapshotSignal();
+
+private:
+    void connectToBackend();
+    bool daemonCallBool(const QString &method);
+    QString daemonCall(const QString &method, const QVariantList &args = {}, int timeoutMs = 3000);
+    void loadStrings(const QString &language);
+    void syncAutostart(bool enabled);
+    void updateTray();
+    QString currentSettingsLanguage() const;
+
+    QString m_snapshotJson;
+    QString m_stringsJson;
+    QString m_language = "en";
+    bool m_daemonConnected = false;
+    bool m_useLocal = false;
+    bool m_stringsLoaded = false;
+    std::unique_ptr<Monitor> m_local;
+    QSystemTrayIcon *m_tray = nullptr;
+    QMenu *m_menu = nullptr;
+};
+
+} // namespace aium

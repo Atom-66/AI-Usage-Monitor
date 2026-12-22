@@ -1,0 +1,143 @@
+# AI Usage Monitor
+
+Native Linux / KDE Plasma 6 manager for monitoring AI subscriptions, quotas and usage.
+Instead of brightness sliders, the compact panel shows usage bars for each AI service,
+remaining allowance, reset countdowns and subscription information.
+
+[Polska wersja README](README.pl.md) · [Provider analysis](docs/PROVIDER_INTEGRATION.md) ·
+[Architecture](docs/ARCHITECTURE.md) · [Installation](docs/INSTALL.md)
+
+![AI Usage Monitor main panel](docs/screenshots/usage.png)
+
+## Features
+
+- **Compact KDE Plasma 6 applet** (`io.github.atom66.aiusagemonitor`) with a panel icon,
+  popup panel, optional selected limit percentage in the panel, pin action, native
+  Plasma Components/Kirigami theming (automatic light/dark), refresh and settings.
+- **Standalone system tray application** (`aium-app`) for other Linux desktop
+  environments, sharing the same backend and design.
+- **Background daemon** (`aium-daemon`, session D-Bus
+  `io.github.atom66.AIUsageMonitor`) with cache, scheduling, exponential backoff,
+  suspend/resume handling and notifications.
+- **Provider capability model**: each provider declares what it can report; the UI
+  adapts. Missing data is shown as “Unavailable” with the reason, never as 0%.
+- **Multiple independent limits per provider** (rolling 5-hour, daily, weekly, monthly,
+  model-specific, API key caps, user budgets) with separate semantics instead of one
+  blended percentage.
+- **Non-interactive progress bars** with configurable thresholds (default 60% yellow,
+  80% orange, 95% red) and a used/remaining switch.
+- **Subscriptions manager**: active subscriptions, prices, renewal dates, time to
+  renewal, totals per currency (never summed across currencies without conversion),
+  and manual entry clearly marked as MANUAL vs AUTO.
+- **History and statistics**: daily/weekly/monthly usage, costs, tokens, per-provider
+  and per-model comparison, limit history, estimated burnout projections (labelled as
+  estimates), retention settings and JSON export.
+- **Native notifications** with deduplication: 80%/95%/100% thresholds, limit resets,
+  upcoming renewals, low balance, budget alerts and lost authorization — configurable
+  globally and per provider.
+- **Security**: secrets only in KWallet/Secret Service (or environment variables /
+  existing CLI key files), read-only provider access, no telemetry, no model calls for
+  monitoring, no purchases or subscription changes.
+- **English (default) and full Polish translation**.
+
+## Verified integrations (v0.1.0)
+
+| Provider | What is read | Auth | 0.1.0 verification |
+|---|---|---|---|
+| **OpenCode Go** | Rolling 5-hour, weekly and monthly windows + reset times from `GET /zen/go/v1/usage`; available models; local OpenCode session stats from its SQLite DB | `OPENCODE_GO_API_KEY`, key file, or KWallet | **Verified live** |
+| **Google Antigravity** | Gemini and Claude/GPT shared pools (5-hour + weekly), reset times, models per pool from `agy usage --json` | Existing `agy login` | **Verified live** |
+| **GitHub Copilot** | Monthly AI credits usage, tokens and per-model breakdown from the official GitHub billing API | GitHub PAT with billing/Plan read | **Verified live** |
+| **Hermes Agent** | Tokens by model/provider/project, active agents/tasks, costs when recorded; local read-only SQLite | None (local) | **Verified live** |
+| **OpenRouter** | Account credits, API key spend day/week/month, key cap and budgets | API key (management key for `/credits`) | Implemented + parser tested; needs key |
+| **DeepSeek API** | Prepaid balance (`/user/balance`) | API key | Implemented + parser tested; needs key |
+| **OpenAI API** | Organization costs (`/v1/organization/costs`) | Admin API key | Implemented + parser tested; needs key |
+| **Anthropic API** | Organization cost report | Admin API key | Implemented + parser tested; needs key |
+| **ChatGPT / Codex** | 5-hour/weekly Codex windows + local Codex session logs | Existing Codex CLI login | Implemented + parser tested; needs login |
+| **Claude / Claude Code** | 5-hour/weekly/Opus/Sonnet windows + local Claude Code logs | Existing Claude Code login | Implemented + parser tested; needs login |
+| **Google AI Pro / Gemini API** | No public usage/quota API exists → explicit unavailable state + manual subscription | — | Unavailable by design (verified) |
+
+The monitor never presents ChatGPT/Claude/Google AI Pro consumer plans as paid API
+limits, never equates Gemini API limits with Google AI Pro, and never double-counts
+Hermes-reported usage with the same provider. See
+[docs/PROVIDER_INTEGRATION.md](docs/PROVIDER_INTEGRATION.md) for the full analysis,
+endpoints, limitations and request frequencies.
+
+## Screenshots
+
+| Subscriptions | History and estimates |
+|---|---|
+| ![Subscriptions](docs/screenshots/subscriptions.png) | ![History](docs/screenshots/history.png) |
+
+| Provider details | Settings |
+|---|---|
+| ![Provider details](docs/screenshots/detail.png) | ![Settings](docs/screenshots/settings.png) |
+
+Polish light theme, remaining-limit mode:
+
+![Polish light theme](docs/screenshots/usage-pl-light.png)
+
+## Architecture in short
+
+- **C++20 / Qt 6 / QML / CMake**, static core library shared by daemon, CLI and app.
+- `aium-daemon` owns providers, scheduling, SQLite history (`~/.local/share/ai-usage-monitor/history.db`),
+  cache (`~/.cache/ai-usage-monitor/snapshot.json`) and D-Bus API.
+- `aium-ctl` is the CLI helper (`snapshot --json`, `refresh`, `diagnose`, `history`,
+  `export`, `providers`, `settings get`).
+- `aium-app` is the standalone tray/compact panel app; uses D-Bus or in-process fallback.
+- Plasma 6 KPackage applet reads the daemon snapshot via `aium-ctl snapshot --json`.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Build and test
+
+Requirements: CMake ≥ 3.21, Ninja, C++20 compiler, Qt 6.5+ (Core, DBus, Gui, Network,
+Qml, Quick, QuickControls2, Sql, Svg, Test, Widgets), SQLite Qt driver.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Install (system prefix `/usr`, required for the D-Bus activation service path):
+
+```bash
+sudo cmake --install build --prefix /usr
+```
+
+Packages: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ`, or
+`scripts/build-packages.sh`. Arch `PKGBUILD` and Fedora `.spec` are in `packaging/`.
+See [docs/INSTALL.md](docs/INSTALL.md) for enabling the Plasma applet, daemon and
+autostart.
+
+## Usage notes
+
+- Configure API keys in **Settings → Providers** (stored in KWallet/Secret Service) or
+  via environment variables such as `OPENCODE_GO_API_KEY`, `OPENROUTER_API_KEY`,
+  `GH_TOKEN`, `DEEPSEEK_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`.
+- Antigravity uses the existing `agy` login; Codex/Claude Code use their existing CLI
+  logins read-only (the monitor never refreshes or modifies tokens).
+- Hermes integration reads local Hermes databases; no Hermes address is embedded in
+  the project.
+- Manual subscription price/renewal data is marked **MANUAL**; automatic data is
+  **AUTO** or **AUTO+MANUAL**.
+
+## Known limitations in 0.1.0
+
+- The KDE Plasma 6 applet package is installed by CMake and its QML uses Plasma 6 /
+  Kirigami APIs, but the development host for 0.1.0 had no Plasma 6/KF6 runtime, so the
+  applet was not executed inside plasmashell; the standalone app and daemon were
+  tested for real under X11 (Xvfb) and a D-Bus session. Wayland support relies on the
+  standard Qt 6 / Plasma components and was not runtime-tested on this host.
+- OpenRouter, DeepSeek, OpenAI/Anthropic Admin APIs, Codex and Claude Code integrations
+  are implemented against official/documented endpoints and covered by unit tests, but
+  live verification requires the respective credentials/CLI logins.
+- Google AI Pro / Gemini API usage is not publicly exposed; the app shows it as
+  unavailable and accepts manual subscription details.
+- Per-model OpenRouter analytics (management API) is not queried in 0.1.0.
+
+## License
+
+GPL-3.0-or-later. Qt 6 (LGPL-3.0/GPL-3.0), KDE Frameworks/Plasma (LGPL-2.1+),
+SQLite (public domain) and the freedesktop notification specification are compatible
+with this license. Preserve third-party notices when redistributing.

@@ -1,0 +1,203 @@
+#include "core/monitor.h"
+#include "providers/helpers.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace aium;
+
+class TestMonitor : public QObject {
+    Q_OBJECT
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_dir.isValid());
+        qputenv("AIUM_CONFIG", (m_dir.path() + "/config.json").toUtf8());
+        qputenv("AIUM_DATA_DIR", (m_dir.path() + "/data").toUtf8());
+        qputenv("AIUM_CACHE_DIR", (m_dir.path() + "/cache").toUtf8());
+        qputenv("AIUM_ALLOW_MEMORY_SECRETS", "1");
+    }
+
+    void defaultsAndSnapshot()
+    {
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        QCOMPARE(m.settings().providers.size(), 11);
+        int enabled = 0;
+        for (const auto &p : m.settings().providers)
+            if (p.enabled) ++enabled;
+        QCOMPARE(enabled, 5);
+        QVERIFY(m.providerCount() == 5);
+        const QJsonObject snap = m.snapshotPayload();
+        QVERIFY(snap.contains("providerTypes"));
+        QCOMPARE(snap.value("providers").toArray().size(), 5);
+        QVERIFY(!snap.value("settings").toObject().contains("apiKey"));
+    }
+
+    void policyAndNotifications()
+    {
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        QJsonObject sjson = m.settings().toJson();
+        QJsonArray providers = sjson.value("providers").toArray();
+        for (int i = 0; i < providers.size(); ++i) {
+            QJsonObject p = providers[i].toObject();
+            if (p.value("id").toString() == "opencode-go") {
+                p.insert("hiddenLimits", QJsonArray{"opencode-weekly"});
+                p.insert("manualSubscription", QJsonObject{
+                    {"enabled", true}, {"name", "Go"}, {"price", 10.0}, {"currency", "USD"},
+                    {"billingPeriod", "monthly"}, {"renewsAt", "2026-12-31T00:00:00Z"},
+                    {"status", "active"}});
+                p.insert("monthlyBudget", 20.0);
+                p.insert("budgetCurrency", "USD");
+            }
+            providers[i] = p;
+        }
+        sjson.insert("providers", providers);
+        QVERIFY(m.updateSettings(sjson, &err));
+
+        QSignalSpy spy(&m, &Monitor::notification);
+        ProviderSnapshot snap;
+        snap.id = "opencode-go";
+        snap.type = "opencode-go";
+        snap.name = "OpenCode Go";
+        snap.connection = "online";
+        snap.authStatus = "authorized";
+        snap.confidence = "live";
+        snap.updatedAt = QDateTime::currentDateTimeUtc();
+        snap.limits.append(percentLimit("opencode-rolling", "5-hour limit", "subscription", "rolling", 17,
+                                        QDateTime::currentDateTimeUtc().addSecs(3600), "live"));
+        snap.limits.append(percentLimit("opencode-weekly", "Weekly limit", "subscription", "weekly", 50,
+                                        QDateTime::currentDateTimeUtc().addSecs(86400), "live"));
+        snap.hasCosts = true;
+        snap.costMonth = 5.0;
+        snap.costCurrency = "USD";
+        m.handleSnapshotForTest(snap);
+
+        const QJsonObject payload = m.snapshotPayload();
+        QJsonObject found;
+        for (const auto &v : payload.value("providers").toArray()) {
+            if (v.toObject().value("id").toString() == "opencode-go")
+                found = v.toObject();
+        }
+        QVERIFY(!found.isEmpty());
+        const QJsonObject sub = found.value("subscription").toObject();
+        QCOMPARE(sub.value("source").toString(), QString("manual"));
+        QVERIFY(sub.value("hasPrice").toBool());
+        QCOMPARE(sub.value("price").toDouble(), 10.0);
+        QCOMPARE(sub.value("renewsAt").toString(), QString("2026-12-31T00:00:00Z"));
+
+        bool sawHidden = false, sawBudget = false;
+        for (const auto &lv : found.value("limits").toArray()) {
+            const QJsonObject l = lv.toObject();
+            if (l.value("id").toString() == "opencode-weekly")
+                sawHidden = l.value("hidden").toBool();
+            if (l.value("id").toString() == "budget-monthly") {
+                sawBudget = true;
+                QCOMPARE(l.value("scope").toString(), QString("budget"));
+                QCOMPARE(l.value("percent").toDouble(), 25.0);
+                QCOMPARE(l.value("source").toString(), QString("manual"));
+            }
+        }
+        QVERIFY(sawHidden);
+        QVERIFY(sawBudget);
+
+        // 85% crossing emits one threshold notification, repeat does not duplicate.
+        snap.limits[0] = percentLimit("opencode-rolling", "5-hour limit", "subscription", "rolling", 85,
+                                      QDateTime::currentDateTimeUtc().addSecs(3600), "live");
+        m.handleSnapshotForTest(snap);
+        const int firstCount = spy.count();
+        QVERIFY(firstCount >= 1);
+        m.handleSnapshotForTest(snap);
+        QCOMPARE(spy.count(), firstCount);
+    }
+
+    void subscriptionsTotalsStayPerCurrency()
+    {
+        Monitor m;
+        QString err;
+        m.initialize(&err);
+        QJsonObject sjson = m.settings().toJson();
+        QJsonArray providers = sjson.value("providers").toArray();
+        for (int i = 0; i < providers.size(); ++i) {
+            QJsonObject p = providers[i].toObject();
+            if (p.value("id").toString() == "opencode-go") {
+                p.insert("manualSubscription", QJsonObject{{"enabled", true}, {"name", "Go"}, {"price", 10.0}, {"currency", "USD"}, {"billingPeriod", "monthly"}});
+            }
+            if (p.value("id").toString() == "antigravity") {
+                p.insert("manualSubscription", QJsonObject{{"enabled", true}, {"name", "Antigravity"}, {"price", 12.0}, {"currency", "EUR"}, {"billingPeriod", "yearly"}});
+            }
+            providers[i] = p;
+        }
+        sjson.insert("providers", providers);
+        m.updateSettings(sjson);
+
+        ProviderSnapshot a;
+        a.id = "opencode-go"; a.type = "opencode-go"; a.name = "OpenCode Go";
+        a.updatedAt = QDateTime::currentDateTimeUtc();
+        m.handleSnapshotForTest(a);
+        ProviderSnapshot b;
+        b.id = "antigravity"; b.type = "antigravity"; b.name = "Google Antigravity";
+        b.updatedAt = QDateTime::currentDateTimeUtc();
+        m.handleSnapshotForTest(b);
+
+        const QJsonObject subs = m.subscriptionsView();
+        QCOMPARE(subs.value("totalsByCurrency").toArray().size(), 2);
+        QVERIFY(subs.value("convertedUSD").isNull());
+        QJsonObject s2 = m.settings().toJson();
+        s2.insert("exchangeRates", QJsonObject{{"EUR", 1.25}});
+        m.updateSettings(s2);
+        const QJsonObject subs2 = m.subscriptionsView();
+        QVERIFY(subs2.value("convertedUSD").isObject());
+        QCOMPARE(subs2.value("convertedUSD").toObject().value("monthly").toDouble(), 10.0 + 12.0 / 12.0 * 1.25);
+    }
+
+    void backoffGrowsAndCaps()
+    {
+        QCOMPARE(Monitor::backoffSeconds(300, 1), 300);
+        QCOMPARE(Monitor::backoffSeconds(300, 2), 600);
+        QCOMPARE(Monitor::backoffSeconds(300, 3), 1200);
+        QCOMPARE(Monitor::backoffSeconds(300, 4), 1800);
+        QCOMPARE(Monitor::backoffSeconds(30, 1), 30);
+        QCOMPARE(Monitor::backoffSeconds(30, 10), 1800);
+    }
+
+    void secretsNeverInSnapshotOrDiagnostics()
+    {
+        Monitor m;
+        QString err;
+        m.initialize(&err);
+        const QString res = m.setProviderSecret("opencode-go", "super-secret-test-key");
+        QCOMPARE(res, QString("stored"));
+        const QString snap = m.snapshotJsonString();
+        QVERIFY(!snap.contains("super-secret-test-key"));
+        const QString diag = QString::fromUtf8(QJsonDocument(m.diagnostics()).toJson());
+        QVERIFY(!diag.contains("super-secret-test-key"));
+        QVERIFY(diag.contains("secretBackend"));
+    }
+
+    void addAndRemoveProvider()
+    {
+        Monitor m;
+        QString err;
+        m.initialize(&err);
+        const int before = m.settings().providers.size();
+        const QString id = m.addProvider("deepseek", &err);
+        QVERIFY(!id.isEmpty());
+        QCOMPARE(m.settings().providers.size(), before + 1);
+        QVERIFY(m.removeProvider(id));
+        QCOMPARE(m.settings().providers.size(), before);
+    }
+
+private:
+    QTemporaryDir m_dir;
+};
+
+QTEST_MAIN(TestMonitor)
+#include "test_monitor.moc"

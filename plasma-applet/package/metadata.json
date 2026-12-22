@@ -1,0 +1,23 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Atom-66"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Monitor AI subscriptions, quotas and usage from the system panel",
+        "Description[pl]": "Monitoruj subskrypcje, limity i wykorzystanie usług AI z paska systemowego",
+        "Icon": "ai-usage-monitor",
+        "Id": "io.github.atom66.aiusagemonitor",
+        "License": "GPL-3.0-or-later",
+        "Name": "AI Usage Monitor",
+        "Name[pl]": "Monitor AI Usage",
+        "Version": "0.1.0",
+        "Website": "https://github.com/Atom-66/AI-Usage-Monitor"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-API": "declarativeappletscript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

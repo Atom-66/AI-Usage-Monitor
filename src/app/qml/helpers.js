@@ -1,0 +1,190 @@
+.pragma library
+
+function t(strings, key) {
+    return (strings && strings[key]) ? strings[key] : key;
+}
+
+function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+}
+
+function colorFor(percent, warn, high, crit, theme) {
+    if (percent === null || percent === undefined || isNaN(percent))
+        return theme.muted;
+    if (percent >= crit) return theme.red;
+    if (percent >= high) return theme.orange;
+    if (percent >= warn) return theme.yellow;
+    return theme.green;
+}
+
+function visiblePercentLimits(provider) {
+    return (provider.limits || []).filter(function (l) {
+        return !l.hidden && l.hasPercent;
+    });
+}
+
+function usageOnlyLimits(provider) {
+    return (provider.limits || []).filter(function (l) {
+        return !l.hidden && !l.hasPercent && (l.hasUsed || l.hasRemaining);
+    });
+}
+
+function displayPercent(limit, showRemaining) {
+    if (showRemaining) {
+        if (limit.remaining !== null && limit.remaining !== undefined)
+            return clamp(limit.remaining, 0, 100);
+        return clamp(100 - limit.percent, 0, 100);
+    }
+    return clamp(limit.percent, 0, 100);
+}
+
+function badgeKey(confidence, source) {
+    if (confidence === "live") return "LIVE";
+    if (confidence === "local") return "LOCAL";
+    if (confidence === "manual") return "MANUAL";
+    if (confidence === "estimate") return "ESTIMATE";
+    if (source === "auto+manual") return "AUTO+MANUAL";
+    if (confidence === "unknown" || !confidence) return "UNAVAILABLE";
+    return String(confidence).toUpperCase();
+}
+
+function badgeColor(confidence, theme) {
+    if (confidence === "live") return theme.green;
+    if (confidence === "local") return theme.accent;
+    if (confidence === "manual" || confidence === "estimate") return theme.orange;
+    return theme.muted;
+}
+
+function formatTokens(n) {
+    if (n === null || n === undefined) return "—";
+    var v = Number(n);
+    if (!isFinite(v)) return "—";
+    if (Math.abs(v) >= 1e9) return (v / 1e9).toFixed(2) + "B";
+    if (Math.abs(v) >= 1e6) return (v / 1e6).toFixed(2) + "M";
+    if (Math.abs(v) >= 1e3) return (v / 1e3).toFixed(1) + "K";
+    return String(Math.round(v));
+}
+
+function formatMoney(value, currency) {
+    if (value === null || value === undefined) return "—";
+    var cur = (currency || "USD").toUpperCase();
+    var v = Number(value);
+    if (!isFinite(v)) return "—";
+    if (cur === "USD") return "$" + v.toFixed(2);
+    return v.toFixed(2) + " " + cur;
+}
+
+function formatNumber(value, digits) {
+    if (value === null || value === undefined || isNaN(value)) return "—";
+    return Number(value).toFixed(digits === undefined ? 1 : digits);
+}
+
+function formatAmount(limit, value) {
+    if (value === null || value === undefined) return "—";
+    if (limit.unit === "usd") return formatMoney(value, "USD");
+    if (limit.unit === "percent") return Number(value).toFixed(0) + "%";
+    if (limit.unit === "tokens") return formatTokens(value);
+    return String(Number(value).toFixed(2)) + " " + (limit.unit || "");
+}
+
+function countdown(iso) {
+    if (!iso) return "—";
+    var target = Date.parse(iso);
+    if (isNaN(target)) return "—";
+    var s = Math.floor((target - Date.now()) / 1000);
+    if (s <= 0) return "now";
+    var d = Math.floor(s / 86400);
+    var h = Math.floor((s % 86400) / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    if (d > 0) return d + "d " + h + "h";
+    if (h > 0) return h + "h " + m + "m";
+    if (m > 0) return m + "m";
+    return s + "s";
+}
+
+function formatDate(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "—";
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+}
+
+function formatDateTime(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "—";
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+        + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+
+function formatAgo(iso) {
+    if (!iso) return "—";
+    var t = Date.parse(iso);
+    if (isNaN(t)) return "—";
+    var s = Math.floor((Date.now() - t) / 1000);
+    if (s < 60) return s + "s";
+    if (s < 3600) return Math.floor(s / 60) + "m";
+    if (s < 86400) return Math.floor(s / 3600) + "h";
+    return Math.floor(s / 86400) + "d";
+}
+
+function providerInitial(provider) {
+    var n = provider.name || provider.id || "?";
+    return n.substring(0, 1).toUpperCase();
+}
+
+function providerColor(type, theme) {
+    if (type === "opencode-go") return "#16a085";
+    if (type === "openrouter") return "#6c5ce7";
+    if (type === "antigravity") return "#4285f4";
+    if (type === "hermes") return "#e67e22";
+    if (type === "github-copilot") return "#57606a";
+    if (type === "codex" || type === "openai") return "#10a37f";
+    if (type === "claude-code" || type === "anthropic") return "#d97757";
+    if (type === "deepseek") return "#4d6bfe";
+    if (type === "gemini") return "#9b72cb";
+    return theme.accent;
+}
+
+function totalTokens(provider) {
+    if (!provider.hasTokens) return null;
+    return (provider.inputTokens || 0) + (provider.outputTokens || 0);
+}
+
+function hasAnyData(provider) {
+    return (provider.limits || []).length > 0 || provider.hasBalance || provider.hasCosts || provider.hasTokens;
+}
+
+function badgeLabel(confidence, source, strings) {
+    if (confidence === "live") return t(strings, "badge_live");
+    if (confidence === "local") return t(strings, "badge_local");
+    if (confidence === "manual") return t(strings, "badge_manual");
+    if (confidence === "estimate") return t(strings, "badge_estimate");
+    if (source === "auto+manual") return t(strings, "src_auto_manual");
+    return t(strings, "badge_unavailable");
+}
+
+function limitName(name, strings) {
+    if (!strings || strings._lang !== "pl") return name;
+    var map = {
+        "5-hour limit": "Limit 5-godzinny",
+        "Weekly limit": "Limit tygodniowy",
+        "Monthly allowance": "Miesięczny limit",
+        "Daily limit": "Limit dzienny",
+        "Monthly limit": "Limit miesięczny",
+        "API key spending limit": "Limit wydatków klucza API",
+        "Monthly budget": "Miesięczny budżet",
+        "AI credits this month": "Kredyty AI w tym miesiącu",
+        "Premium requests this month": "Żądania premium w tym miesiącu",
+        "Opus weekly limit": "Limit tygodniowy Opus",
+        "Sonnet weekly limit": "Limit tygodniowy Sonnet",
+        "Extra usage this month": "Dodatkowe użycie w tym miesiącu",
+        "Gemini Models — Weekly limit": "Modele Gemini — limit tygodniowy",
+        "Gemini Models — 5-hour limit": "Modele Gemini — limit 5-godzinny",
+        "Claude and GPT models — Weekly limit": "Modele Claude i GPT — limit tygodniowy",
+        "Claude and GPT models — 5-hour limit": "Modele Claude i GPT — limit 5-godzinny"
+    };
+    return map[name] || name;
+}
