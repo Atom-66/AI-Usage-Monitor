@@ -28,8 +28,9 @@ public:
     QString id() const { return m_config.id; }
 
     /** Resolve the API key/token from environment, configured key file, or the secret store. */
-    QString resolveSecret() const;
-    QString secretSourceDescription() const;
+    virtual QString resolveSecret() const;
+    virtual QString secretSourceDescription() const;
+    virtual QString existingSecret(QString *source = nullptr) const;
     bool hasSecret() const;
 
 protected:

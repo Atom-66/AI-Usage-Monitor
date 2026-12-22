@@ -28,7 +28,7 @@ Legenda:
 | DeepSeek API | Klucz API (`DEEPSEEK_API_KEY`) | Brak okien subskrypcji | Nie | Ręcznie | Saldo `GET /user/balance` (CNY/USD) | Odczyt GET co 5 min | **Zaimplementowane, wymaga klucza** |
 | OpenAI API | Klucz Admin API (`OPENAI_ADMIN_KEY`) | Brak endpointu użycia dla zwykłego klucza; koszty organizacji | Nie | Ręcznie | Dzienne koszty organizacji `GET /v1/organization/costs` | Wymagany klucz admina | **Zaimplementowane, wymaga klucza** |
 | Anthropic API | Klucz Admin API (`ANTHROPIC_ADMIN_KEY`) | Raporty organizacji; zwykłe klucze nie mają dostępu | Nie | Ręcznie | Koszty `GET /v1/organizations/cost_report` | Wymagany klucz admina | **Zaimplementowane, wymaga klucza** |
-| Hermes Agent | Opcjonalnie; lokalne bazy SQLite Hermesa tylko do odczytu (`~/.hermes/state.db`, `projects.db`, `kanban.db`) | Brak okien subskrypcji; tokeny wg modeli/dostawców/projektów | Nie | Ręcznie | Tokeny, modele, projekty, aktywni agenci/zadania; koszt tylko gdy zapisany niezerowy | Tylko odczyt lokalnych plików; brak adresu serwera w kodzie | **Zweryfikowane na żywo** |
+| Hermes Agent | Lokalne bazy SQLite Hermes (tylko odczyt) lub zdalne API panelu (tylko odczyt) z logowaniem przez przeglądarkę PKCE | Tokeny wg modeli/projektów lub `/api/analytics/usage` (30 dni), `/api/status` | Zdalnie: okres 30 dni; brak okien subskrypcji | Ręcznie | Tokeny, modele, projekty, aktywni agenci/zadania; koszty tylko gdy zapisane | Lokalne odczyty plików lub `GET` do API; tokeny zdalne tylko w KWallet, odświeżanie `/auth/native/refresh`; brak adresów w kodzie | **Lokalnie zweryfikowane na żywo; zdalny parser i przepływ tokenów przetestowane, pełne logowanie zależy od konta** |
 
 Szczegóły techniczne, endpointy i źródła znajdują się w wersji angielskiej:
 [`PROVIDER_INTEGRATION.md`](PROVIDER_INTEGRATION.md).
@@ -51,3 +51,11 @@ Szczegóły techniczne, endpointy i źródła znajdują się w wersji angielskie
 - Prognozy wyczerpania limitów są oznaczone jako szacunki.
 - Domyślne odświeżanie: 300 s (konfigurowalne, min. 30 s), ręczne odświeżenie z
   ograniczeniem 5 s na dostawcę, rosnące opóźnienie po błędach (do 1800 s).
+
+
+## Uwagi 0.2.0
+
+- Zdalny Hermes używa wyłącznie żądań GET do `/api/analytics/usage?days=30` i `/api/status`.
+- Logowanie: oficjalny przepływ PKCE (`/auth/native/authorize` → lokalny callback → `/auth/native/token`), odświeżanie `/auth/native/refresh`; tokeny trafiają wyłącznie do KWallet/Secret Service.
+- Adres serwera konfiguruje użytkownik; w kodzie nie ma żadnego adresu ani kopiowania bazy Hermesa.
+- `http://` jest dozwolone tylko dla localhost/sieci prywatnej; publiczne adresy wymagają HTTPS.

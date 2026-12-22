@@ -26,7 +26,7 @@ Status legend:
 | DeepSeek API | API key (`DEEPSEEK_API_KEY`) | No subscription windows | No | Manual | Prepaid balance via `GET /user/balance` (CNY/USD, granted/topped-up) | Read-only GET; 5 min poll | **Implemented, credential required** |
 | OpenAI API | Organization Admin API key (`OPENAI_ADMIN_KEY`) | No per-key usage endpoint; organization costs available | No | Manual | Organization daily cost buckets via `GET /v1/organization/costs` | Admin key required; regular API keys cannot read usage | **Implemented, credential required** (fixture tested) |
 | Anthropic API | Organization Admin API key (`ANTHROPIC_ADMIN_KEY`) | Organization usage/cost reports; API keys cannot read them | No | Manual | Cost report via `GET /v1/organizations/cost_report` | Admin key required; 5 min poll | **Implemented, credential required** (fixture tested) |
-| Hermes Agent | Optional; local read-only Hermes SQLite databases (`~/.hermes/state.db`, `projects.db`, `kanban.db`) | No subscription windows; local usage tokens by model/provider/project | No | Manual | Tokens, models, projects, active agents/tasks; cost only when Hermes records non-zero billed cost | Local file reads only; no network; configurable DB paths; no server address hardcoded | **Verified live** |
+| Hermes Agent | Local read-only Hermes SQLite databases (`~/.hermes/state.db`, `projects.db`, `kanban.db`) or remote read-only dashboard API with native PKCE browser sign-in | No subscription windows; local usage tokens or remote `/api/analytics/usage` totals/daily/by-model | Remote: `/api/status` and analytics period (30 days), no provider reset windows | Manual | Tokens, models, projects, active agents/tasks; cost when Hermes records non-zero billed cost | Local file reads (no network) or read-only `GET /api/analytics/usage?days=30` + `/api/status`; remote token set kept only in KWallet and refreshed via `/auth/native/refresh` | **Local verified live; remote parser/token flow tested, full login account-specific** |
 
 ## Detailed notes
 
@@ -139,13 +139,20 @@ Status legend:
 
 ### Hermes Agent
 
-- Optional and disabled only if the user removes it. Reads local Hermes databases
+- Local mode (default) reads local Hermes databases
   read-only:
   - `state.db`: `session_model_usage` (tokens, requests, estimated/actual cost by model
     and billing provider), `sessions` (daily totals, project id, cwd, activity).
   - `projects.db`: project names for project breakdown.
   - `kanban.db`: running/in-progress task counts.
-- No Hermes server address is embedded in the repository; the default is local files.
+- Remote mode (optional): set the server URL in Settings/Wizard. The app uses only
+  read-only `GET /api/analytics/usage?days=30` and `GET /api/status`, authenticates with
+  the official native PKCE flow (`/auth/native/authorize` → loopback callback →
+  `/auth/native/token`) and refreshes via `/auth/native/refresh`. Access/refresh tokens
+  are stored only in KWallet/Secret Service. No passwords or browser cookies are captured.
+- No Hermes server address is embedded in the repository; local files remain the default.
+- Plain `http://` is accepted only for localhost/private LAN (e.g. 192.168.x.x); public
+  servers must use `https://`. No Hermes database is copied or exposed by this project.
 - Hermes usage is never added on top of provider usage in the same total; each provider
   is displayed independently, so Hermes and OpenCode Go are not double counted.
 - Cost is shown only when Hermes records a non-zero cost; otherwise the unavailable

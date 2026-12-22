@@ -1,4 +1,5 @@
 #include "core/monitor.h"
+#include "core/detection.h"
 #include "core/provider.h"
 #include "providers/providers.h"
 #include "providers/helpers.h"
@@ -20,6 +21,26 @@
 namespace aium {
 
 namespace {
+bool configuredFor(const ProviderSnapshot &s, const ProviderConfig &cfg, bool hasSecret)
+{
+    const QJsonObject ms = cfg.manualSubscription;
+    const bool manual = ms.value("enabled").toBool(!ms.value("name").toString().isEmpty())
+                        && !ms.value("name").toString().isEmpty();
+    if (manual)
+        return true;
+    if (cfg.type == QLatin1String("hermes")
+        && !cfg.options.value("baseUrl").toString().trimmed().isEmpty())
+        return true;
+    if (s.authStatus == QLatin1String("authorized") || s.authStatus == QLatin1String("unauthorized")
+        || s.authStatus == QLatin1String("expired"))
+        return true;
+    if (s.connection == QLatin1String("online") || s.connection == QLatin1String("degraded"))
+        return true;
+    if (s.confidence == QLatin1String("local") && s.connection != QLatin1String("not_configured"))
+        return true;
+    return hasSecret;
+}
+
 ProviderConfig defaultConfig(const QString &type, const QString &name, const QString &icon,
                              const QString &envVar, const QString &secretKey, bool enabled)
 {
@@ -254,8 +275,13 @@ bool Monitor::updateSettings(const QJsonObject &settingsJson, QString *error)
     reloadProviders();
     // Keep cached snapshots consistent with new hidden/manual policy.
     for (auto it = m_snapshots.begin(); it != m_snapshots.end(); ++it) {
-        if (const ProviderConfig *cfg = findConfig(it.key()))
+        if (const ProviderConfig *cfg = findConfig(it.key())) {
             applyPolicy(*it, *cfg);
+            bool hasSecret = false;
+            if (const Provider *prov = m_providers.value(it.key(), nullptr))
+                hasSecret = prov->hasSecret();
+            it->configured = configuredFor(*it, *cfg, hasSecret);
+        }
     }
     emit snapshotChanged();
     return true;
@@ -342,7 +368,7 @@ QJsonArray Monitor::providerTypesArray() const
     return QJsonArray{
         make("opencode-go", "OpenCode Go", "opencode",
              "Go subscription windows from the official usage endpoint + local OpenCode session statistics.",
-             true, "OPENCODE_GO_API_KEY or a key file (existing CLI session)", "OPENCODE_GO_API_KEY",
+             true, "Existing OpenCode CLI login, OPENCODE_GO_API_KEY or a key file", "OPENCODE_GO_API_KEY",
              "opencode-go-api-key", cap(true, true, true, false, false, false, true, true, true)),
         make("openrouter", "OpenRouter", "openrouter",
              "Account balance, API key spending cap and daily/weekly/monthly key spend.",
@@ -350,11 +376,11 @@ QJsonArray Monitor::providerTypesArray() const
              "openrouter-api-key", cap(true, true, false, false, true, true, false, false, true)),
         make("antigravity", "Google Antigravity", "antigravity",
              "Shared model-group limits read from the existing Antigravity CLI (`agy usage --json`).",
-             false, "Sign in once with `agy login`", "", "",
+             true, "Existing Antigravity CLI login; installs to ~/.local/bin via the official installer", "", "",
              cap(true, true, true, true, false, false, false, false, true)),
         make("hermes", "Hermes Agent", "hermes",
              "Local Hermes statistics: tokens, models, providers, projects, active agents/tasks.",
-             false, "Reads ~/.hermes/state.db (optional, local only)", "", "",
+             true, "Local ~/.hermes/state.db or a read-only Hermes dashboard API (URL + session token)", "", "",
              cap(false, false, false, false, true, false, true, true, true)),
         make("github-copilot", "GitHub Copilot", "copilot",
              "Monthly AI credits, tokens and per-model usage from the official GitHub billing API.",
@@ -395,6 +421,66 @@ QJsonObject Monitor::providerTypes() const
     return o;
 }
 
+QJsonObject Monitor::setupInfo() const
+{
+    QJsonObject o = Detection::detectAll();
+    o.insert("onboardingComplete", m_settings.onboardingComplete);
+    QJsonObject providers;
+    for (const auto &cfg : m_settings.providers) {
+        QJsonObject p = o.value(cfg.type).toObject();
+        p.insert("providerId", cfg.id);
+        p.insert("enabled", cfg.enabled);
+        if (cfg.type == "hermes") {
+            const QString baseUrl = cfg.options.value("baseUrl").toString().trimmed();
+            p.insert("baseUrl", baseUrl);
+            p.insert("remoteConfigured", !baseUrl.isEmpty());
+        }
+        const auto it = m_snapshots.constFind(cfg.id);
+        bool hasSecret = false;
+        if (const Provider *prov = m_providers.value(cfg.id, nullptr))
+            hasSecret = prov->hasSecret();
+        if (it != m_snapshots.constEnd())
+            p.insert("configured", configuredFor(*it, cfg, hasSecret));
+        else
+            p.insert("configured", configuredFor(ProviderSnapshot{}, cfg, hasSecret));
+        providers.insert(cfg.id, p);
+    }
+    o.insert("providers", providers);
+    return o;
+}
+
+QString Monitor::useExistingAuth(const QString &providerId, QString *error)
+{
+    for (const auto &cfg : m_settings.providers) {
+        if (cfg.id != providerId)
+            continue;
+        Provider *prov = m_providers.value(providerId, nullptr);
+        if (!prov) {
+            if (error)
+                *error = QStringLiteral("provider not enabled");
+            return {};
+        }
+        QString source;
+        const QString key = prov->existingSecret(&source);
+        if (key.isEmpty()) {
+            if (error)
+                *error = QStringLiteral("no existing authorized session was found");
+            return {};
+        }
+        const QString result = setProviderSecret(providerId, key, error);
+        if (result != "stored")
+            return {};
+        QString detail = QStringLiteral("Using existing authorization from ") + source;
+        // Force a refresh with the newly stored credential.
+        m_nextDue[providerId] = 0;
+        fetchProvider(providerId, false, true);
+        return detail;
+    }
+    if (error)
+        *error = QStringLiteral("provider not found");
+    return {};
+}
+
 QJsonObject Monitor::subscriptionsView() const
 {
     QJsonArray entries;
@@ -406,6 +492,8 @@ QJsonObject Monitor::subscriptionsView() const
         if (it == m_snapshots.constEnd())
             continue;
         const ProviderSnapshot &s = *it;
+        if (!s.configured)
+            continue;
         const SubscriptionInfo &sub = s.subscription;
         QJsonObject e;
         e.insert("providerId", s.id);
@@ -499,6 +587,10 @@ QJsonObject Monitor::snapshotPayload() const
             placeholder.source = "not fetched yet";
             placeholder.confidence = "unavailable";
             placeholder.updatedAt = {};
+            bool hasSecret = false;
+            if (const Provider *prov = m_providers.value(cfg.id, nullptr))
+                hasSecret = prov->hasSecret();
+            placeholder.configured = configuredFor(placeholder, cfg, hasSecret);
             providers.append(placeholder.toJson());
             continue;
         }
@@ -574,6 +666,10 @@ void Monitor::handleSnapshot(const ProviderSnapshot &incoming)
         return;
     ProviderSnapshot snap = incoming;
     applyPolicy(snap, *cfg);
+    bool hasStoredSecret = false;
+    if (Provider *prov = m_providers.value(snap.id, nullptr))
+        hasStoredSecret = prov->hasSecret();
+    snap.configured = configuredFor(snap, *cfg, hasStoredSecret);
     const auto prevIt = m_snapshots.constFind(snap.id);
     const bool hadPrev = prevIt != m_snapshots.constEnd();
     const ProviderSnapshot prev = hadPrev ? *prevIt : ProviderSnapshot();
@@ -665,6 +761,7 @@ QJsonObject Monitor::diagnostics() const
             p.insert("confidence", snapIt->confidence);
             p.insert("updatedAt", snapIt->updatedAt.isValid() ? snapIt->updatedAt.toUTC().toString(Qt::ISODate) : QString());
             p.insert("limitCount", snapIt->limits.size());
+            p.insert("configured", snapIt->configured);
         }
         // Never expose secret values; only whether a source exists.
         if (Provider *prov = m_providers.value(cfg.id, nullptr)) {

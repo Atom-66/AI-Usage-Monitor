@@ -105,6 +105,7 @@ struct ProviderSnapshot {
     QDateTime updatedAt;
     QString source;
     QString confidence = "unknown";
+    bool configured = false;
     SubscriptionInfo subscription;
     QVector<LimitInfo> limits;
     QVector<ModelUsage> models;
@@ -173,6 +174,7 @@ struct AppSettings {
     int highThreshold = 80;
     int criticalThreshold = 95;
     bool autostart = false;
+    bool onboardingComplete = false;
     QString theme = "system";
     QMap<QString, double> exchangeRates; // currency -> USD
     QVector<ProviderConfig> providers;

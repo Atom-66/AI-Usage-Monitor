@@ -18,8 +18,12 @@ public:
     void fetch(Done done) override;
 
     static bool parseUsage(const QJsonDocument &doc, QVector<LimitInfo> &limits, QString &error);
+    QString resolveSecret() const override;
+    QString secretSourceDescription() const override;
+    QString existingSecret(QString *source = nullptr) const override;
 
 private:
+    void fetchUsage(const QString &token, bool triedFallback, ProviderSnapshot snap, Done done);
     void finishWithLocal(ProviderSnapshot snap, Done done);
     void readLocalStats(ProviderSnapshot &snap) const;
     HttpClient m_http;
@@ -46,6 +50,7 @@ class AntigravityProvider : public Provider {
     Q_OBJECT
 public:
     using Provider::Provider;
+    ~AntigravityProvider() override;
     QString type() const override { return "antigravity"; }
     QString displayName() const override { return "Google Antigravity"; }
     QString defaultIcon() const override { return "antigravity"; }
@@ -67,6 +72,16 @@ public:
     void fetch(Done done) override;
 
     bool readLocalStats(const QString &dbPath, ProviderSnapshot &snap, QString &error) const;
+    static void parseRemoteAnalytics(const QJsonObject &root, ProviderSnapshot &snap);
+    static void applyRemoteStatus(const QJsonObject &status, ProviderSnapshot &snap);
+
+private:
+    void fetchRemote(const QString &baseUrl, const QString &token, ProviderSnapshot snap, Done done);
+    void requestRemote(const QString &base, const QString &accessToken, const QJsonObject &tokenSet,
+                       bool jsonToken, bool retried, ProviderSnapshot snap, Done done);
+    void refreshRemote(const QString &base, const QJsonObject &tokenSet, ProviderSnapshot snap, Done done);
+    void saveTokenSet(const QJsonObject &tokenSet);
+    HttpClient m_http;
 };
 
 class CopilotProvider : public Provider {

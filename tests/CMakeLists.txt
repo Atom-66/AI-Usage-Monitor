@@ -20,4 +20,6 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME test_applet_qml
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_applet.py ${CMAKE_SOURCE_DIR})
+    add_test(NAME test_i18n
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_i18n.py ${CMAKE_SOURCE_DIR})
 endif()

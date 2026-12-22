@@ -138,3 +138,13 @@ aium-ctl providers
 - Gdy aplet nie pokazuje danych, uruchom `aium-ctl snapshot --json` i sprawdź
   `systemctl --user status ai-usage-monitor-daemon`.
 - CLI Antigravity musi działać w sesji użytkownika (`agy usage --json`).
+
+
+## Pierwsze uruchomienie
+
+Po instalacji kreator konfiguracji otworzy się automatycznie przy pierwszym uruchomieniu.
+Wykrywa istniejące logowania CLI (OpenCode, Antigravity `agy`, Codex, Claude Code), pozwala
+wybrać usługi, zainstalować brakujące komponenty jednym przyciskiem, przetestować połączenia
+i uzupełnić opcjonalne dane subskrypcji. Można go otworzyć ponownie przez `aium-app --wizard`
+lub przycisk ✨. Zdalny Hermes wymaga podania adresu serwera i logowania przez przeglądarkę
+(PKCE); tokeny pozostają w KWallet.

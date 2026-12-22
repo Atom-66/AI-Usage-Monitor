@@ -160,6 +160,7 @@ QJsonObject ProviderSnapshot::toJson() const
     o.insert("updatedAt", updatedAt.isValid() ? updatedAt.toUTC().toString(Qt::ISODate) : QString());
     o.insert("source", source);
     o.insert("confidence", confidence);
+    o.insert("configured", configured);
     o.insert("subscription", subscription.toJson());
     QJsonArray ls;
     for (const auto &l : limits)
@@ -219,6 +220,7 @@ ProviderSnapshot ProviderSnapshot::fromJson(const QJsonObject &o)
     s.updatedAt = parseIso(o.value("updatedAt").toString());
     s.source = o.value("source").toString();
     s.confidence = o.value("confidence").toString("unknown");
+    s.configured = o.value("configured").toBool();
     s.subscription = SubscriptionInfo::fromJson(o.value("subscription").toObject());
     for (const auto &v : o.value("limits").toArray())
         s.limits.append(LimitInfo::fromJson(v.toObject()));
@@ -301,7 +303,7 @@ QJsonObject AppSettings::toJson() const
                   {"panelProviderId", panelProviderId}, {"panelLimitId", panelLimitId},
                   {"warnThreshold", warnThreshold}, {"highThreshold", highThreshold},
                   {"criticalThreshold", criticalThreshold}, {"autostart", autostart},
-                  {"theme", theme}};
+                  {"onboardingComplete", onboardingComplete}, {"theme", theme}};
     QJsonObject rates;
     for (auto it = exchangeRates.begin(); it != exchangeRates.end(); ++it)
         rates.insert(it.key(), it.value());
@@ -328,6 +330,7 @@ AppSettings AppSettings::fromJson(const QJsonObject &o)
     s.highThreshold = o.value("highThreshold").toInt(80);
     s.criticalThreshold = o.value("criticalThreshold").toInt(95);
     s.autostart = o.value("autostart").toBool(false);
+    s.onboardingComplete = o.value("onboardingComplete").toBool(false);
     s.theme = o.value("theme").toString("system");
     const auto rates = o.value("exchangeRates").toObject();
     for (auto it = rates.begin(); it != rates.end(); ++it)

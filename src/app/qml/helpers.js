@@ -188,3 +188,64 @@ function limitName(name, strings) {
     };
     return map[name] || name;
 }
+
+function isConfigured(provider) {
+    if (!provider) return false;
+    if (provider.configured === true) return true;
+    if (provider.configured === false) return false;
+    // Fallback for older cached snapshots.
+    return provider.authStatus === "authorized" || provider.authStatus === "unauthorized"
+        || provider.authStatus === "expired" || provider.connection === "online"
+        || (provider.subscription && provider.subscription.source !== "unavailable" && !!provider.subscription.name);
+}
+
+function configuredProviders(list) {
+    return (list || []).filter(function (p) { return isConfigured(p); });
+}
+
+function shortStatusKey(provider) {
+    if (!provider) return "statusUnavailable";
+    var auth = provider.authStatus || "";
+    var conn = provider.connection || "";
+    if (auth === "unauthorized") return "statusLoginRequired";
+    if (auth === "expired") return "statusAuthExpired";
+    if (auth === "missing_key" || conn === "not_configured") return "statusConfigurationRequired";
+    if (conn === "error" || conn === "offline") return "statusOffline";
+    if (conn === "online" || conn === "degraded") {
+        var hasData = (provider.limits || []).length > 0 || provider.hasTokens === true
+            || provider.hasBalance === true || provider.hasCosts === true;
+        if (!hasData) return "statusNoData";
+        return "statusOk";
+    }
+    return "statusUnavailable";
+}
+
+function shortStatusText(provider, strings) {
+    return t(strings, shortStatusKey(provider));
+}
+
+function statusColor(provider, theme) {
+    var k = shortStatusKey(provider);
+    if (k === "statusOk") return theme.green;
+    if (k === "statusNoData" || k === "statusConfigurationRequired") return theme.muted;
+    if (k === "statusOffline") return theme.red;
+    return theme.orange;
+}
+
+function statusSeverity(provider) {
+    var k = shortStatusKey(provider);
+    if (k === "statusOk") return "ok";
+    if (k === "statusNoData" || k === "statusConfigurationRequired") return "muted";
+    if (k === "statusOffline") return "error";
+    return "warn";
+}
+
+function providerTypeName(type, providerTypes, strings) {
+    var meta = (providerTypes || {})[type] || {};
+    return meta.name || type;
+}
+
+function providerAuthHint(type, providerTypes) {
+    var meta = (providerTypes || {})[type] || {};
+    return meta.authHint || meta.description || "";
+}

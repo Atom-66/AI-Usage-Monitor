@@ -40,14 +40,14 @@ remaining allowance, reset countdowns and subscription information.
   monitoring, no purchases or subscription changes.
 - **English (default) and full Polish translation**.
 
-## Verified integrations (v0.1.0)
+## Verified integrations (v0.2.0)
 
 | Provider | What is read | Auth | 0.1.0 verification |
 |---|---|---|---|
 | **OpenCode Go** | Rolling 5-hour, weekly and monthly windows + reset times from `GET /zen/go/v1/usage`; available models; local OpenCode session stats from its SQLite DB | `OPENCODE_GO_API_KEY`, key file, or KWallet | **Verified live** |
 | **Google Antigravity** | Gemini and Claude/GPT shared pools (5-hour + weekly), reset times, models per pool from `agy usage --json` | Existing `agy login` | **Verified live** |
 | **GitHub Copilot** | Monthly AI credits usage, tokens and per-model breakdown from the official GitHub billing API | GitHub PAT with billing/Plan read | **Verified live** |
-| **Hermes Agent** | Tokens by model/provider/project, active agents/tasks, costs when recorded; local read-only SQLite | None (local) | **Verified live** |
+| **Hermes Agent** | Tokens by model/provider/project, active agents/tasks, costs when recorded; local read-only SQLite or remote read-only dashboard API | None (local) or browser PKCE sign-in (remote, tokens in KWallet) | **Verified live (local)**; remote API/parser + PKCE endpoint tested, full sign-in needs your account |
 | **OpenRouter** | Account credits, API key spend day/week/month, key cap and budgets | API key (management key for `/credits`) | Implemented + parser tested; needs key |
 | **DeepSeek API** | Prepaid balance (`/user/balance`) | API key | Implemented + parser tested; needs key |
 | **OpenAI API** | Organization costs (`/v1/organization/costs`) | Admin API key | Implemented + parser tested; needs key |
@@ -128,12 +128,12 @@ autostart.
   `GH_TOKEN`, `DEEPSEEK_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`.
 - Antigravity uses the existing `agy` login; Codex/Claude Code use their existing CLI
   logins read-only (the monitor never refreshes or modifies tokens).
-- Hermes integration reads local Hermes databases; no Hermes address is embedded in
-  the project.
+- Hermes integration reads local Hermes databases or connects read-only to a Hermes
+dashboard URL you configure (browser PKCE sign-in; no address is embedded in the project).
 - Manual subscription price/renewal data is marked **MANUAL**; automatic data is
   **AUTO** or **AUTO+MANUAL**.
 
-## Known limitations in 0.1.0
+## Known limitations in 0.2.0
 
 - The KDE Plasma 6 applet package is installed by CMake and its QML uses Plasma 6 /
   Kirigami APIs, but the development host for 0.1.0 had no Plasma 6/KF6 runtime, so the
@@ -145,7 +145,10 @@ autostart.
   live verification requires the respective credentials/CLI logins.
 - Google AI Pro / Gemini API usage is not publicly exposed; the app shows it as
   unavailable and accepts manual subscription details.
-- Per-model OpenRouter analytics (management API) is not queried in 0.1.0.
+- Per-model OpenRouter analytics (management API) is not queried.
+- Full remote Hermes sign-in requires your own browser login to the configured dashboard; the authorization and token endpoints are tested against the live server but a completed login is account-specific.
+- Remote Hermes over plain HTTP is accepted only for localhost/private LAN addresses; use HTTPS for public hosts.
+- The 0.2.0 setup wizard and provider manager were exercised in the standalone app under X11; the Plasma applet changes are covered by static Plasma 6 QML checks and package installation, not a live plasmashell on the build host.
 
 ## License
 

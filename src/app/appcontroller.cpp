@@ -1,5 +1,6 @@
 #include "appcontroller.h"
 #include "core/settings.h"
+#include "core/detection.h"
 
 #include <QAction>
 #include <QApplication>
@@ -16,6 +17,17 @@
 #include <QJsonObject>
 #include <QStyleHints>
 #include <QTimer>
+#include <QProcess>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QDesktopServices>
+#include <QCryptographicHash>
+#include <QRandomGenerator>
+#include <QUrl>
+#include <QUrlQuery>
+#include <QHostAddress>
+#include <QJsonParseError>
+#include <QStandardPaths>
 
 namespace aium {
 
@@ -26,6 +38,7 @@ static const char *kIface = "io.github.atom66.AIUsageMonitor";
 AppController::AppController(QObject *parent) : QObject(parent)
 {
     connectToBackend();
+    refreshSetupInfo();
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
         m_tray = new QSystemTrayIcon(QIcon(":/assets/icons/ai-usage-monitor.svg"), this);
         m_menu = new QMenu();
@@ -125,7 +138,355 @@ bool AppController::darkMode() const
 
 QString AppController::startupView() const
 {
-    return QString::fromLocal8Bit(qgetenv("AIUM_STARTUP_VIEW"));
+    const QStringList args = QCoreApplication::arguments();
+    if (args.contains(QStringLiteral("--wizard")))
+        return QStringLiteral("wizard");
+    if (args.contains(QStringLiteral("--settings")))
+        return QStringLiteral("settings");
+    const QString env = QString::fromLocal8Bit(qgetenv("AIUM_STARTUP_VIEW"));
+    if (!env.isEmpty())
+        return env;
+    return {};
+}
+
+bool AppController::startupWizard() const
+{
+    return startupView() == "wizard";
+}
+
+void AppController::refreshSetupInfo()
+{
+    QString info;
+    if (m_useLocal && m_local) {
+        info = QString::fromUtf8(QJsonDocument(m_local->setupInfo()).toJson(QJsonDocument::Compact));
+    } else {
+        info = daemonCall(QStringLiteral("setupInfoJson"), {}, 3000);
+    }
+    if (!info.isEmpty()) {
+        m_setupInfoJson = info;
+        emit setupInfoChanged();
+    }
+}
+
+QString AppController::useExistingAuth(const QString &providerId)
+{
+    QString res;
+    if (m_useLocal && m_local) {
+        QString err;
+        const QString detail = m_local->useExistingAuth(providerId, &err);
+        res = detail.isEmpty() ? QStringLiteral("ERROR: ") + err : QStringLiteral("OK: ") + detail;
+    } else {
+        res = daemonCall(QStringLiteral("useExistingAuth"), {providerId}, 3000);
+    }
+    if (res.startsWith(QStringLiteral("OK"))) {
+        refreshSetupInfo();
+        QTimer::singleShot(1500, this, &AppController::reload);
+    }
+    return res;
+}
+
+QString AppController::installComponent(const QString &component)
+{
+    if (component != QLatin1String("antigravity-cli"))
+        return QStringLiteral("ERROR: unknown component");
+    if (m_installProcess && m_installProcess->state() != QProcess::NotRunning)
+        return QStringLiteral("already running");
+    if (!m_installProcess) {
+        m_installProcess = new QProcess(this);
+        m_installProcess->setProcessChannelMode(QProcess::MergedChannels);
+        connect(m_installProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this](int code, QProcess::ExitStatus) {
+                    const QString out = QString::fromUtf8(m_installProcess->readAll()).trimmed();
+                    const QString lastLines = out.right(1200);
+                    emit componentInstallFinished(code == 0, lastLines);
+                    refreshSetupInfo();
+                });
+        connect(m_installProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
+            const QString msg = m_installProcess->errorString();
+            emit componentInstallFinished(false, msg);
+        });
+    }
+    // Official Antigravity CLI user-space installer (no sudo, installs to ~/.local/bin).
+    m_installProcess->start(QStringLiteral("/bin/bash"),
+                            {QStringLiteral("-c"),
+                             QStringLiteral("curl -fsSL https://antigravity.google/cli/install.sh | bash")});
+    if (!m_installProcess->waitForStarted(3000))
+        return QStringLiteral("ERROR: could not start installer");
+    return QStringLiteral("started");
+}
+
+namespace {
+QString b64url(const QByteArray &data)
+{
+    return QString::fromLatin1(data.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+}
+
+bool hermesUrlAllowed(const QString &baseUrl)
+{
+    const QUrl u(baseUrl);
+    if (!u.isValid() || u.host().isEmpty())
+        return false;
+    if (u.scheme() == "https")
+        return true;
+    if (u.scheme() != "http")
+        return false;
+    const QString h = u.host().toLower();
+    if (h == "localhost" || h == "::1" || h.startsWith("127."))
+        return true;
+    if (h.startsWith("192.168.") || h.startsWith("10."))
+        return true;
+    if (h.startsWith("172.")) {
+        bool ok = false;
+        const int second = h.section('.', 1, 1).toInt(&ok);
+        return ok && second >= 16 && second <= 31;
+    }
+    return false;
+}
+} // namespace
+
+bool AppController::setProviderBaseUrl(const QString &providerId, const QString &baseUrl)
+{
+    const QString trimmed = baseUrl.trimmed();
+    if (m_useLocal && m_local) {
+        QJsonObject settings = m_local->settings().toJson();
+        QJsonArray providers = settings.value("providers").toArray();
+        bool found = false;
+        for (int i = 0; i < providers.size(); ++i) {
+            QJsonObject p = providers.at(i).toObject();
+            if (p.value("id").toString() == providerId) {
+                QJsonObject opts = p.value("options").toObject();
+                opts.insert("baseUrl", trimmed);
+                p.insert("options", opts);
+                providers[i] = p;
+                found = true;
+            }
+        }
+        if (!found)
+            return false;
+        settings.insert("providers", providers);
+        QString err;
+        return m_local->updateSettings(settings, &err);
+    }
+    const QString json = daemonCall(QStringLiteral("settingsJson"));
+    const QJsonObject settings = QJsonDocument::fromJson(json.toUtf8()).object();
+    QJsonArray providers = settings.value("providers").toArray();
+    bool found = false;
+    for (int i = 0; i < providers.size(); ++i) {
+        QJsonObject p = providers.at(i).toObject();
+        if (p.value("id").toString() == providerId) {
+            QJsonObject opts = p.value("options").toObject();
+            opts.insert("baseUrl", trimmed);
+            p.insert("options", opts);
+            providers[i] = p;
+            found = true;
+        }
+    }
+    if (!found)
+        return false;
+    QJsonObject updated = settings;
+    updated.insert("providers", providers);
+    const QString res = daemonCall(QStringLiteral("setSettingsJson"),
+                                   {QString::fromUtf8(QJsonDocument(updated).toJson(QJsonDocument::Compact))}, 4000);
+    return res == "OK" || res.startsWith("OK");
+}
+
+void AppController::cleanupHermesLogin()
+{
+    if (m_oauthTimer) {
+        m_oauthTimer->stop();
+        m_oauthTimer->deleteLater();
+        m_oauthTimer = nullptr;
+    }
+    if (m_oauthServer) {
+        m_oauthServer->close();
+        m_oauthServer->deleteLater();
+        m_oauthServer = nullptr;
+    }
+    m_oauthVerifier.clear();
+    m_oauthState.clear();
+}
+
+void AppController::failHermesLogin(const QString &message)
+{
+    cleanupHermesLogin();
+    emit hermesLoginFinished(false, message);
+}
+
+void AppController::exchangeHermesCode(const QString &code)
+{
+    const QJsonObject body{{"code", code}, {"code_verifier", m_oauthVerifier}};
+    const QString base = m_oauthBaseUrl;
+    const QString providerId = m_oauthProviderId;
+    m_oauthHttp.postJson(QUrl(base + QStringLiteral("/auth/native/token")),
+                         {{"Accept", "application/json"}, {"Content-Type", "application/json"}},
+                         QJsonDocument(body), 15000,
+                         [this, base, providerId](const HttpResponse &resp) {
+                             if (!resp.ok() || !resp.json.isObject()
+                                 || resp.json.object().value("access_token").toString().isEmpty()) {
+                                 failHermesLogin(QStringLiteral("Hermes sign-in token exchange failed (HTTP %1)").arg(resp.status));
+                                 return;
+                             }
+                             const QJsonObject tokenSet = resp.json.object();
+                             const QString tokenJson = QString::fromUtf8(QJsonDocument(tokenSet).toJson(QJsonDocument::Compact));
+                             QString res;
+                             if (m_useLocal && m_local) {
+                                 QString err;
+                                 res = m_local->setProviderSecret(providerId, tokenJson, &err);
+                                 if (res == "stored")
+                                     m_local->refreshProvider(providerId, true);
+                             } else {
+                                 res = daemonCall(QStringLiteral("setSecret"), {providerId, tokenJson}, 4000);
+                                 if (res.startsWith("stored")) {
+                                     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "refreshProvider");
+                                     msg.setArguments({providerId});
+                                     QDBusConnection::sessionBus().call(msg, QDBus::NoBlock);
+                                     QTimer::singleShot(2500, this, &AppController::reload);
+                                 }
+                             }
+                             cleanupHermesLogin();
+                             if (res == "stored" || res.startsWith("stored") || res == "OK" || res.startsWith("OK")) {
+                                 emit hermesLoginFinished(true, QStringLiteral("Signed in to Hermes"));
+                                 reload();
+                             } else {
+                                 emit hermesLoginFinished(false, QStringLiteral("Could not save Hermes session: ") + res);
+                             }
+                         });
+}
+
+void AppController::handleHermesCallback(const QByteArray &requestData)
+{
+    const int lineEnd = requestData.indexOf('\r');
+    const QByteArray line = (lineEnd >= 0) ? requestData.left(lineEnd) : requestData;
+    const QList<QByteArray> parts = line.split(' ');
+    if (parts.size() < 2)
+        return;
+    const QString path = QString::fromUtf8(parts.at(1));
+    const QUrl callbackUrl(QStringLiteral("http://127.0.0.1") + path);
+    const QUrlQuery query(callbackUrl);
+    const QString state = query.queryItemValue("state");
+    const QString error = query.queryItemValue("error");
+    const QString code = query.queryItemValue("code");
+    if (state != m_oauthState) {
+        return; // ignore forged callbacks with a wrong state
+    }
+    if (!error.isEmpty()) {
+        failHermesLogin(QStringLiteral("Hermes sign-in was cancelled or rejected: ") + error);
+        return;
+    }
+    if (code.isEmpty())
+        return;
+    // Stop accepting further callbacks before exchanging the one-time code.
+    if (m_oauthServer) {
+        m_oauthServer->close();
+        m_oauthServer->deleteLater();
+        m_oauthServer = nullptr;
+    }
+    if (m_oauthTimer) {
+        m_oauthTimer->stop();
+        m_oauthTimer->deleteLater();
+        m_oauthTimer = nullptr;
+    }
+    exchangeHermesCode(code);
+}
+
+QString AppController::startHermesLogin(const QString &providerId, const QString &baseUrl)
+{
+    QString base = baseUrl.trimmed();
+    while (base.endsWith('/'))
+        base.chop(1);
+    if (!hermesUrlAllowed(base))
+        return QStringLiteral("ERROR: server URL must be https:// (or http:// on localhost/private LAN)");
+    cleanupHermesLogin();
+    if (!setProviderBaseUrl(providerId, base))
+        return QStringLiteral("ERROR: cannot save Hermes server URL");
+    m_oauthBaseUrl = base;
+    m_oauthProviderId = providerId;
+    QByteArray verifierBytes(32, 0);
+    QByteArray stateBytes(24, 0);
+    QRandomGenerator::system()->generate(verifierBytes.begin(), verifierBytes.end());
+    QRandomGenerator::system()->generate(stateBytes.begin(), stateBytes.end());
+    m_oauthVerifier = b64url(verifierBytes);
+    m_oauthState = b64url(stateBytes);
+    const QString challenge = b64url(QCryptographicHash::hash(m_oauthVerifier.toLatin1(), QCryptographicHash::Sha256));
+
+    m_oauthServer = new QTcpServer(this);
+    if (!m_oauthServer->listen(QHostAddress::LocalHost, 0)) {
+        cleanupHermesLogin();
+        return QStringLiteral("ERROR: cannot start local sign-in listener");
+    }
+    connect(m_oauthServer, &QTcpServer::newConnection, this, [this]() {
+        while (m_oauthServer && m_oauthServer->hasPendingConnections()) {
+            QTcpSocket *sock = m_oauthServer->nextPendingConnection();
+            connect(sock, &QTcpSocket::readyRead, this, [this, sock]() {
+                const QByteArray data = sock->readAll();
+                const bool ok = data.contains("\r\n");
+                if (ok) {
+                    sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n"
+                                "<html><body><h3>AI Usage Monitor</h3><p>Sign-in complete. You can close this tab and return to the app.</p></body></html>");
+                    sock->disconnectFromHost();
+                    handleHermesCallback(data);
+                }
+            });
+            connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        }
+    });
+    const quint16 port = m_oauthServer->serverPort();
+    const QString redirectUri = QStringLiteral("http://127.0.0.1:%1/callback").arg(port);
+    QUrl authorize(base + QStringLiteral("/auth/native/authorize"));
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("code_challenge"), challenge);
+    q.addQueryItem(QStringLiteral("code_challenge_method"), QStringLiteral("S256"));
+    q.addQueryItem(QStringLiteral("redirect_uri"), redirectUri);
+    q.addQueryItem(QStringLiteral("state"), m_oauthState);
+    authorize.setQuery(q);
+    m_oauthTimer = new QTimer(this);
+    m_oauthTimer->setSingleShot(true);
+    connect(m_oauthTimer, &QTimer::timeout, this, [this]() {
+        failHermesLogin(QStringLiteral("Hermes sign-in timed out"));
+    });
+    m_oauthTimer->start(180000);
+    if (!QDesktopServices::openUrl(authorize)) {
+        cleanupHermesLogin();
+        return QStringLiteral("ERROR: could not open the system browser");
+    }
+    return QStringLiteral("started");
+}
+
+QString AppController::startCliLogin(const QString &providerType)
+{
+    QString exe;
+    QStringList args;
+    if (providerType == QLatin1String("antigravity")) {
+        exe = Detection::findAntigravityCli();
+        args = {QStringLiteral("login")};
+    } else if (providerType == QLatin1String("codex")) {
+        exe = QStandardPaths::findExecutable(QStringLiteral("codex"));
+        args = {QStringLiteral("login")};
+    } else {
+        return QStringLiteral("ERROR: no automated CLI login for this provider");
+    }
+    if (exe.isEmpty())
+        return QStringLiteral("ERROR: CLI not installed");
+    // Prefer a terminal window so interactive OAuth/browser sign-in is visible.
+    const struct { const char *term; const char *mode; } terms[] = {
+        {"konsole", "dash-e"}, {"x-terminal-emulator", "dash-e"},
+        {"gnome-terminal", "double-dash"}, {"xterm", "dash-e"}};
+    for (const auto &t : terms) {
+        const QString term = QStandardPaths::findExecutable(QString::fromLatin1(t.term));
+        if (term.isEmpty())
+            continue;
+        QStringList targs;
+        if (QByteArray(t.mode) == "dash-e") {
+            targs << QStringLiteral("-e") << exe << args;
+        } else {
+            targs << QStringLiteral("--") << exe << args;
+        }
+        if (QProcess::startDetached(term, targs))
+            return QStringLiteral("started");
+    }
+    if (QProcess::startDetached(exe, args))
+        return QStringLiteral("started");
+    return QStringLiteral("ERROR: could not start login");
 }
 
 QString AppController::startupProvider() const

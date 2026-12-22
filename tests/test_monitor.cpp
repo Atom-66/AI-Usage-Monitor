@@ -140,10 +140,12 @@ private slots:
 
         ProviderSnapshot a;
         a.id = "opencode-go"; a.type = "opencode-go"; a.name = "OpenCode Go";
+        a.configured = true;
         a.updatedAt = QDateTime::currentDateTimeUtc();
         m.handleSnapshotForTest(a);
         ProviderSnapshot b;
         b.id = "antigravity"; b.type = "antigravity"; b.name = "Google Antigravity";
+        b.configured = true;
         b.updatedAt = QDateTime::currentDateTimeUtc();
         m.handleSnapshotForTest(b);
 
@@ -156,6 +158,34 @@ private slots:
         const QJsonObject subs2 = m.subscriptionsView();
         QVERIFY(subs2.value("convertedUSD").isObject());
         QCOMPARE(subs2.value("convertedUSD").toObject().value("monthly").toDouble(), 10.0 + 12.0 / 12.0 * 1.25);
+    }
+
+    void subscriptionsSkipUnconfigured()
+    {
+        Monitor m;
+        QString err;
+        m.initialize(&err);
+        QJsonObject sjson = m.settings().toJson();
+        QJsonArray providers = sjson.value("providers").toArray();
+        for (int i = 0; i < providers.size(); ++i) {
+            QJsonObject p = providers[i].toObject();
+            p.insert("enabled", p.value("id").toString() == "openrouter");
+            p.insert("manualSubscription", QJsonObject{});
+            providers[i] = p;
+        }
+        sjson.insert("providers", providers);
+        m.updateSettings(sjson);
+        ProviderSnapshot unconfigured;
+        unconfigured.id = "openrouter"; unconfigured.type = "openrouter"; unconfigured.name = "OpenRouter";
+        unconfigured.authStatus = "missing_key";
+        unconfigured.connection = "not_configured";
+        unconfigured.confidence = "unavailable";
+        unconfigured.configured = false;
+        unconfigured.updatedAt = QDateTime::currentDateTimeUtc();
+        m.handleSnapshotForTest(unconfigured);
+        const QJsonObject subs = m.subscriptionsView();
+        QVERIFY(subs.value("entries").toArray().isEmpty());
+        QVERIFY(subs.value("totalsByCurrency").toArray().isEmpty());
     }
 
     void backoffGrowsAndCaps()

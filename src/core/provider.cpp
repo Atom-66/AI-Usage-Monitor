@@ -55,7 +55,7 @@ QString Provider::resolveSecret() const
             return v;
     }
     // 3. Secret store / KWallet / Secret Service.
-    const QString fromStore = secretValue(m_config.secretKey);
+    const QString fromStore = secretValue(m_config.secretKey).trimmed();
     if (!fromStore.isEmpty())
         return fromStore;
     // 4. Existing authorized CLI key file (read-only, user configured).
@@ -71,6 +71,13 @@ QString Provider::resolveSecret() const
     return {};
 }
 
+QString Provider::existingSecret(QString *source) const
+{
+    if (source)
+        source->clear();
+    return {};
+}
+
 QString Provider::secretSourceDescription() const
 {
     if (m_config.useEnvironment && !m_config.envVar.isEmpty()
@@ -78,7 +85,7 @@ QString Provider::secretSourceDescription() const
         return "env:" + m_config.envVar;
     if (!m_config.envVar.isEmpty() && !qEnvironmentVariable(m_config.envVar.toUtf8().constData()).trimmed().isEmpty())
         return "env:" + m_config.envVar;
-    if (m_secrets && !m_secrets->get(m_config.secretKey).isEmpty())
+    if (m_secrets && !m_secrets->get(m_config.secretKey).trimmed().isEmpty())
         return "secret-store";
     const QString keyFile = expandPath(optionString("keyFile"));
     if (!keyFile.isEmpty() && QFileInfo::exists(keyFile))

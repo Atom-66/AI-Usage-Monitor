@@ -60,6 +60,7 @@ Rectangle {
         }
 
         ScrollView {
+            id: providerDetailScroll
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -67,7 +68,7 @@ Rectangle {
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
             Item {
-                width: root.width
+                width: providerDetailScroll.availableWidth
                 height: innerPaddedCol.implicitHeight + 12 + 20
                 ColumnLayout {
                     id: innerPaddedCol
@@ -96,8 +97,10 @@ Rectangle {
                             spacing: 1
                             Label { text: root.provider.name || ""; color: root.theme.text; font.bold: true; font.pixelSize: 16 }
                             Label {
-                                text: [root.provider.account, root.provider.plan].filter(function (x) { return !!x; }).join(" • ")
+                                text: [root.provider.account, root.provider.plan].filter(function (x) { return !!x && x !== root.provider.name; }).join(" • ")
+                                visible: text.length > 0
                                 color: root.theme.muted; font.pixelSize: 11
+                                elide: Text.ElideRight; Layout.fillWidth: true
                             }
                         }
                         Rectangle {
@@ -114,6 +117,26 @@ Rectangle {
                         }
                     }
     
+                    // One short human status; raw errors are shown only in Settings → Diagnostics.
+                    Rectangle {
+                        visible: H.shortStatusKey(root.provider) !== "statusOk"
+                        Layout.fillWidth: true
+                        color: root.theme.card; radius: 8
+                        border.color: H.statusColor(root.provider, root.theme)
+                        implicitHeight: statusRow.implicitHeight + 12
+                        RowLayout {
+                            id: statusRow
+                            anchors.fill: parent; anchors.margins: 6; spacing: 6
+                            Rectangle { width: 8; height: 8; radius: 4; color: H.statusColor(root.provider, root.theme) }
+                            Label {
+                                Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                text: H.shortStatusText(root.provider, root.strings)
+                                color: H.statusColor(root.provider, root.theme)
+                                font.pixelSize: 11; font.bold: true
+                            }
+                        }
+                    }
+
                     // Subscription block
                     Rectangle {
                         Layout.fillWidth: true
@@ -131,6 +154,11 @@ Rectangle {
                                 text: {
                                     var s = root.provider.subscription || {};
                                     if (!s.name) return H.t(root.strings, "unavailable");
+                                    if (s.name === root.provider.name) {
+                                        if (!s.status || s.status === "unknown" || s.status === "active")
+                                            return H.t(root.strings, "subscriptionActive");
+                                        return s.status;
+                                    }
                                     var bits = [s.name];
                                     if (s.status && s.status !== "unknown") bits.push("(" + s.status + ")");
                                     return bits.join(" ");
@@ -208,13 +236,14 @@ Rectangle {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Label {
-                                        text: modelData.name
+                                        text: H.limitName(modelData.name, root.strings)
                                         color: root.theme.text; font.pixelSize: 12; font.bold: true
                                         Layout.fillWidth: true; elide: Text.ElideRight
                                     }
                                     Label {
                                         visible: modelData.hasPercent
-                                        text: H.formatNumber(modelData.percent, 1) + "% " + H.t(root.strings, "usedWord")
+                                        text: H.formatNumber(H.displayPercent(modelData, root.showRemaining), 1) + "% "
+                                              + (root.showRemaining ? H.t(root.strings, "remainingWord") : H.t(root.strings, "usedWord"))
                                         color: parent.parent.parent.barColor; font.pixelSize: 11; font.bold: true
                                     }
                                     Button {
@@ -239,8 +268,11 @@ Rectangle {
                                     font.pixelSize: 10; color: root.theme.muted
                                     text: {
                                         var bits = [];
-                                        if (modelData.hasUsed) bits.push(H.t(root.strings, "usedLabel") + ": " + H.formatAmount(modelData, modelData.used) + (modelData.hasMax ? " / " + H.formatAmount(modelData, modelData.max) : ""));
-                                        if (modelData.hasRemaining) bits.push(H.t(root.strings, "remainingLabel") + ": " + H.formatAmount(modelData, modelData.remaining));
+                                        if (root.showRemaining) {
+                                            if (modelData.hasUsed) bits.push(H.t(root.strings, "usedLabel") + ": " + H.formatAmount(modelData, modelData.used) + (modelData.hasMax ? " / " + H.formatAmount(modelData, modelData.max) : ""));
+                                        } else if (modelData.hasRemaining) {
+                                            bits.push(H.t(root.strings, "remainingLabel") + ": " + H.formatAmount(modelData, modelData.remaining));
+                                        }
                                         if (modelData.resetsAt) bits.push(H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt) + " (" + H.formatDateTime(modelData.resetsAt) + ")");
                                         return bits.join(" • ");
                                     }
@@ -249,14 +281,8 @@ Rectangle {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     font.pixelSize: 10; color: root.theme.muted
-                                    text: {
-                                        var bits = [];
-                                        if (modelData.scope) bits.push(H.t(root.strings, "scope") + ": " + modelData.scope);
-                                        if (modelData.source) bits.push(H.t(root.strings, "source") + ": " + modelData.source);
-                                        if (modelData.confidence) bits.push(H.t(root.strings, "confidence") + ": " + modelData.confidence);
-                                        if (modelData.note) bits.push(modelData.note);
-                                        return bits.join(" • ");
-                                    }
+                                    visible: text.length > 0
+                                    text: modelData.note || ""
                                 }
                             }
                         }
@@ -435,32 +461,6 @@ Rectangle {
                         }
                     }
     
-                    // Unavailable fields
-                    Rectangle {
-                        visible: (root.provider.unavailable || []).length > 0
-                        Layout.fillWidth: true
-                        color: root.theme.card; radius: 8; border.color: root.theme.border
-                        implicitHeight: unCol.implicitHeight + 16
-                        ColumnLayout {
-                            id: unCol
-                            anchors.fill: parent; anchors.margins: 8; spacing: 3
-                            Label { text: H.t(root.strings, "unavailableData"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
-                            Repeater {
-                                model: root.provider.unavailable || []
-                                delegate: Label {
-                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
-                                    text: "— " + modelData
-                                    color: root.theme.muted; font.pixelSize: 11
-                                }
-                            }
-                        }
-                    }
-    
-                    Label {
-                        Layout.fillWidth: true; visible: !!root.provider.error; wrapMode: Text.WordWrap
-                        text: root.provider.error || ""
-                        color: root.theme.red; font.pixelSize: 11
-                    }
                     Label {
                         Layout.fillWidth: true; wrapMode: Text.WordWrap
                         color: root.theme.muted; font.pixelSize: 10

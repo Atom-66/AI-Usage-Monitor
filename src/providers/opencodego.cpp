@@ -1,7 +1,9 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "core/detection.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QSqlDatabase>
@@ -40,6 +42,53 @@ void closeDb(const QString &conn)
     QSqlDatabase::removeDatabase(conn);
 }
 } // namespace
+
+QString OpenCodeGoProvider::existingSecret(QString *source) const
+{
+    return Detection::existingOpenCodeKey(source);
+}
+
+QString OpenCodeGoProvider::resolveSecret() const
+{
+    for (const char *env : {"OPENCODE_GO_API_KEY", "OPENCODE_API_KEY"}) {
+        const QString v = qEnvironmentVariable(env).trimmed();
+        if (!v.isEmpty())
+            return v;
+    }
+    const QString fromStore = secretValue(m_config.secretKey).trimmed();
+    if (!fromStore.isEmpty())
+        return fromStore;
+    const QString keyFile = expandPath(optionString(QStringLiteral("keyFile")));
+    if (!keyFile.isEmpty()) {
+        QFileInfo fi(keyFile);
+        if (fi.exists() && fi.size() <= 8192) {
+            QFile f(keyFile);
+            if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                const QString v = QString::fromUtf8(f.readAll()).trimmed();
+                if (!v.isEmpty())
+                    return v;
+            }
+        }
+    }
+    return existingSecret();
+}
+
+QString OpenCodeGoProvider::secretSourceDescription() const
+{
+    for (const char *env : {"OPENCODE_GO_API_KEY", "OPENCODE_API_KEY"}) {
+        if (!qEnvironmentVariable(env).trimmed().isEmpty())
+            return QStringLiteral("env:") + QString::fromLatin1(env);
+    }
+    if (!secretValue(m_config.secretKey).trimmed().isEmpty())
+        return QStringLiteral("secret-store");
+    const QString keyFile = expandPath(optionString(QStringLiteral("keyFile")));
+    if (!keyFile.isEmpty() && QFileInfo::exists(keyFile) && QFileInfo(keyFile).size() <= 8192)
+        return QStringLiteral("key-file");
+    const QString src = Detection::existingOpenCodeSource();
+    if (!src.isEmpty())
+        return QStringLiteral("opencode-cli:") + src;
+    return QStringLiteral("missing");
+}
 
 Capability OpenCodeGoProvider::declaredCapabilities() const
 {
@@ -165,28 +214,30 @@ void OpenCodeGoProvider::finishWithLocal(ProviderSnapshot snap, Done done)
     done(snap);
 }
 
-void OpenCodeGoProvider::fetch(Done done)
+void OpenCodeGoProvider::fetchUsage(const QString &token, bool triedFallback, ProviderSnapshot snap, Done done)
 {
-    ProviderSnapshot snap = baseSnapshot();
-    snap.source = "Go usage API + local OpenCode statistics";
-    const QString token = resolveSecret();
-    if (token.isEmpty()) {
-        snap.authStatus = "missing_key";
-        snap.connection = "not_configured";
-        snap.error = "OpenCode Go API key not configured";
-        snap.confidence = "unavailable";
-        markUnavailable(snap, "usage", QStringLiteral("OpenCode Go API key is not configured (set OPENCODE_GO_API_KEY, a key file, or store it in KWallet)"));
-        finishWithLocal(snap, done);
-        return;
-    }
+    snap.source = QStringLiteral("Go usage API + local OpenCode statistics");
     const QString base = optionString("baseUrl", "https://opencode.ai/zen/go/v1");
     const QUrl url(base + "/usage");
     const QList<QPair<QByteArray, QByteArray>> headers = {
         {QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + token.toUtf8()},
         {QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json")}};
     m_http.get(url, headers, 12000,
-               [this, snap, base, token, done](const HttpResponse &resp) mutable {
+               [this, snap, base, token, triedFallback, done](const HttpResponse &resp) mutable {
                    if (resp.status == 401 || resp.status == 403) {
+                       // If KWallet/key file contains a stale key, transparently try an existing
+                       // authorized OpenCode CLI credential (auth.json / opencode.db, read-only).
+                       if (!triedFallback) {
+                           QString source;
+                           const QString alt = existingSecret(&source);
+                           if (!alt.isEmpty() && alt != token) {
+                               ProviderSnapshot retry = baseSnapshot();
+                               retry.details.append(QStringLiteral("Using existing OpenCode CLI authorization (%1) because the configured key was rejected")
+                                                        .arg(source));
+                               fetchUsage(alt, true, retry, done);
+                               return;
+                           }
+                       }
                        snap.authStatus = resp.status == 401 ? "unauthorized" : "expired";
                        snap.connection = "error";
                        snap.error = resp.status == 401
@@ -233,12 +284,31 @@ void OpenCodeGoProvider::fetch(Done done)
                                           if (!id.isEmpty())
                                               ids.append(id);
                                       }
-                                      if (!ids.isEmpty())
+                                      if (!ids.isEmpty()) {
                                           snap.details.append(QStringLiteral("Available models: ") + ids.join(", "));
+                                          snap.extras.insert("availableModels", ids.size());
+                                      }
                                   }
                                   finishWithLocal(snap, done);
                               });
                });
+}
+
+void OpenCodeGoProvider::fetch(Done done)
+{
+    ProviderSnapshot snap = baseSnapshot();
+    snap.source = "Go usage API + local OpenCode statistics";
+    const QString token = resolveSecret();
+    if (token.isEmpty()) {
+        snap.authStatus = "missing_key";
+        snap.connection = "not_configured";
+        snap.error = "OpenCode Go API key not configured";
+        snap.confidence = "unavailable";
+        markUnavailable(snap, "usage", QStringLiteral("OpenCode Go API key is not configured (set OPENCODE_GO_API_KEY, a key file, or store it in KWallet)"));
+        finishWithLocal(snap, done);
+        return;
+    }
+    fetchUsage(token, false, snap, done);
 }
 
 } // namespace aium

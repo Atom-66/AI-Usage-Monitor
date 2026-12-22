@@ -46,7 +46,7 @@ Rectangle {
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
         Item {
-            width: root.width
+            width: histScroll.availableWidth
             height: innerPaddedCol.implicitHeight + 32
             ColumnLayout {
                 id: innerPaddedCol
@@ -116,7 +116,7 @@ Rectangle {
                     ColumnLayout {
                         id: chartCol
                         anchors.fill: parent; anchors.margins: 8; spacing: 4
-                        Label { text: H.t(root.strings, "dailyUsage") + " (tokens)"; color: root.theme.muted; font.pixelSize: 10; font.bold: true }
+                        Label { text: H.t(root.strings, "dailyUsage") + " (" + H.t(root.strings, "tokens") + ")"; color: root.theme.muted; font.pixelSize: 10; font.bold: true }
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 2

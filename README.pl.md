@@ -39,14 +39,14 @@ wykorzystania limitów, pozostałe środki, terminy resetowania i informacje o s
   modeli przy monitorowaniu, brak zakupów i zmian subskrypcji.
 - **Język angielski (domyślny) i pełne tłumaczenie polskie.**
 
-## Zweryfikowane integracje (0.1.0)
+## Zweryfikowane integracje (0.2.0)
 
-| Dostawca | Co jest pobierane | Autoryzacja | Status 0.1.0 |
+| Dostawca | Co jest pobierane | Autoryzacja | Status 0.2.0 |
 |---|---|---|---|
 | **OpenCode Go** | Okna 5-godzinne, tygodniowe i miesięczne + czasy resetu (`GET /zen/go/v1/usage`), dostępne modele, lokalne statystyki sesji OpenCode | `OPENCODE_GO_API_KEY`, plik klucza lub KWallet | **Zweryfikowane na żywo** |
 | **Google Antigravity** | Współdzielone pule Gemini i Claude/GPT (5h + tygodniowo), czasy resetu, modele (`agy usage --json`) | Istniejące `agy login` | **Zweryfikowane na żywo** |
 | **GitHub Copilot** | Miesięczne kredyty AI, tokeny i modele z oficjalnego API rozliczeń GitHub | PAT z dostępem do rozliczeń/planu | **Zweryfikowane na żywo** |
-| **Hermes Agent** | Tokeny wg modeli/dostawców/projektów, aktywni agenci/zadania, koszty gdy zapisane; lokalny SQLite tylko odczyt | Brak (lokalnie) | **Zweryfikowane na żywo** |
+| **Hermes Agent** | Tokeny wg modeli/dostawców/projektów, aktywni agenci/zadania, koszty gdy zapisane; lokalny SQLite lub zdalne API panelu (tylko odczyt) | Brak (lokalnie) lub logowanie przez przeglądarkę PKCE (zdalnie, tokeny w KWallet) | **Zweryfikowane lokalnie**; API/parser i endpointy PKCE przetestowane, pełne logowanie wymaga Twojego konta |
 | **OpenRouter** | Saldo konta, wydatki klucza dzień/tydzień/miesiąc, limit klucza i budżety | Klucz API (klucz zarządzania dla `/credits`) | Zaimplementowane + testy parsera; wymaga klucza |
 | **DeepSeek API** | Saldo (`/user/balance`) | Klucz API | Zaimplementowane + testy; wymaga klucza |
 | **OpenAI API** | Koszty organizacji (`/v1/organization/costs`) | Klucz Admin API | Zaimplementowane + testy; wymaga klucza |
@@ -108,10 +108,10 @@ Deinstalacja tą samą komendą z `--uninstall`, np.
 też zapisywana w `/usr/share/ai-usage-monitor/install-garuda.sh`.
 Instrukcja instalacji: [docs/INSTALL.pl.md](docs/INSTALL.pl.md).
 
-## Znane ograniczenia 0.1.0
+## Znane ograniczenia 0.2.0
 
 - Aplet Plasma 6 jest instalowany przez CMake i używa API Plasma 6/Kirigami, ale host
-  deweloperski 0.1.0 nie miał środowiska Plasma 6/KF6, więc aplet nie został uruchomiony
+  deweloperski nie miał środowiska Plasma 6/KF6, więc aplet nie został uruchomiony
   wewnątrz plasmashell. Samodzielna aplikacja i usługa w tle zostały przetestowane na
   żywo pod X11 (Xvfb) i sesją D-Bus. Wsparcie Wayland opiera się na standardowych
   komponentach Qt 6 / Plasma i nie było testowane na tym hoście.
@@ -120,6 +120,21 @@ Instrukcja instalacji: [docs/INSTALL.pl.md](docs/INSTALL.pl.md).
   weryfikacja na żywo wymaga odpowiednich danych dostępowych/logowania CLI.
 - Użycie Google AI Pro / Gemini API nie jest publicznie udostępniane; aplikacja pokazuje
   stan niedostępny i pozwala wpisać dane subskrypcji ręcznie.
+- Zdalny Hermes przez zwykły HTTP jest dopuszczalny tylko dla localhost lub sieci prywatnej
+  (192.168.x.x, 10.x.x.x, 172.16-31.x.x); dla publicznych adresów wymagane jest HTTPS.
+- Pełne logowanie do zdalnego Hermesa wymaga zalogowania w przeglądarce do wskazanego panelu;
+  testowano endpointy autoryzacji/tokenu na żywym serwerze, ale bez Twojego konta.
+
+## Nowości 0.2.0
+
+- Kreator pierwszego uruchomienia (`--wizard` lub przycisk ✨): wybór usług, ponowne użycie wykrytych logowań CLI, klucze tylko tam gdzie konieczne, instalacja brakujących komponentów, test połączenia i ręczne dane subskrypcji.
+- Ujednolicony menedżer dostawców w Ustawieniach: status, metoda autoryzacji, ponowne użycie sesji, klucze w KWallet, instalacja/test/logowanie, zmiana konta, odłączenie i diagnostyka.
+- Zdalny Hermes (tylko odczyt): konfigurowalny adres HTTPS (HTTP tylko dla localhost/sieci prywatnej), logowanie przez przeglądarkę z PKCE, automatyczne odświeżanie tokenu, tokeny wyłącznie w KWallet; brak adresów w kodzie i brak kopiowania bazy.
+- OpenCode Go: wykrywanie istniejącej autoryzowanej sesji OpenCode CLI; klucz API tylko gdy potrzebny; czytelny komunikat 401.
+- Antigravity: wykrywanie `agy` także poza PATH (Snap), instalacja oficjalnego CLI za zgodą bez uprawnień administratora, oficjalne logowanie.
+- OpenRouter: bezpieczne pole klucza, odnośnik, walidacja, informacja o zakresie uprawnień.
+- Główny widok pokazuje wyłącznie skonfigurowane usługi; kompaktowy nagłówek z ikonami i tooltipami; brak zdublowanych komunikatów; spójne tłumaczenia PL/EN.
+- Aplet Plasma 6: działający przycisk ustawień, przypinanie panelu, kompaktowy nagłówek, tylko skonfigurowani dostawcy, paski limitów z resetem, przycisk dodawania dostawcy.
 
 ## Licencja
 

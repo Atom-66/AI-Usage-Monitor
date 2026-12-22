@@ -1,5 +1,6 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "core/secretstore.h"
 
 #include <QAtomicInt>
 #include <QFileInfo>
@@ -8,6 +9,10 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSharedPointer>
 
 namespace aium {
 
@@ -38,6 +43,24 @@ void closeConn(const QString &conn)
     }
     QSqlDatabase::removeDatabase(conn);
 }
+} // namespace
+
+
+namespace {
+
+QJsonObject parseHermesTokenSet(const QString &secret, bool *isJson)
+{
+    *isJson = false;
+    const QString trimmed = secret.trimmed();
+    if (!trimmed.startsWith('{'))
+        return {};
+    const QJsonObject obj = QJsonDocument::fromJson(trimmed.toUtf8()).object();
+    if (obj.isEmpty() || !obj.contains("access_token"))
+        return {};
+    *isJson = true;
+    return obj;
+}
+
 } // namespace
 
 Capability HermesProvider::declaredCapabilities() const
@@ -236,9 +259,305 @@ bool HermesProvider::readLocalStats(const QString &dbPath, ProviderSnapshot &sna
     return true;
 }
 
+void HermesProvider::applyRemoteStatus(const QJsonObject &status, ProviderSnapshot &snap)
+{
+    if (status.isEmpty())
+        return;
+    const QString version = status.value("version").toString();
+    if (!version.isEmpty())
+        snap.details.append(QStringLiteral("Hermes version: %1").arg(version));
+    if (status.value("gateway_running").isBool())
+        snap.details.append(QStringLiteral("Gateway: %1").arg(status.value("gateway_running").toBool() ? "running" : "stopped"));
+    const int activeAgents = status.value("active_agents").toInt(0);
+    const int activeSessions = status.value("active_sessions").toInt(0);
+    snap.extras.insert("activeAgents", activeAgents);
+    snap.extras.insert("activeSessions", activeSessions);
+    snap.details.append(QStringLiteral("Active agents: %1 • Active sessions: %2").arg(activeAgents).arg(activeSessions));
+}
+
+void HermesProvider::parseRemoteAnalytics(const QJsonObject &root, ProviderSnapshot &snap)
+{
+    const QJsonObject totals = root.value("totals").toObject();
+    qint64 totalIn = qint64(totals.value("total_input").toDouble());
+    qint64 totalOut = qint64(totals.value("total_output").toDouble());
+    qint64 totalCache = qint64(totals.value("total_cache_read").toDouble());
+    qint64 totalReason = qint64(totals.value("total_reasoning").toDouble());
+    qint64 totalRequests = qint64(totals.value("total_api_calls").toDouble());
+    const qint64 totalSessions = qint64(totals.value("total_sessions").toDouble());
+    if (totalIn == 0 && totalOut == 0 && root.value("daily").toArray().isEmpty()) {
+        // Tolerate implementations returning only daily/by_model arrays.
+        for (const auto &v : root.value("daily").toArray()) {
+            const QJsonObject d = v.toObject();
+            totalIn += qint64(d.value("input_tokens").toDouble());
+            totalOut += qint64(d.value("output_tokens").toDouble());
+            totalCache += qint64(d.value("cache_read_tokens").toDouble());
+            totalReason += qint64(d.value("reasoning_tokens").toDouble());
+            totalRequests += qint64(d.value("api_calls").toDouble());
+        }
+    }
+    snap.inputTokens = totalIn;
+    snap.outputTokens = totalOut;
+    snap.cacheReadTokens = totalCache;
+    snap.reasoningTokens = totalReason;
+    snap.requests = totalRequests;
+    snap.hasTokens = totalIn > 0 || totalOut > 0 || totalCache > 0 || totalReason > 0;
+    if (totalSessions > 0)
+        snap.extras.insert("totalSessions", double(totalSessions));
+    if (totalSessions > 0)
+        snap.details.append(QStringLiteral("Sessions in period: %1").arg(totalSessions));
+
+    bool anyCost = false;
+    for (const auto &v : root.value("daily").toArray()) {
+        const QJsonObject d = v.toObject();
+        DailyPoint p;
+        p.date = QDate::fromString(d.value("day").toString(), Qt::ISODate);
+        if (!p.date.isValid())
+            continue;
+        p.model = QStringLiteral("*");
+        p.inputTokens = qint64(d.value("input_tokens").toDouble());
+        p.outputTokens = qint64(d.value("output_tokens").toDouble());
+        const double actual = d.value("actual_cost").toDouble();
+        const double estimated = d.value("estimated_cost").toDouble();
+        p.cost = actual > 0 ? actual : estimated;
+        if (p.cost > 0)
+            anyCost = true;
+        p.requests = qint64(d.value("api_calls").toDouble());
+        p.currency = "USD";
+        snap.daily.append(p);
+    }
+
+    QMap<QString, ModelUsage> models;
+    QJsonObject byProvider;
+    for (const auto &v : root.value("by_model").toArray()) {
+        const QJsonObject m = v.toObject();
+        const QString name = m.value("model").toString(QStringLiteral("(unknown)"));
+        const QString provider = m.value("billing_provider").toString();
+        ModelUsage &mu = models[name];
+        mu.model = provider.isEmpty() ? name : (name + QStringLiteral(" · ") + provider);
+        mu.inputTokens += qint64(m.value("input_tokens").toDouble());
+        mu.outputTokens += qint64(m.value("output_tokens").toDouble());
+        mu.requests += qint64(m.value("api_calls").toDouble(m.value("sessions").toDouble()));
+        const double actual = m.value("actual_cost").toDouble();
+        const double estimated = m.value("estimated_cost").toDouble();
+        const double cost = actual > 0 ? actual : estimated;
+        mu.cost += cost;
+        mu.currency = "USD";
+        if (cost > 0)
+            anyCost = true;
+        if (!provider.isEmpty()) {
+            QJsonObject pObj = byProvider.value(provider).toObject();
+            pObj.insert("provider", provider);
+            pObj.insert("inputTokens", pObj.value("inputTokens").toDouble() + m.value("input_tokens").toDouble());
+            pObj.insert("outputTokens", pObj.value("outputTokens").toDouble() + m.value("output_tokens").toDouble());
+            pObj.insert("requests", pObj.value("requests").toDouble() + m.value("api_calls").toDouble(m.value("sessions").toDouble()));
+            pObj.insert("cost", pObj.value("cost").toDouble() + cost);
+            byProvider.insert(provider, pObj);
+        }
+    }
+    for (auto it = models.begin(); it != models.end(); ++it) {
+        if (it.value().inputTokens > 0 || it.value().outputTokens > 0 || it.value().requests > 0)
+            snap.models.append(it.value());
+    }
+    QJsonArray provArr;
+    for (auto it = byProvider.begin(); it != byProvider.end(); ++it)
+        provArr.append(it.value());
+    snap.extras.insert("byProvider", provArr);
+
+    snap.hasCosts = anyCost;
+    snap.costCurrency = "USD";
+    const QDate today = QDate::currentDate();
+    const QDate weekStart = today.addDays(-6);
+    const QDate monthStart(today.year(), today.month(), 1);
+    for (const auto &d : snap.daily) {
+        if (d.date == today)
+            snap.costToday += d.cost;
+        if (d.date >= weekStart)
+            snap.costWeek += d.cost;
+        if (d.date >= monthStart)
+            snap.costMonth += d.cost;
+    }
+    if (!anyCost)
+        snap.unavailable.append(QStringLiteral("costs: Hermes API reports no billed cost for the selected period"));
+}
+
+void HermesProvider::saveTokenSet(const QJsonObject &tokenSet)
+{
+    if (m_secrets && !m_config.secretKey.isEmpty())
+        m_secrets->set(m_config.secretKey, QString::fromUtf8(QJsonDocument(tokenSet).toJson(QJsonDocument::Compact)));
+}
+
+void HermesProvider::refreshRemote(const QString &base, const QJsonObject &tokenSet,
+                                   ProviderSnapshot snap, Done done)
+{
+    const QString refreshToken = tokenSet.value("refresh_token").toString();
+    if (refreshToken.isEmpty()) {
+        snap.authStatus = "expired";
+        snap.connection = "error";
+        snap.error = QStringLiteral("Hermes session expired — sign in again");
+        snap.confidence = "unavailable";
+        done(snap);
+        return;
+    }
+    const QJsonObject body{{"refresh_token", refreshToken},
+                           {"provider", tokenSet.value("provider").toString()}};
+    m_http.postJson(QUrl(base + QStringLiteral("/auth/native/refresh")),
+                    {{"Accept", "application/json"}, {"Content-Type", "application/json"}},
+                    QJsonDocument(body), 12000,
+                    [this, base, tokenSet, snap, done](const HttpResponse &resp) mutable {
+                        if (resp.ok() && resp.json.isObject()) {
+                            QJsonObject updated = tokenSet;
+                            const QJsonObject o = resp.json.object();
+                            if (o.contains("access_token"))
+                                updated.insert("access_token", o.value("access_token").toString());
+                            if (o.contains("refresh_token") && !o.value("refresh_token").toString().isEmpty())
+                                updated.insert("refresh_token", o.value("refresh_token").toString());
+                            if (o.contains("expires_at"))
+                                updated.insert("expires_at", o.value("expires_at"));
+                            if (o.contains("provider"))
+                                updated.insert("provider", o.value("provider").toString());
+                            saveTokenSet(updated);
+                            requestRemote(base, updated.value("access_token").toString(), updated,
+                                          true, true, snap, done);
+                        } else {
+                            snap.authStatus = "expired";
+                            snap.connection = "error";
+                            snap.error = resp.status == 401 || resp.status == 403
+                                             ? QStringLiteral("Hermes session expired — sign in again")
+                                             : QStringLiteral("Hermes token refresh failed (HTTP %1)").arg(resp.status);
+                            snap.confidence = "unavailable";
+                            done(snap);
+                        }
+                    });
+}
+
+void HermesProvider::requestRemote(const QString &base, const QString &accessToken,
+                                   const QJsonObject &tokenSet, bool jsonToken, bool retried,
+                                   ProviderSnapshot snap, Done done)
+{
+    snap.source = QStringLiteral("Hermes Agent API (read-only)");
+    QList<QPair<QByteArray, QByteArray>> headers = {{"Accept", "application/json"}};
+    if (!accessToken.isEmpty()) {
+        headers.append({"Authorization", "Bearer " + accessToken.toUtf8()});
+        headers.append({"X-Hermes-Session-Token", accessToken.toUtf8()});
+    }
+
+    struct State {
+        ProviderSnapshot snap;
+        int pending = 2;
+        bool analyticsOk = false;
+        bool statusOk = false;
+        int analyticsStatus = 0;
+        QString analyticsError;
+        QJsonObject statusPayload;
+    };
+    auto st = QSharedPointer<State>::create();
+    st->snap = snap;
+    auto finishIfDone = [this, st, base, tokenSet, jsonToken, retried, done, accessToken]() {
+        if (--st->pending > 0)
+            return;
+        ProviderSnapshot out = st->snap;
+        if (st->statusOk)
+            HermesProvider::applyRemoteStatus(st->statusPayload, out);
+        if (st->analyticsOk) {
+            out.authStatus = "authorized";
+            out.connection = "online";
+            out.confidence = "live";
+            out.error.clear();
+            done(out);
+            return;
+        }
+        // A native PKCE token set can be refreshed once and the request retried.
+        if (!retried && jsonToken && !tokenSet.value("refresh_token").toString().isEmpty()
+            && (st->analyticsStatus == 401 || st->analyticsStatus == 403)) {
+            refreshRemote(base, tokenSet, out, done);
+            return;
+        }
+        out.confidence = "unavailable";
+        out.connection = "error";
+        if (st->analyticsStatus == 401 || st->analyticsStatus == 403) {
+            out.authStatus = "unauthorized";
+            out.error = QStringLiteral("Hermes dashboard requires sign-in or a valid session token (HTTP %1)").arg(st->analyticsStatus);
+        } else if (!st->analyticsError.isEmpty()) {
+            out.authStatus = "unknown";
+            out.error = st->analyticsError;
+        }
+        done(out);
+    };
+
+    m_http.get(QUrl(base + QStringLiteral("/api/analytics/usage?days=30")), headers, 12000,
+               [st, finishIfDone](const HttpResponse &resp) mutable {
+                   st->analyticsStatus = resp.status;
+                   if (resp.ok() && resp.json.isObject()) {
+                       st->analyticsOk = true;
+                       HermesProvider::parseRemoteAnalytics(resp.json.object(), st->snap);
+                   } else if (resp.error.isEmpty()) {
+                       st->analyticsError = QStringLiteral("Hermes API request failed (HTTP %1)").arg(resp.status);
+                   } else {
+                       st->analyticsError = QStringLiteral("Cannot reach Hermes server: %1").arg(resp.error);
+                   }
+                   finishIfDone();
+               });
+    m_http.get(QUrl(base + QStringLiteral("/api/status")), {}, 8000,
+               [st, finishIfDone](const HttpResponse &resp) mutable {
+                   if (resp.ok() && resp.json.isObject()) {
+                       st->statusOk = true;
+                       st->statusPayload = resp.json.object();
+                   }
+                   finishIfDone();
+               });
+}
+
+void HermesProvider::fetchRemote(const QString &baseUrl, const QString &token, ProviderSnapshot snap, Done done)
+{
+    QString base = baseUrl.trimmed();
+    while (base.endsWith('/'))
+        base.chop(1);
+    snap.source = QStringLiteral("Hermes Agent API (read-only)");
+    const QUrl parsedBase(base);
+    bool allowed = parsedBase.isValid() && parsedBase.scheme() == QLatin1String("https");
+    if (!allowed && parsedBase.scheme() == QLatin1String("http")) {
+        const QString h = parsedBase.host().toLower();
+        allowed = h == "localhost" || h == "::1" || h.startsWith("127.")
+                  || h.startsWith("192.168.") || h.startsWith("10.");
+        if (h.startsWith("172.")) {
+            bool ok = false;
+            const int second = h.section('.', 1, 1).toInt(&ok);
+            allowed = ok && second >= 16 && second <= 31;
+        }
+    }
+    if (!allowed) {
+        snap.authStatus = "unknown";
+        snap.connection = "error";
+        snap.error = QStringLiteral("Hermes server URL must use https:// (http is allowed only for localhost/private LAN)");
+        snap.confidence = "unavailable";
+        done(snap);
+        return;
+    }
+    bool isJson = false;
+    const QJsonObject tokenSet = parseHermesTokenSet(token, &isJson);
+    if (isJson) {
+        const qint64 expiresAt = qint64(tokenSet.value("expires_at").toDouble(0));
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        if ((expiresAt > 0 && expiresAt <= now + 60) && !tokenSet.value("refresh_token").toString().isEmpty()) {
+            refreshRemote(base, tokenSet, snap, done);
+            return;
+        }
+        requestRemote(base, tokenSet.value("access_token").toString(), tokenSet, true, false, snap, done);
+        return;
+    }
+    // Raw pasted token (for gateways configured to accept a session token).
+    requestRemote(base, token.trimmed(), {}, false, false, snap, done);
+}
+
 void HermesProvider::fetch(Done done)
 {
     ProviderSnapshot snap = baseSnapshot();
+    const QString baseUrl = optionString("baseUrl").trimmed();
+    if (!baseUrl.isEmpty()) {
+        const QString token = resolveSecret().trimmed();
+        fetchRemote(baseUrl, token, snap, done);
+        return;
+    }
     snap.source = "Local Hermes state database";
     const QString dbPath = expandPath(optionString("dbPath", "~/.hermes/state.db"));
     QString err;

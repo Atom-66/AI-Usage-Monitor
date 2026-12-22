@@ -57,13 +57,14 @@ Rectangle {
     }
 
     ScrollView {
+            id: subsScroll
         anchors.fill: parent
         clip: true
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
         Item {
-            width: root.width
+            width: subsScroll.availableWidth
             height: innerPaddedCol.implicitHeight + 12 + 20
             ColumnLayout {
                 id: innerPaddedCol
@@ -109,7 +110,7 @@ Rectangle {
                             }
                             Label {
                                 visible: !!modelData.subscription.name && modelData.subscription.name !== modelData.providerName
-                                text: modelData.subscription.name || ""
+                                text: H.t(root.strings, "planLabel") + ": " + (modelData.subscription.name || "")
                                 color: root.theme.text; font.pixelSize: 12
                             }
                             Label {
@@ -149,7 +150,7 @@ Rectangle {
                         Repeater {
                             model: root.subscriptions.totalsByCurrency || []
                             delegate: Label {
-                                text: modelData.currency + ": " + H.formatMoney(modelData.monthly, modelData.currency) + " " + H.t(root.strings, "perMonth")
+                                text: H.formatMoney(modelData.monthly, modelData.currency) + " " + H.t(root.strings, "perMonth")
                                       + " • " + H.formatMoney(modelData.yearly, modelData.currency) + " " + H.t(root.strings, "perYear")
                                 color: root.theme.text; font.pixelSize: 12
                             }

@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,5 +50,8 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.2.0-1
+- Setup wizard, provider management overhaul, remote Hermes read-only API with browser PKCE
+
 * Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.1.0-1
 - Initial release

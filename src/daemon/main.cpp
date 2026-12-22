@@ -46,6 +46,18 @@ public slots:
     {
         return QString::fromUtf8(QJsonDocument(m_monitor->diagnostics()).toJson(QJsonDocument::Indented));
     }
+    QString setupInfoJson() const
+    {
+        return QString::fromUtf8(QJsonDocument(m_monitor->setupInfo()).toJson(QJsonDocument::Compact));
+    }
+    QString useExistingAuth(const QString &providerId)
+    {
+        QString error;
+        const QString detail = m_monitor->useExistingAuth(providerId, &error);
+        if (detail.isEmpty())
+            return QStringLiteral("ERROR: ") + error;
+        return QStringLiteral("OK: ") + detail;
+    }
     QString settingsJson() const
     {
         return QString::fromUtf8(QJsonDocument(m_monitor->settings().toJson()).toJson(QJsonDocument::Indented));

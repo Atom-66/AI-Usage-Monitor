@@ -36,6 +36,8 @@ public:
     QJsonObject diagnostics() const;
     QJsonObject historyStats(int days) const;
     QJsonObject subscriptionsView() const;
+    QJsonObject setupInfo() const;
+    QString useExistingAuth(const QString &providerId, QString *error = nullptr);
     bool exportHistory(const QString &path, int days, QString *error = nullptr) const;
 
     QString refreshProvider(const QString &id, bool manual = true);

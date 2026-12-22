@@ -7,9 +7,9 @@ import "helpers.js" as H
 ApplicationWindow {
     id: window
     visible: !controller.startMinimized
-    width: 440
-    height: 760
-    minimumWidth: 380
+    width: 560
+    height: 780
+    minimumWidth: 460
     minimumHeight: 540
     title: t("appTitle")
     color: theme.bg
@@ -29,7 +29,15 @@ ApplicationWindow {
     property var snap: ({})
     property var settings: ({})
     property var providerTypes: ({})
+    property var setupInfo: ({})
     property var tr: ({})
+    property bool showWizard: false
+    property bool wizardFirstRun: false
+    property bool installingComponent: false
+    property string componentInstallMessage: ""
+    property bool hermesLoginBusy: false
+    property string hermesLoginMessage: ""
+    property string cliLoginMessage: ""
     property var theme: ({
         bg: controller.darkMode ? "#101419" : "#f3f5f8",
         card: controller.darkMode ? "#1a2029" : "#ffffff",
@@ -65,10 +73,29 @@ ApplicationWindow {
             else if (sv === "settings") window.view = 3;
             if (controller.startupProvider)
                 window.selectedProvider = controller.startupProvider;
+            var sv = controller.startupView;
+            var debugView = (sv === "usage" || sv === "subscriptions" || sv === "history" || sv === "settings");
+            if (sv === "wizard" || controller.startupWizard) {
+                window.wizardFirstRun = (window.settings.onboardingComplete !== true);
+                window.showWizard = true;
+            } else if (window.settings.onboardingComplete !== true && window.configuredCount() === 0 && !debugView) {
+                window.wizardFirstRun = true;
+                window.showWizard = true;
+            }
         }
     }
     function reloadStrings() {
         window.tr = JSON.parse(controller.stringsJson || "{}");
+    }
+    function reloadSetupInfo() {
+        try {
+            window.setupInfo = JSON.parse(controller.setupInfoJson || "{}");
+        } catch (e) {
+            window.setupInfo = {};
+        }
+    }
+    function configuredCount() {
+        return H.configuredProviders((window.snap && window.snap.providers) ? window.snap.providers : []).length;
     }
     function patchSettings(mutator) {
         var s = JSON.parse(JSON.stringify(window.settings || {}));
@@ -112,8 +139,19 @@ ApplicationWindow {
 
     Connections {
         target: controller
-        function onSnapshotChanged() { window.reloadSnapshot(); }
+        function onSnapshotChanged() { window.reloadSnapshot(); window.reloadSetupInfo(); }
         function onStringsChanged() { window.reloadStrings(); }
+        function onSetupInfoChanged() { window.reloadSetupInfo(); }
+        function onComponentInstallFinished(success, message) {
+            window.installingComponent = false;
+            window.componentInstallMessage = success ? H.t(window.tr, "wizardInstallDone") : (H.t(window.tr, "wizardInstallFailed") + (message ? ": " + message : ""));
+            controller.refreshSetupInfo();
+        }
+        function onHermesLoginFinished(success, message) {
+            window.hermesLoginBusy = false;
+            window.hermesLoginMessage = success ? H.t(window.tr, "hermesLoginSuccess") : (H.t(window.tr, "hermesLoginFailed") + (message ? ": " + message : ""));
+            statusMessage.text = window.hermesLoginMessage;
+        }
         function onThemeChanged() { /* palette bindings update automatically */ }
         function onShowWindowRequested() {
             window.show();
@@ -125,6 +163,7 @@ ApplicationWindow {
     Component.onCompleted: {
         reloadSnapshot();
         reloadStrings();
+        reloadSetupInfo();
     }
 
     Timer {
@@ -170,6 +209,13 @@ ApplicationWindow {
                 }
             }
             Item { Layout.fillWidth: true }
+            ToolButton {
+                text: "✨"
+                font.pixelSize: 15
+                ToolTip.visible: hovered
+                ToolTip.text: t("setupWizard")
+                onClicked: { window.wizardFirstRun = false; window.showWizard = true; }
+            }
             ToolButton {
                 text: "↻"
                 font.pixelSize: 19
@@ -252,6 +298,8 @@ ApplicationWindow {
                 showRemaining: window.showRemaining
                 onToggleRemaining: window.toggleRemaining()
                 onProviderSelected: function (id) { window.selectedProvider = id; }
+                onAddProviderRequested: { window.wizardFirstRun = false; window.showWizard = true; }
+                onOpenSettingsRequested: { window.selectedProvider = ""; window.view = 3; }
             }
 
             SubscriptionsView {
@@ -276,6 +324,8 @@ ApplicationWindow {
                 settings: window.settings
                 providersData: window.snap.providers || []
                 providerTypes: window.providerTypes
+                setupInfo: window.setupInfo
+                installMessage: window.componentInstallMessage
                 diagnosticsLoader: function () { return controller.diagnostics(); }
                 onSaveSettings: function (obj) {
                     var res = controller.saveSettings(JSON.stringify(obj));
@@ -290,7 +340,43 @@ ApplicationWindow {
                     statusMessage.text = controller.setSecret(id, secret);
                 }
                 onClearSecret: function (id) { controller.clearSecret(id); }
-                onRunDiagnostics: function () { return controller.diagnostics(); }
+                onTestProvider: function (id) {
+                    var res = controller.refreshProvider(id);
+                    statusMessage.text = res.indexOf("rate limited") >= 0 ? res : t("connectionTestStarted");
+                }
+                onUseExistingAuth: function (id) {
+                    var res = controller.useExistingAuth(id);
+                    statusMessage.text = res.indexOf("OK") === 0 ? t("existingAuthUsed") : t("existingAuthFailed");
+                    controller.refreshSetupInfo();
+                }
+                onInstallComponent: function (component) {
+                    window.installingComponent = true;
+                    window.componentInstallMessage = "";
+                    var res = controller.installComponent(component);
+                    if (res.indexOf("ERROR") === 0) {
+                        window.installingComponent = false;
+                        statusMessage.text = res;
+                    }
+                }
+                onLoginProvider: function (type) {
+                    window.cliLoginMessage = t("waitingAuth");
+                    var res = controller.startCliLogin(type);
+                    statusMessage.text = res.indexOf("ERROR") === 0 ? res : t("waitingAuth");
+                }
+                onHermesBrowserLogin: function (id, url) {
+                    window.hermesLoginBusy = true;
+                    window.hermesLoginMessage = t("hermesLoginWaiting");
+                    var res = controller.startHermesLogin(id, url);
+                    if (res.indexOf("ERROR") === 0) {
+                        window.hermesLoginBusy = false;
+                        window.hermesLoginMessage = res;
+                        statusMessage.text = res;
+                    }
+                }
+                onDisconnectProvider: function (id) {
+                    controller.clearSecret(id);
+                    window.saveProviderPatch(id, { enabled: false });
+                }
             }
         }
     }
@@ -318,6 +404,63 @@ ApplicationWindow {
                     window.selectedProvider = "";
                     window.view = 1;
                 }
+            }
+        }
+    }
+    WizardView {
+        anchors.fill: parent
+        z: 100
+        visible: window.showWizard
+        theme: window.theme
+        strings: window.tr
+        settings: window.settings
+        providerTypes: window.providerTypes
+        providersData: window.snap.providers || []
+        setupInfo: window.setupInfo
+        installing: window.installingComponent
+        installMessage: window.componentInstallMessage
+        hermesLoginBusy: window.hermesLoginBusy
+        hermesLoginMessage: window.hermesLoginMessage
+        cliLoginMessage: window.cliLoginMessage
+        firstRun: window.wizardFirstRun
+        onSaveSettings: function (obj) {
+            var res = controller.saveSettings(JSON.stringify(obj));
+            if (res !== "OK" && res !== "")
+                statusMessage.text = res;
+        }
+        onSetSecret: function (id, secret) {
+            statusMessage.text = controller.setSecret(id, secret);
+        }
+        onTestProvider: function (id) { controller.refreshProvider(id); }
+        onUseExistingAuth: function (id) { controller.useExistingAuth(id); }
+        onInstallComponent: function (component) {
+            window.installingComponent = true;
+            window.componentInstallMessage = "";
+            controller.installComponent(component);
+        }
+        onLoginProvider: function (type) {
+            window.cliLoginMessage = t("waitingAuth");
+            var res = controller.startCliLogin(type);
+            if (res.indexOf("ERROR") === 0) window.cliLoginMessage = res;
+        }
+        onHermesBrowserLogin: function (id, url) {
+            window.hermesLoginBusy = true;
+            window.hermesLoginMessage = t("hermesLoginWaiting");
+            var res = controller.startHermesLogin(id, url);
+            if (res.indexOf("ERROR") === 0) {
+                window.hermesLoginBusy = false;
+                window.hermesLoginMessage = res;
+            }
+        }
+        onRefreshSetupInfo: function () { controller.refreshSetupInfo(); }
+        onFinishedSetup: {
+            window.showWizard = false;
+            window.reloadSnapshot();
+        }
+        onCancelled: {
+            window.showWizard = false;
+            if (window.wizardFirstRun) {
+                window.patchSettings(function (s) { s.onboardingComplete = true; });
             }
         }
     }

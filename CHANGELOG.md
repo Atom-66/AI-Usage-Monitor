@@ -2,6 +2,24 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.2.0 — 2026-12-22
+
+### Added
+- First-run setup wizard (auto-opened on fresh install and from the header/empty state): choose services, reuse detected CLI logins, enter only required keys, install missing components, test connections, and fill manual subscription fields. Settings can be reopened with `aium-app --wizard` or the ✨ header button.
+- Unified provider management in Settings: status, authorization method, existing-session reuse, API key storage, component install/retry detection, login, test connection, re-authorization, account switching, disconnect/remove, and detailed diagnostics.
+- Provider setup detection API (`aium-ctl setup-info`, D-Bus `setupInfo`) for OpenCode CLI sessions, Antigravity CLI (`agy`, including Snap paths), local Hermes DB, Codex/Claude Code sessions and API-key environment variables; exposes booleans/sources only, never secret values.
+- Remote Hermes read-only integration: configurable HTTPS server URL (HTTP only for localhost/private LAN), read-only `GET /api/analytics/usage` and `/api/status`, browser sign-in using the official native PKCE flow (`/auth/native/authorize` → loopback callback → `/auth/native/token`), automatic refresh-token rotation, tokens stored only in KWallet/Secret Service. No Hermes address is hardcoded and no databases are exposed or copied.
+- OpenRouter setup guidance: secured API key field, key page link, automatic validation on save/test, scope note, and clear connected/error status.
+- Antigravity CLI manager: finds `agy` outside `PATH`, installs the official CLI on user confirmation (no admin rights), refreshes detection, and starts official `agy login`.
+- Compact icon-only header actions with tooltips; Polish/English UI consistency; single source for status/error messages.
+
+### Changed
+- Main Usage view shows only configured services; unconfigured providers no longer occupy space or show duplicate errors. Technical diagnostics stay in Settings.
+- Provider rows/cards and detail views are more compact; duplicate provider names/source/percent labels were removed; remaining/used values are distinct and toggle-aware.
+- Subscriptions view lists only configured providers and uses clearer plan/currency wording.
+- Plasma 6 applet rebuilt around PlasmaComponents 3 / Kirigami: native pin toggle (`Pin panel`), working Settings action via `Plasmoid.internalAction("configure")`, theme-aware icons/colors, compact header with icon tooltips, configured-only provider list, usage bars with reset countdowns, “Add provider”/setup-wizard entry, and Polish labels for limits/statuses.
+- Package metadata, PKGBUILD and RPM spec bumped to 0.2.0; tests now cover i18n parity and remote Hermes parsing/auth plus setup flow.
+
 ## 0.1.0 — 2026-12-22
 
 Initial functional release.

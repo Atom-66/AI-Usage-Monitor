@@ -97,7 +97,7 @@ int main(int argc, char **argv)
     QStringList args = app.arguments();
     args.removeFirst();
     if (args.isEmpty()) {
-        out() << "Usage: aium-ctl <snapshot|refresh|providers|diagnose|history|export|settings|version> [options]\n";
+        out() << "Usage: aium-ctl <snapshot|refresh|providers|diagnose|history|export|settings|setup-info|version> [options]\n";
         return 0;
     }
     const QString cmd = args.takeFirst();
@@ -161,6 +161,20 @@ int main(int argc, char **argv)
         QString err;
         m.initialize(&err);
         out() << QString::fromUtf8(QJsonDocument(m.providerTypesArray()).toJson(QJsonDocument::Indented)) << "\n";
+        return 0;
+    }
+    if (cmd == "setup-info") {
+        QString json = direct ? QString() : callDaemon("setupInfoJson");
+        if (json.isEmpty()) {
+            Monitor m;
+            QString err;
+            if (!m.initialize(&err)) {
+                out() << "ERROR: " << err << "\n";
+                return 1;
+            }
+            json = QString::fromUtf8(QJsonDocument(m.setupInfo()).toJson(QJsonDocument::Compact));
+        }
+        out() << json << "\n";
         return 0;
     }
     if (cmd == "diagnose") {

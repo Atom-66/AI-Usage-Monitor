@@ -2,6 +2,11 @@
 #include "providers/helpers.h"
 
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QEventLoop>
+#include <QTimer>
 #include <QtTest>
 
 using namespace aium;
@@ -201,6 +206,102 @@ private slots:
         QVERIFY(s.hasCosts);
         QCOMPARE(s.costToday, 0.5);
         QCOMPARE(s.costMonth, 0.5);
+    }
+
+
+    void hermesRemoteAnalyticsParsing()
+    {
+        ProviderSnapshot s;
+        QJsonObject root;
+        QJsonObject totals;
+        totals.insert("total_input", 1500.0);
+        totals.insert("total_output", 250.0);
+        totals.insert("total_cache_read", 100.0);
+        totals.insert("total_reasoning", 20.0);
+        totals.insert("total_api_calls", 12.0);
+        totals.insert("total_sessions", 4.0);
+        root.insert("totals", totals);
+        QJsonObject day;
+        day.insert("day", "2026-12-22");
+        day.insert("input_tokens", 1500);
+        day.insert("output_tokens", 250);
+        day.insert("estimated_cost", 0.0);
+        day.insert("actual_cost", 0.0);
+        day.insert("api_calls", 12);
+        root.insert("daily", QJsonArray{day});
+        QJsonObject model;
+        model.insert("model", "deepseek-v4.1-flash");
+        model.insert("billing_provider", "opencode-go");
+        model.insert("input_tokens", 1500);
+        model.insert("output_tokens", 250);
+        model.insert("api_calls", 12);
+        model.insert("estimated_cost", 0.0);
+        root.insert("by_model", QJsonArray{model});
+        HermesProvider::parseRemoteAnalytics(root, s);
+        QVERIFY(s.hasTokens);
+        QCOMPARE(s.inputTokens, 1500);
+        QCOMPARE(s.outputTokens, 250);
+        QCOMPARE(s.requests, 12);
+        QCOMPARE(s.models.size(), 1);
+        QCOMPARE(s.models[0].model, QString("deepseek-v4.1-flash · opencode-go"));
+        QCOMPARE(s.daily.size(), 1);
+    }
+
+    void hermesRemoteFetchAndBearerAuth()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        QString seenAuth;
+        connect(&server, &QTcpServer::newConnection, this, [&]() {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, this, [&, sock]() {
+                    const QByteArray req = sock->readAll();
+                    const int lineEnd = req.indexOf("\r\n");
+                    const QString line = QString::fromUtf8(req.left(lineEnd));
+                    const QString path = line.split(' ').value(1);
+                    for (const QByteArray &h : req.split('\n'))
+                        if (h.toLower().startsWith("authorization:"))
+                            seenAuth = QString::fromUtf8(h).trimmed();
+                    QByteArray body;
+                    if (path.startsWith("/api/analytics/usage"))
+                        body = R"({"totals":{"total_input":420,"total_output":80,"total_cache_read":0,"total_reasoning":0,"total_api_calls":3,"total_sessions":1},"daily":[],"by_model":[]})";
+                    else if (path.startsWith("/api/status"))
+                        body = R"({"version":"1.0","gateway_running":true,"active_agents":2,"active_sessions":1})";
+                    else
+                        body = "{}";
+                    sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    sock->disconnectFromHost();
+                });
+                connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+        const QString tokenJson = QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"access_token", "test-access"}, {"refresh_token", "test-refresh"},
+            {"expires_at", double(QDateTime::currentSecsSinceEpoch() + 3600)}
+        }).toJson(QJsonDocument::Compact));
+        qputenv("AIUM_TEST_HERMES_TOKEN", tokenJson.toUtf8());
+        ProviderConfig cfg;
+        cfg.id = "hermes"; cfg.type = "hermes"; cfg.name = "Hermes Agent";
+        cfg.useEnvironment = true; cfg.envVar = "AIUM_TEST_HERMES_TOKEN";
+        cfg.options.insert("baseUrl", QString("http://127.0.0.1:%1").arg(server.serverPort()));
+        HermesProvider p(cfg, nullptr);
+        ProviderSnapshot out;
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        p.fetch([&](const ProviderSnapshot &s) { out = s; loop.quit(); });
+        timeout.start(5000);
+        loop.exec();
+        qunsetenv("AIUM_TEST_HERMES_TOKEN");
+        QCOMPARE(out.authStatus, QString("authorized"));
+        QCOMPARE(out.connection, QString("online"));
+        QCOMPARE(out.inputTokens, 420);
+        QCOMPARE(out.outputTokens, 80);
+        QCOMPARE(out.extras.value("activeAgents").toInt(), 2);
+        QCOMPARE(seenAuth, QString("authorization: Bearer test-access"));
+        QVERIFY(out.details.join(" ").contains("Hermes version"));
     }
 
     void geminiExplicitlyUnavailable()

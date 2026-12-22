@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AIUsageMonitor VERSION 0.1.0 LANGUAGES CXX)
+project(AIUsageMonitor VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,7 @@ add_library(aium_core STATIC
     src/core/historystore.cpp
     src/core/notifications.cpp
     src/core/monitor.cpp
+    src/core/detection.cpp
     src/providers/providers.h
     src/providers/helpers.h
     src/providers/opencodego.cpp
@@ -57,6 +58,7 @@ set(AIUM_QML_FILES
     src/app/qml/SubscriptionsView.qml
     src/app/qml/HistoryView.qml
     src/app/qml/SettingsView.qml
+    src/app/qml/WizardView.qml
     src/app/qml/Components.qml
     src/app/qml/helpers.js
 )

@@ -54,7 +54,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.0"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
+            TAG="v$(grep -oP 'project\(AIUsageMonitor VERSION \K[0-9.]+' CMakeLists.txt)"
+          fi
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
             build/*.deb build/*.rpm build/*.tar.gz build/SHA256SUMS \
             --title "AI Usage Monitor $TAG" \

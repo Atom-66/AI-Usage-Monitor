@@ -153,3 +153,12 @@ aium-ctl providers           # provider types and capabilities
 - The Antigravity CLI must be runnable in the user session (`agy usage --json` works).
 - To reset notification deduplication, remove the `notifications` table from the
   history DB or wait for the next reset period; settings are stored in the config file.
+
+
+## First start
+
+On the first launch after installation the setup wizard opens automatically. It detects
+existing CLI logins (OpenCode, Antigravity `agy`, Codex, Claude Code), lets you choose
+services, install missing components with one click, test connections and fill optional
+subscription details. You can reopen it anytime with `aium-app --wizard` or the ✨ button.
+Remote Hermes uses a server URL you enter and browser sign-in (PKCE); tokens stay in KWallet.

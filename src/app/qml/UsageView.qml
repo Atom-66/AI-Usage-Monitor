@@ -13,6 +13,12 @@ Rectangle {
     property bool showRemaining: false
     signal toggleRemaining()
     signal providerSelected(string providerId)
+    signal addProviderRequested()
+    signal openSettingsRequested()
+
+    function shownProviders() {
+        return H.configuredProviders(root.providers);
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -21,35 +27,51 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             color: theme.bg
-            implicitHeight: 44
+            implicitHeight: 46
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 6
                 Label {
-                    text: root.showRemaining ? H.t(root.strings, "showingRemaining") : H.t(root.strings, "showingUsed")
+                    text: root.shownProviders().length > 0
+                          ? (root.showRemaining ? H.t(root.strings, "showingRemaining") : H.t(root.strings, "showingUsed"))
+                          : ""
+                    visible: root.shownProviders().length > 0
                     color: root.theme.muted
-                    font.pixelSize: 12
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
                 }
-                Item { Layout.fillWidth: true }
+                Item { Layout.fillWidth: true; visible: root.shownProviders().length === 0 }
                 Button {
+                    visible: root.shownProviders().length > 0
                     text: root.showRemaining ? H.t(root.strings, "showUsed") : H.t(root.strings, "showRemaining")
                     flat: true
-                    font.pixelSize: 12
+                    font.pixelSize: 11
+                    implicitHeight: 30
                     onClicked: root.toggleRemaining()
+                }
+                Button {
+                    text: "+ " + H.t(root.strings, "addProviderButton")
+                    flat: true
+                    font.pixelSize: 11
+                    implicitHeight: 30
+                    onClicked: root.addProviderRequested()
                 }
             }
         }
 
         ScrollView {
+            id: usageScroll
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             Item {
-                width: root.width
-                height: innerPaddedCol.implicitHeight + 4 + 16
+                width: usageScroll.availableWidth
+                height: innerPaddedCol.implicitHeight + 28
                 ColumnLayout {
                     id: innerPaddedCol
                     anchors.left: parent.left
@@ -57,11 +79,11 @@ Rectangle {
                     anchors.top: parent.top
                     anchors.leftMargin: 12
                     anchors.rightMargin: 12
-                    anchors.topMargin: 4
+                    anchors.topMargin: 2
                     spacing: 10
-    
+
                     Repeater {
-                        model: root.providers
+                        model: root.shownProviders()
                         delegate: ProviderRow {
                             Layout.fillWidth: true
                             theme: root.theme
@@ -72,15 +94,55 @@ Rectangle {
                             onClicked: root.providerSelected(modelData.id)
                         }
                     }
-    
-                    Label {
-                        visible: root.providers.length === 0
+
+                    // Empty state: no unconfigured provider takes space or shows errors.
+                    Rectangle {
+                        visible: root.shownProviders().length === 0
                         Layout.fillWidth: true
-                        Layout.topMargin: 30
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
-                        color: root.theme.muted
-                        text: H.t(root.strings, "noProviders")
+                        Layout.topMargin: 12
+                        color: root.theme.card
+                        border.color: root.theme.border
+                        radius: 10
+                        implicitHeight: emptyCol.implicitHeight + 32
+                        ColumnLayout {
+                            id: emptyCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 16
+                            spacing: 8
+                            Label {
+                                text: H.t(root.strings, "noConfiguredProvidersTitle")
+                                color: root.theme.text
+                                font.pixelSize: 15
+                                font.bold: true
+                                horizontalAlignment: Text.AlignHCenter
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                            }
+                            Label {
+                                text: H.t(root.strings, "noConfiguredProvidersText")
+                                color: root.theme.muted
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                                horizontalAlignment: Text.AlignHCenter
+                                Layout.fillWidth: true
+                            }
+                            RowLayout {
+                                Layout.alignment: Qt.AlignHCenter
+                                spacing: 8
+                                Button {
+                                    text: H.t(root.strings, "configureNow")
+                                    highlighted: true
+                                    onClicked: root.addProviderRequested()
+                                }
+                                Button {
+                                    text: H.t(root.strings, "openSettings")
+                                    flat: true
+                                    onClicked: root.openSettingsRequested()
+                                }
+                            }
+                        }
                     }
                 }
             }

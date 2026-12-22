@@ -1,0 +1,866 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "helpers.js" as H
+
+Rectangle {
+    id: root
+    color: theme.bg
+    property var theme
+    property var strings
+    property var settings: ({})
+    property var providerTypes: ({})
+    property var providersData: []
+    property var setupInfo: ({})
+    property bool installing: false
+    property string installMessage: ""
+    property bool hermesLoginBusy: false
+    property string hermesLoginMessage: ""
+    property string cliLoginMessage: ""
+    property bool firstRun: false
+    property int step: 0
+    property var draft: ({ providers: [] })
+    property var selectedMap: ({})
+    property int selectedCount: {
+        var c = 0, m = root.selectedMap || {};
+        for (var k in m) if (m[k] === true) ++c;
+        return c;
+    }
+    property var subRows: []
+
+    signal saveSettings(var obj)
+    signal setSecret(string providerId, string secret)
+    signal testProvider(string providerId)
+    signal useExistingAuth(string providerId)
+    signal installComponent(string component)
+    signal loginProvider(string providerType)
+    signal hermesBrowserLogin(string providerId, string baseUrl)
+    signal refreshSetupInfo()
+    signal finishedSetup()
+    signal cancelled()
+
+    readonly property var preferredOrder: ["opencode-go", "openrouter", "antigravity", "hermes",
+                                           "github-copilot", "codex", "claude-code",
+                                           "deepseek", "openai", "anthropic", "gemini"]
+
+    function typeKeys() {
+        var out = [];
+        var types = root.providerTypes || {};
+        for (var i = 0; i < preferredOrder.length; ++i)
+            if (types[preferredOrder[i]]) out.push(preferredOrder[i]);
+        for (var k in types)
+            if (out.indexOf(k) < 0) out.push(k);
+        return out;
+    }
+    function metaFor(type) { return (root.providerTypes || {})[type] || ({ name: type }); }
+    function providerForType(type) {
+        var arr = root.draft.providers || [];
+        for (var i = 0; i < arr.length; ++i)
+            if (arr[i].type === type) return arr[i];
+        return null;
+    }
+    function ensureProvider(type) {
+        var p = providerForType(type);
+        if (p) return p;
+        var meta = metaFor(type);
+        var id = type, n = 2;
+        while (true) {
+            var exists = false;
+            for (var i = 0; i < root.draft.providers.length; ++i)
+                if (root.draft.providers[i].id === id) exists = true;
+            if (!exists) break;
+            id = type + "-" + (n++);
+        }
+        var maxOrder = -1;
+        for (var j = 0; j < root.draft.providers.length; ++j)
+            maxOrder = Math.max(maxOrder, Number(root.draft.providers[j].order || 0));
+        p = {
+            id: id, type: type, name: meta.name || type, icon: meta.icon || type,
+            accountLabel: "", secretKey: meta.secretKey || "", enabled: true,
+            useEnvironment: false, envVar: meta.envVar || "", options: {},
+            manualSubscription: {}, hiddenLimits: [], refreshSeconds: 0,
+            notifications: {}, monthlyBudget: 0, budgetCurrency: "USD",
+            lowBalanceThreshold: 0, order: maxOrder + 1
+        };
+        root.draft.providers.push(p);
+        return p;
+    }
+    function detFor(type) {
+        var info = root.setupInfo || {};
+        var p = providerForType(type);
+        var per = p ? (info.providers || {})[p.id] : null;
+        var base = info[type] || ({});
+        var out = {};
+        for (var k in base) out[k] = base[k];
+        if (per) for (var k2 in per) out[k2] = per[k2];
+        return out;
+    }
+    function snapForType(type) {
+        var p = providerForType(type);
+        if (!p) return ({});
+        var arr = root.providersData || [];
+        for (var i = 0; i < arr.length; ++i)
+            if (arr[i].id === p.id) return arr[i];
+        return ({});
+    }
+    function selectedTypes() {
+        var out = [];
+        var keys = typeKeys();
+        for (var i = 0; i < keys.length; ++i)
+            if (root.selectedMap[keys[i]] === true) out.push(keys[i]);
+        return out;
+    }
+    function isDetected(type) {
+        var d = detFor(type);
+        if (type === "opencode-go") return d.existingAuth === true || d.envPresent === true;
+        if (type === "antigravity") return d.cliFound === true;
+        if (type === "hermes") return d.localDbFound === true || d.remoteConfigured === true;
+        if (type === "codex" || type === "claude-code") return d.authFound === true;
+        return d.envPresent === true;
+    }
+    function hintKey(type) {
+        var map = {
+            "opencode-go": "authOpencodeGoHint", "openrouter": "authOpenRouterHint",
+            "antigravity": "authAntigravityHint", "hermes": "authHermesHint",
+            "github-copilot": "authCopilotHint", "codex": "authCodexHint",
+            "claude-code": "authClaudeHint", "deepseek": "authDeepSeekHint",
+            "openai": "authOpenAIHint", "anthropic": "authAnthropicHint",
+            "gemini": "authGeminiHint"
+        };
+        return map[type] || "";
+    }
+    function linkKey(type) {
+        var map = {
+            "opencode-go": "authOpencodeGoLink", "openrouter": "authOpenRouterLink",
+            "github-copilot": "authCopilotLink", "deepseek": "authDeepSeekLink",
+            "openai": "authOpenAILink", "anthropic": "authAnthropicLink"
+        };
+        return map[type] || "";
+    }
+    function linkUrl(type) {
+        var map = {
+            "opencode-go": "https://opencode.ai/auth",
+            "openrouter": "https://openrouter.ai/keys",
+            "github-copilot": "https://github.com/settings/tokens",
+            "deepseek": "https://platform.deepseek.com/api_keys",
+            "openai": "https://platform.openai.com/settings/organization/admin-keys",
+            "anthropic": "https://console.anthropic.com/settings/admin-keys"
+        };
+        return map[type] || "";
+    }
+    function extraHint(type) {
+        if (type === "openrouter") return H.t(root.strings, "authOpenRouterScopes");
+        if (type === "github-copilot") return H.t(root.strings, "authCopilotScopes");
+        if (type === "antigravity") return H.t(root.strings, "authAntigravityInstallNote");
+        if (type === "hermes") return H.t(root.strings, "remoteHermesHint");
+        return "";
+    }
+    function initWizard() {
+        root.draft = JSON.parse(JSON.stringify(root.settings || ({})));
+        if (!root.draft.providers) root.draft.providers = [];
+        var sel = {};
+        var keys = typeKeys();
+        for (var i = 0; i < keys.length; ++i) {
+            var t = keys[i];
+            var p = providerForType(t);
+            if (!p) { sel[t] = false; continue; }
+            var snap = snapForType(t);
+            sel[t] = (H.isConfigured(snap) || root.isDetected(t)) && p.enabled !== false;
+        }
+        root.selectedMap = sel;
+        root.step = 0;
+        root.subRows = [];
+    }
+    function toggleType(type, on) {
+        var m = {};
+        for (var k in root.selectedMap) m[k] = root.selectedMap[k];
+        m[type] = on;
+        root.selectedMap = m;
+        if (on) { var p = ensureProvider(type); if (p) p.enabled = true; }
+    }
+    function buildSubRows() {
+        var rows = [];
+        var types = selectedTypes();
+        for (var i = 0; i < types.length; ++i) {
+            var p = ensureProvider(types[i]);
+            var ms = p.manualSubscription || {};
+            rows.push({
+                type: types[i], providerId: p.id,
+                name: ms.name || (metaFor(types[i]).name || types[i]),
+                price: (ms.price !== undefined && ms.price !== null) ? String(ms.price) : "",
+                currency: ms.currency || "USD",
+                renewal: ms.renewsAt ? String(ms.renewsAt).substring(0, 10) : "",
+                period: ms.billingPeriod === "yearly" ? "yearly" : "monthly"
+            });
+        }
+        root.subRows = rows;
+    }
+    function applySubRows() {
+        var rows = root.subRows || [];
+        for (var i = 0; i < rows.length; ++i) {
+            var r = rows[i];
+            var p = null;
+            for (var j = 0; j < root.draft.providers.length; ++j)
+                if (root.draft.providers[j].id === r.providerId) p = root.draft.providers[j];
+            if (!p) continue;
+            var ms = p.manualSubscription || {};
+            ms.name = r.name;
+            ms.currency = (r.currency || "USD").toUpperCase();
+            ms.billingPeriod = r.period === "yearly" ? "yearly" : "monthly";
+            ms.renewsAt = r.renewal ? (r.renewal.length === 10 ? r.renewal + "T00:00:00Z" : r.renewal) : "";
+            ms.status = "active";
+            ms.enabled = !!(r.name || r.price || r.renewal);
+            if (r.price !== "" && !isNaN(Number(r.price))) ms.price = Number(r.price);
+            else delete ms.price;
+            p.manualSubscription = ms;
+        }
+    }
+    function applySelectionAndSave() {
+        var keys = typeKeys();
+        for (var i = 0; i < keys.length; ++i) {
+            var t = keys[i];
+            var p = providerForType(t);
+            if (p) p.enabled = root.selectedMap[t] === true;
+        }
+        root.applySubRows();
+        root.draft.onboardingComplete = true;
+        root.saveSettings(root.draft);
+    }
+    function connectWithKey(providerId, secret, thenTest) {
+        var p = providerForTypeForId(providerId);
+        if (p) p.enabled = true;
+        root.saveSettings(root.draft);
+        if (secret && secret.length > 0)
+            root.setSecret(providerId, secret);
+        if (thenTest !== false)
+            root.testProvider(providerId);
+    }
+    function providerForTypeForId(providerId) {
+        var arr = root.draft.providers || [];
+        for (var i = 0; i < arr.length; ++i)
+            if (arr[i].id === providerId) return arr[i];
+        return null;
+    }
+    function useExisting(providerId) {
+        var p = providerForTypeForId(providerId);
+        if (p) p.enabled = true;
+        root.saveSettings(root.draft);
+        root.useExistingAuth(providerId);
+    }
+    function testAccount(providerId) {
+        var p = providerForTypeForId(providerId);
+        if (p) p.enabled = true;
+        root.saveSettings(root.draft);
+        root.testProvider(providerId);
+    }
+    function connectHermes(url, token) {
+        var p = providerForType("hermes");
+        if (!p) p = ensureProvider("hermes");
+        if (!p.options) p.options = {};
+        p.options.baseUrl = (url || "").trim();
+        p.enabled = true;
+        root.saveSettings(root.draft);
+        if (token && token.length > 0)
+            root.setSecret(p.id, token);
+        root.testProvider(p.id);
+    }
+    function statusLine(type) {
+        var s = snapForType(type);
+        if (!s || !s.id || !s.updatedAt) return "";
+        return H.shortStatusText(s, root.strings);
+    }
+    function statusColorFor(type) {
+        var s = snapForType(type);
+        return H.statusColor(s && s.id ? s : {}, root.theme);
+    }
+
+    onVisibleChanged: if (visible) initWizard()
+    Component.onCompleted: if (visible) initWizard()
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        Rectangle {
+            Layout.fillWidth: true
+            color: root.theme.card
+            border.color: root.theme.border; border.width: 1
+            implicitHeight: headCol.implicitHeight + 18
+            ColumnLayout {
+                id: headCol
+                anchors.fill: parent; anchors.margins: 12; spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        text: H.t(root.strings, "wizardTitle")
+                        color: root.theme.text; font.bold: true; font.pixelSize: 15
+                        elide: Text.ElideRight; Layout.fillWidth: true
+                    }
+                    Button {
+                        text: "✕"; flat: true; implicitWidth: 30; implicitHeight: 28
+                        onClicked: root.cancelled()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 4
+                    Repeater {
+                        model: [["wizardStepProviders", 0], ["wizardStepConfigure", 1],
+                                ["wizardStepSubscriptions", 2], ["wizardStepFinish", 3]]
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 22; radius: 5
+                            color: root.step === modelData[1] ? root.theme.accent : root.theme.cardAlt
+                            Label {
+                                anchors.centerIn: parent
+                                text: H.t(root.strings, modelData[0])
+                                color: root.step === modelData[1] ? "#ffffff" : root.theme.muted
+                                font.pixelSize: 9; font.bold: root.step === modelData[1]
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        ScrollView {
+            id: wizardScroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            Item {
+                width: wizardScroll.availableWidth - 24
+                height: wizardCol.implicitHeight + 36
+                ColumnLayout {
+                    id: wizardCol
+                    x: 12; y: 10
+                    width: parent.width
+                    spacing: 10
+
+                    // Step 0: choose services
+                    Label {
+                        visible: root.step === 0
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                        text: H.t(root.strings, "wizardWelcomeText")
+                        color: root.theme.text; font.pixelSize: 11
+                    }
+                    Label {
+                        visible: root.step === 0
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                        text: H.t(root.strings, "wizardSelectProvidersHint")
+                        color: root.theme.muted; font.pixelSize: 10
+                    }
+                    Repeater {
+                        model: root.step === 0 ? root.typeKeys() : []
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            color: root.theme.card; radius: 8; border.color: root.theme.border
+                            implicitHeight: svcRow.implicitHeight + 14
+                            RowLayout {
+                                id: svcRow
+                                anchors.fill: parent; anchors.margins: 7; spacing: 8
+                                Rectangle {
+                                    width: 28; height: 28; radius: 7
+                                    color: H.providerColor(modelData, root.theme)
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: (root.metaFor(modelData).name || modelData).substring(0, 1).toUpperCase()
+                                        color: "#ffffff"; font.bold: true
+                                    }
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 1
+                                    Label {
+                                        text: root.metaFor(modelData).name || modelData
+                                        color: root.theme.text; font.bold: true; font.pixelSize: 12
+                                        elide: Text.ElideRight; Layout.fillWidth: true
+                                    }
+                                    Label {
+                                        text: H.t(root.strings, root.hintKey(modelData))
+                                        color: root.theme.muted; font.pixelSize: 9
+                                        wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                    }
+                                    Label {
+                                        visible: root.isDetected(modelData)
+                                        text: modelData === "opencode-go" ? H.t(root.strings, "existingAuthDetected")
+                                              : modelData === "antigravity" ? H.t(root.strings, "authAntigravityExisting")
+                                              : modelData === "hermes" ? H.t(root.strings, "authHermesLocalFound")
+                                              : modelData === "codex" ? H.t(root.strings, "authCodexExisting")
+                                              : modelData === "claude-code" ? H.t(root.strings, "authClaudeExisting")
+                                              : H.t(root.strings, "wizardDetected")
+                                        color: root.theme.accent; font.pixelSize: 9; font.bold: true
+                                        wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                    }
+                                }
+                                CheckBox {
+                                    checked: root.selectedMap[modelData] === true
+                                    onToggled: root.toggleType(modelData, checked)
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        visible: root.step === 0 && root.selectedCount === 0
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                        text: H.t(root.strings, "wizardSelectAtLeast")
+                        color: root.theme.muted; font.pixelSize: 10
+                    }
+
+                    // Step 1: accounts
+                    Repeater {
+                        model: root.step === 1 ? root.selectedTypes() : []
+                        delegate: Rectangle {
+                            id: accountCard
+                            Layout.fillWidth: true
+                            color: root.theme.card; radius: 8; border.color: root.theme.border
+                            implicitHeight: accCol.implicitHeight + 16
+                            property string ptype: modelData
+                            property var prov: root.ensureProvider(modelData)
+                            property var det: root.detFor(modelData)
+                            property string provId: prov ? prov.id : modelData
+
+                            ColumnLayout {
+                                id: accCol
+                                anchors.fill: parent; anchors.margins: 8; spacing: 5
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 6
+                                    Rectangle {
+                                        width: 24; height: 24; radius: 6
+                                        color: H.providerColor(accountCard.ptype, root.theme)
+                                        Label {
+                                            anchors.centerIn: parent
+                                            text: (root.metaFor(accountCard.ptype).name || accountCard.ptype).substring(0, 1).toUpperCase()
+                                            color: "#ffffff"; font.bold: true; font.pixelSize: 11
+                                        }
+                                    }
+                                    Label {
+                                        text: root.metaFor(accountCard.ptype).name || accountCard.ptype
+                                        color: root.theme.text; font.bold: true; font.pixelSize: 12
+                                        Layout.fillWidth: true; elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        text: root.statusLine(accountCard.ptype)
+                                        visible: text.length > 0
+                                        color: root.statusColorFor(accountCard.ptype)
+                                        font.pixelSize: 10; font.bold: true
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    text: H.t(root.strings, root.hintKey(accountCard.ptype))
+                                    color: root.theme.muted; font.pixelSize: 10
+                                }
+                                Label {
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    visible: root.extraHint(accountCard.ptype).length > 0
+                                    text: root.extraHint(accountCard.ptype)
+                                    color: root.theme.muted; font.pixelSize: 9
+                                }
+
+                                // Antigravity CLI detection / install / login
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 5
+                                    visible: accountCard.ptype === "antigravity"
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        text: accountCard.det.cliFound === true
+                                              ? H.t(root.strings, "authAntigravityExisting")
+                                              : H.t(root.strings, "componentMissingHint")
+                                        color: accountCard.det.cliFound === true ? root.theme.accent : root.theme.orange
+                                        font.pixelSize: 10; font.bold: true
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Button {
+                                            visible: accountCard.det.cliFound !== true
+                                            text: root.installing ? H.t(root.strings, "wizardInstalling") : H.t(root.strings, "wizardInstallComponent")
+                                            enabled: !root.installing
+                                            onClicked: root.installComponent("antigravity-cli")
+                                        }
+                                        Button {
+                                            visible: accountCard.det.cliFound === true
+                                            text: H.t(root.strings, "wizardRunLogin")
+                                            onClicked: root.loginProvider("antigravity")
+                                        }
+                                        Button {
+                                            visible: accountCard.det.cliFound === true
+                                            text: H.t(root.strings, "testConnection")
+                                            onClicked: root.testAccount(accountCard.provId)
+                                        }
+                                        Button {
+                                            text: H.t(root.strings, "wizardRetryDetection")
+                                            flat: true
+                                            onClicked: root.refreshSetupInfo()
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        visible: root.cliLoginMessage.length > 0
+                                        text: root.cliLoginMessage
+                                        color: root.theme.muted; font.pixelSize: 9
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        visible: root.installMessage.length > 0
+                                        text: root.installMessage
+                                        color: root.theme.muted; font.pixelSize: 9
+                                    }
+                                }
+
+                                // OpenCode Go existing auth
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 5
+                                    visible: accountCard.ptype === "opencode-go" && accountCard.det.existingAuth === true
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        text: H.t(root.strings, "wizardUseExistingHint")
+                                        color: root.theme.accent; font.pixelSize: 10
+                                    }
+                                    RowLayout {
+                                        spacing: 6
+                                        Button {
+                                            text: H.t(root.strings, "wizardUseExisting")
+                                            highlighted: true
+                                            onClicked: root.useExisting(accountCard.provId)
+                                        }
+                                        Button {
+                                            text: H.t(root.strings, "testConnection")
+                                            flat: true
+                                            onClicked: root.testAccount(accountCard.provId)
+                                        }
+                                    }
+                                }
+
+                                // Hermes local / remote
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 5
+                                    visible: accountCard.ptype === "hermes"
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        text: accountCard.det.localDbFound === true
+                                              ? H.t(root.strings, "authHermesLocalFound")
+                                              : H.t(root.strings, "authHermesLocalMissing")
+                                        color: accountCard.det.localDbFound === true ? root.theme.accent : root.theme.muted
+                                        font.pixelSize: 10
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        text: H.t(root.strings, "wizardServerUrl")
+                                        color: root.theme.muted; font.pixelSize: 10
+                                    }
+                                    TextField {
+                                        id: hermesUrlField
+                                        Layout.fillWidth: true
+                                        placeholderText: H.t(root.strings, "wizardServerUrlHint")
+                                        text: (accountCard.prov.options && accountCard.prov.options.baseUrl)
+                                              ? accountCard.prov.options.baseUrl : ""
+                                    }
+                                    TextField {
+                                        id: hermesTokenField
+                                        Layout.fillWidth: true
+                                        echoMode: TextInput.Password
+                                        placeholderText: H.t(root.strings, "wizardTokenHint")
+                                    }
+                                    RowLayout {
+                                        spacing: 6
+                                        Button {
+                                            text: root.hermesLoginBusy ? H.t(root.strings, "hermesLoginWaiting") : H.t(root.strings, "hermesBrowserLogin")
+                                            highlighted: true
+                                            enabled: !root.hermesLoginBusy
+                                            onClicked: root.hermesBrowserLogin(accountCard.provId, hermesUrlField.text)
+                                        }
+                                        Button {
+                                            text: H.t(root.strings, "testConnection")
+                                            flat: true
+                                            onClicked: root.testAccount(accountCard.provId)
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        visible: root.hermesLoginMessage.length > 0
+                                        text: root.hermesLoginMessage
+                                        color: root.theme.muted; font.pixelSize: 9
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        text: H.t(root.strings, "hermesBrowserLoginHint")
+                                        color: root.theme.muted; font.pixelSize: 9
+                                    }
+                                    RowLayout {
+                                        spacing: 6
+                                        Button {
+                                            text: H.t(root.strings, "wizardSaveAndTest")
+                                            highlighted: false
+                                            onClicked: root.connectHermes(hermesUrlField.text, hermesTokenField.text)
+                                        }
+                                    }
+                                }
+
+                                // Existing CLI sessions for Codex / Claude
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 5
+                                    visible: accountCard.ptype === "codex" || accountCard.ptype === "claude-code"
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                        text: accountCard.det.authFound === true
+                                              ? H.t(root.strings, accountCard.ptype === "codex" ? "authCodexExisting" : "authClaudeExisting")
+                                              : H.t(root.strings, accountCard.ptype === "codex" ? "authCodexHint" : "authClaudeHint")
+                                        color: accountCard.det.authFound === true ? root.theme.accent : root.theme.muted
+                                        font.pixelSize: 10
+                                    }
+                                    RowLayout {
+                                        spacing: 6
+                                        Button {
+                                            visible: accountCard.ptype === "codex"
+                                            text: H.t(root.strings, "wizardRunLogin")
+                                            onClicked: root.loginProvider("codex")
+                                        }
+                                        Button {
+                                            text: H.t(root.strings, "testConnection")
+                                            highlighted: accountCard.det.authFound === true
+                                            onClicked: root.testAccount(accountCard.provId)
+                                        }
+                                        Button {
+                                            text: H.t(root.strings, "wizardRetryDetection")
+                                            flat: true
+                                            onClicked: root.refreshSetupInfo()
+                                        }
+                                    }
+                                }
+
+                                // API key providers
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 5
+                                    visible: ["openrouter", "github-copilot", "deepseek", "openai", "anthropic"].indexOf(accountCard.ptype) >= 0
+                                    TextField {
+                                        id: apiKeyField
+                                        Layout.fillWidth: true
+                                        echoMode: TextInput.Password
+                                        placeholderText: H.t(root.strings, "wizardApiKey")
+                                    }
+                                    RowLayout {
+                                        spacing: 6
+                                        Button {
+                                            text: H.t(root.strings, "wizardSaveAndTest")
+                                            highlighted: true
+                                            onClicked: root.connectWithKey(accountCard.provId, apiKeyField.text, true)
+                                        }
+                                        Button {
+                                            text: H.t(root.strings, "testConnection")
+                                            flat: true
+                                            onClicked: root.testAccount(accountCard.provId)
+                                        }
+                                        Button {
+                                            visible: root.linkKey(accountCard.ptype).length > 0
+                                            text: H.t(root.strings, "openKeyPage") + " ↗"
+                                            flat: true
+                                            font.pixelSize: 10
+                                            onClicked: Qt.openUrlExternally(root.linkUrl(accountCard.ptype))
+                                        }
+                                    }
+                                }
+
+                                // OpenCode Go key input (also when existing auth exists)
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 5
+                                    visible: accountCard.ptype === "opencode-go"
+                                    TextField {
+                                        id: opencodeKeyField
+                                        Layout.fillWidth: true
+                                        echoMode: TextInput.Password
+                                        placeholderText: H.t(root.strings, "wizardApiKey")
+                                    }
+                                    RowLayout {
+                                        spacing: 6
+                                        Button {
+                                            text: H.t(root.strings, "wizardSaveAndTest")
+                                            highlighted: accountCard.det.existingAuth !== true
+                                            onClicked: root.connectWithKey(accountCard.provId, opencodeKeyField.text, true)
+                                        }
+                                        Button {
+                                            text: H.t(root.strings, "testConnection")
+                                            flat: true
+                                            onClicked: root.testAccount(accountCard.provId)
+                                        }
+                                        Button {
+                                            text: H.t(root.strings, "authOpencodeGoLink") + " ↗"
+                                            flat: true
+                                            font.pixelSize: 10
+                                            onClicked: Qt.openUrlExternally(root.linkUrl(accountCard.ptype))
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    visible: accountCard.ptype === "gemini"
+                                    text: H.t(root.strings, "unavailable") + " — " + H.t(root.strings, "authGeminiHint")
+                                    color: root.theme.muted; font.pixelSize: 10
+                                }
+                            }
+                        }
+                    }
+
+                    // Step 2: subscriptions
+                    Label {
+                        visible: root.step === 2
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                        text: H.t(root.strings, "wizardSubscriptionHint")
+                        color: root.theme.muted; font.pixelSize: 10
+                    }
+                    Repeater {
+                        model: root.step === 2 ? root.subRows : []
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            color: root.theme.card; radius: 8; border.color: root.theme.border
+                            implicitHeight: subCol.implicitHeight + 14
+                            ColumnLayout {
+                                id: subCol
+                                anchors.fill: parent; anchors.margins: 7; spacing: 4
+                                Label { text: root.metaFor(modelData.type).name || modelData.type; color: root.theme.text; font.bold: true; font.pixelSize: 12 }
+                                GridLayout {
+                                    columns: 2; columnSpacing: 8; rowSpacing: 4; Layout.fillWidth: true
+                                    Label { text: H.t(root.strings, "subscriptionName"); color: root.theme.muted; font.pixelSize: 10 }
+                                    TextField { Layout.fillWidth: true; text: modelData.name; onTextEdited: modelData.name = text }
+                                    Label { text: H.t(root.strings, "subscriptionPrice"); color: root.theme.muted; font.pixelSize: 10 }
+                                    TextField { Layout.fillWidth: true; text: modelData.price; placeholderText: H.t(root.strings, "wizardOptional"); onTextEdited: modelData.price = text }
+                                    Label { text: H.t(root.strings, "currency"); color: root.theme.muted; font.pixelSize: 10 }
+                                    TextField { Layout.fillWidth: true; text: modelData.currency; onTextEdited: modelData.currency = text }
+                                    Label { text: H.t(root.strings, "subscriptionRenewal"); color: root.theme.muted; font.pixelSize: 10 }
+                                    TextField { Layout.fillWidth: true; text: modelData.renewal; placeholderText: "YYYY-MM-DD"; onTextEdited: modelData.renewal = text }
+                                    Label { text: H.t(root.strings, "subscriptionPeriod"); color: root.theme.muted; font.pixelSize: 10 }
+                                    ComboBox {
+                                        Layout.fillWidth: true
+                                        model: [H.t(root.strings, "monthly"), H.t(root.strings, "yearly")]
+                                        currentIndex: modelData.period === "yearly" ? 1 : 0
+                                        onActivated: modelData.period = currentIndex === 1 ? "yearly" : "monthly"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        visible: root.step === 2 && root.subRows.length === 0
+                        Layout.fillWidth: true
+                        text: H.t(root.strings, "wizardSelectAtLeast")
+                        color: root.theme.muted; font.pixelSize: 10
+                    }
+
+                    // Step 3: summary
+                    Repeater {
+                        model: root.step === 3 ? root.selectedTypes() : []
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            color: root.theme.card; radius: 8; border.color: root.theme.border
+                            implicitHeight: sumRow.implicitHeight + 14
+                            RowLayout {
+                                id: sumRow
+                                anchors.fill: parent; anchors.margins: 7; spacing: 8
+                                Label {
+                                    Layout.fillWidth: true; elide: Text.ElideRight
+                                    text: root.metaFor(modelData).name || modelData
+                                    color: root.theme.text; font.bold: true; font.pixelSize: 11
+                                }
+                                Label {
+                                    text: {
+                                        var s = root.snapForType(modelData);
+                                        if (!s || !s.id || !s.updatedAt) return H.t(root.strings, "wizardSummaryUnknown");
+                                        if (H.shortStatusKey(s) === "statusOk") return H.t(root.strings, "wizardSummaryConfigured");
+                                        return H.shortStatusText(s, root.strings);
+                                    }
+                                    color: root.statusColorFor(modelData)
+                                    font.pixelSize: 10; font.bold: true
+                                }
+                                Button {
+                                    text: H.t(root.strings, "testConnection")
+                                    flat: true; font.pixelSize: 10
+                                    onClicked: {
+                                        var p = root.ensureProvider(modelData);
+                                        if (p) root.testProvider(p.id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Button {
+                        visible: root.step === 3
+                        text: H.t(root.strings, "wizardTestAll")
+                        flat: true
+                        onClicked: {
+                            var types = root.selectedTypes();
+                            for (var i = 0; i < types.length; ++i) {
+                                var p = root.ensureProvider(types[i]);
+                                if (p) root.testProvider(p.id);
+                            }
+                        }
+                    }
+                    Label {
+                        visible: root.step === 3
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                        text: H.t(root.strings, "wizardDoneText")
+                        color: root.theme.muted; font.pixelSize: 10
+                    }
+                }
+            }
+        }
+
+        // Footer navigation
+        Rectangle {
+            Layout.fillWidth: true
+            color: root.theme.card
+            border.color: root.theme.border; border.width: 1
+            implicitHeight: navRow.implicitHeight + 16
+            RowLayout {
+                id: navRow
+                anchors.fill: parent; anchors.margins: 8; spacing: 6
+                Button {
+                    visible: root.step > 0
+                    text: "‹ " + H.t(root.strings, "wizardBack")
+                    flat: true
+                    onClicked: root.step = Math.max(0, root.step - 1)
+                }
+                Item { Layout.fillWidth: true }
+                Button {
+                    visible: root.step < 3
+                    text: H.t(root.strings, "wizardSkip")
+                    flat: true
+                    font.pixelSize: 10
+                    onClicked: {
+                        root.draft.onboardingComplete = true;
+                        root.saveSettings(root.draft);
+                        root.finishedSetup();
+                    }
+                }
+                Button {
+                    visible: root.step < 3
+                    text: H.t(root.strings, "wizardNext") + " ›"
+                    highlighted: true
+                    enabled: root.step !== 0 || root.selectedCount > 0
+                    onClicked: {
+                        if (root.step === 0) {
+                            var types = root.selectedTypes();
+                            for (var i = 0; i < types.length; ++i) root.ensureProvider(types[i]);
+                        } else if (root.step === 1) {
+                            root.buildSubRows();
+                        } else if (root.step === 2) {
+                            root.applySubRows();
+                        }
+                        root.step += 1;
+                    }
+                }
+                Button {
+                    visible: root.step === 3
+                    text: H.t(root.strings, "wizardFinish")
+                    highlighted: true
+                    onClicked: {
+                        root.applySelectionAndSave();
+                        root.finishedSetup();
+                    }
+                }
+            }
+        }
+    }
+}

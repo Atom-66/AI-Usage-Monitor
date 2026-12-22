@@ -1,5 +1,6 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "core/detection.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -9,6 +10,16 @@
 #include <QTimer>
 
 namespace aium {
+
+AntigravityProvider::~AntigravityProvider()
+{
+    for (QProcess *p : findChildren<QProcess *>()) {
+        if (p->state() != QProcess::NotRunning) {
+            p->kill();
+            p->waitForFinished(300);
+        }
+    }
+}
 
 Capability AntigravityProvider::declaredCapabilities() const
 {
@@ -132,22 +143,18 @@ void AntigravityProvider::fetch(Done done)
 {
     ProviderSnapshot snap = baseSnapshot();
     snap.source = "Antigravity CLI (agy usage)";
-    QString cli = optionString("cliPath");
+    const QString cli = Detection::findAntigravityCli(optionString("cliPath"));
     if (cli.isEmpty()) {
-        const QString found = QStandardPaths::findExecutable("agy");
-        cli = found.isEmpty() ? QDir::homePath() + "/.local/bin/agy" : found;
-    } else {
-        cli = expandPath(cli);
-    }
-    if (!QFileInfo::exists(cli) && QStandardPaths::findExecutable(cli).isEmpty()) {
         snap.authStatus = "missing_key";
         snap.connection = "not_configured";
         snap.error = "Antigravity CLI (agy) not found";
         snap.confidence = "unavailable";
-        markUnavailable(snap, "usage", QStringLiteral("Antigravity CLI 'agy' is not installed"));
+        snap.extras.insert("missingComponent", "antigravity-cli");
+        markUnavailable(snap, "usage", QStringLiteral("Required component not installed: Antigravity CLI (agy)"));
         done(snap);
         return;
     }
+    snap.extras.insert("cliPath", cli);
     auto proc = new QProcess(this);
     auto timer = new QTimer(proc);
     timer->setSingleShot(true);

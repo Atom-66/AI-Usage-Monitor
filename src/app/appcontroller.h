@@ -1,12 +1,16 @@
 #pragma once
 
 #include "core/monitor.h"
+#include "core/httpclient.h"
 
 #include <QMenu>
 #include <QObject>
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <memory>
+
+class QProcess;
+class QTcpServer;
 
 namespace aium {
 
@@ -17,15 +21,18 @@ class AppController : public QObject {
     Q_PROPERTY(QString providerTypesJson READ providerTypesJson NOTIFY snapshotChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeChanged)
     Q_PROPERTY(bool daemonConnected READ daemonConnected NOTIFY connectionChanged)
+    Q_PROPERTY(QString setupInfoJson READ setupInfoJson NOTIFY setupInfoChanged)
     Q_PROPERTY(QString startupView READ startupView CONSTANT)
     Q_PROPERTY(QString startupProvider READ startupProvider CONSTANT)
     Q_PROPERTY(bool startMinimized READ startMinimized CONSTANT)
+    Q_PROPERTY(bool startupWizard READ startupWizard CONSTANT)
 
 public:
     explicit AppController(QObject *parent = nullptr);
     ~AppController() override;
 
     QString snapshotJson() const { return m_snapshotJson; }
+    QString setupInfoJson() const { return m_setupInfoJson; }
     QString stringsJson() const { return m_stringsJson; }
     QString providerTypesJson() const;
     bool darkMode() const;
@@ -33,6 +40,7 @@ public:
     QString startupView() const;
     QString startupProvider() const;
     bool startMinimized() const;
+    bool startupWizard() const;
 
     Q_INVOKABLE void reload();
     Q_INVOKABLE void refreshAll();
@@ -40,6 +48,11 @@ public:
     Q_INVOKABLE QString saveSettings(const QString &settingsJson);
     Q_INVOKABLE QString addProvider(const QString &type);
     Q_INVOKABLE QString removeProvider(const QString &id);
+    Q_INVOKABLE void refreshSetupInfo();
+    Q_INVOKABLE QString useExistingAuth(const QString &providerId);
+    Q_INVOKABLE QString installComponent(const QString &component);
+    Q_INVOKABLE QString startCliLogin(const QString &providerType);
+    Q_INVOKABLE QString startHermesLogin(const QString &providerId, const QString &baseUrl);
     Q_INVOKABLE QString setSecret(const QString &providerId, const QString &secret);
     Q_INVOKABLE QString clearSecret(const QString &providerId);
     Q_INVOKABLE QString history(int days);
@@ -54,6 +67,9 @@ signals:
     void themeChanged();
     void connectionChanged();
     void showWindowRequested();
+    void setupInfoChanged();
+    void componentInstallFinished(bool success, const QString &message);
+    void hermesLoginFinished(bool success, const QString &message);
 
 private slots:
     void onSnapshotChanged();
@@ -66,9 +82,15 @@ private:
     void loadStrings(const QString &language);
     void syncAutostart(bool enabled);
     void updateTray();
+    bool setProviderBaseUrl(const QString &providerId, const QString &baseUrl);
+    void cleanupHermesLogin();
+    void failHermesLogin(const QString &message);
+    void handleHermesCallback(const QByteArray &requestData);
+    void exchangeHermesCode(const QString &code);
     QString currentSettingsLanguage() const;
 
     QString m_snapshotJson;
+    QString m_setupInfoJson;
     QString m_stringsJson;
     QString m_language = "en";
     bool m_daemonConnected = false;
@@ -76,6 +98,14 @@ private:
     bool m_stringsLoaded = false;
     std::unique_ptr<Monitor> m_local;
     QSystemTrayIcon *m_tray = nullptr;
+    QProcess *m_installProcess = nullptr;
+    QTcpServer *m_oauthServer = nullptr;
+    QTimer *m_oauthTimer = nullptr;
+    HttpClient m_oauthHttp;
+    QString m_oauthBaseUrl;
+    QString m_oauthProviderId;
+    QString m_oauthVerifier;
+    QString m_oauthState;
     QMenu *m_menu = nullptr;
 };
 
