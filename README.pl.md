@@ -99,12 +99,13 @@ Pakiety: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ` lub
 ### Szybka instalacja na Garuda Linux / Arch Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh -o /tmp/aium-install.sh
-bash /tmp/aium-install.sh
+curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash
 ```
 
-Deinstalacja: `bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall`
-(dodaj `--purge`, aby usunąć też konfigurację, historię i cache).
+Deinstalacja tą samą komendą z `--uninstall`, np.
+`curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall`
+(dodaj `--purge`, aby usunąć też konfigurację, historię i cache). Kopia skryptu jest
+też zapisywana w `/usr/share/ai-usage-monitor/install-garuda.sh`.
 Instrukcja instalacji: [docs/INSTALL.pl.md](docs/INSTALL.pl.md).
 
 ## Znane ograniczenia 0.1.0

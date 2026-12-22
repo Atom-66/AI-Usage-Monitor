@@ -111,12 +111,13 @@ Packages: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ`, or
 ### Quick install on Garuda Linux / Arch Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh -o /tmp/aium-install.sh
-bash /tmp/aium-install.sh
+curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash
 ```
 
-Uninstall later with `bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall`
-(add `--purge` to also delete config, history and cache).
+Uninstall with the same one-liner plus `--uninstall`, e.g.
+`curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall`
+(add `--purge` to also delete config, history and cache). A copy is also saved at
+`/usr/share/ai-usage-monitor/install-garuda.sh`.
 See [docs/INSTALL.md](docs/INSTALL.md) for enabling the Plasma applet, daemon and
 autostart.
 

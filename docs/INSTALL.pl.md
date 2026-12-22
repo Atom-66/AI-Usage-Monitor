@@ -8,20 +8,21 @@ Wydania zawierają:
 - `ai-usage-monitor-<wersja>.*.rpm` — Fedora / openSUSE / RHEL
 - `ai-usage-monitor-<wersja>-Linux.tar.gz` — uniwersalne archiwum binarne
 
-Arch Linux / Garuda Linux: użyj instalatora `install-garuda.sh` (doinstalowuje zależności przez pacman, buduje, uruchamia testy, instaluje do `/usr`, włącza usługę użytkownika i zapisuje manifest do późniejszej deinstalacji):
+Arch Linux / Garuda Linux: jedna komenda, bez ręcznego pobierania i klonowania (skrypt doinstalowuje zależności przez pacman, pobiera źródła do katalogu tymczasowego, buduje, uruchamia testy, instaluje do `/usr`, włącza usługę użytkownika i zapisuje manifest do deinstalacji):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh -o /tmp/aium-install.sh
-bash /tmp/aium-install.sh
+curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash
 ```
 
 Deinstalacja (domyślnie zachowuje konfigurację i historię):
 
 ```bash
-bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall
+curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall
 # lub usuń też konfigurację, historię i cache:
-bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall --purge
+curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall --purge
 ```
+
+Instalator zapisuje też kopię w `/usr/share/ai-usage-monitor/install-garuda.sh`, więc działa również `bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall`.
 
 Alternatywnie pakiet Arch: `cp packaging/arch/PKGBUILD . && makepkg -si` (po `sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg`). Fedora:
 `packaging/fedora/ai-usage-monitor.spec` (`rpmbuild -ba` lub `fedpkg`). Metadane pakietu

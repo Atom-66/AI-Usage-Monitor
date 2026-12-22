@@ -8,6 +8,7 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/Atom-66/AI-Usage-Monitor.git"
+SCRIPT_URL="https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh"
 PREFIX="${AIUM_PREFIX:-/usr}"
 MANIFEST_DIR="${AIUM_MANIFEST_DIR:-/var/lib/ai-usage-monitor}"
 MANIFEST="$MANIFEST_DIR/files.txt"
@@ -31,6 +32,11 @@ Options:
   -y, --yes       Do not ask for confirmation.
   -h, --help      Show this help.
 
+Quick one-line usage (no manual download or clone needed):
+  curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall
+  curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall --purge
+
 What install does:
   1. Installs missing build/runtime packages with pacman:
      base-devel cmake ninja qt6-base qt6-declarative qt6-svg
@@ -40,8 +46,8 @@ What install does:
      /var/lib/ai-usage-monitor/files.txt.
   4. Enables the user service ai-usage-monitor-daemon.service.
 
-If you downloaded this script to a file, it is also copied to
-/usr/share/ai-usage-monitor/install-garuda.sh so you can later run:
+The script saves a copy to /usr/share/ai-usage-monitor/install-garuda.sh so you
+can also uninstall later with:
   bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall
 EOF
 }
@@ -72,7 +78,8 @@ remove_dir() {
 }
 
 confirm() {
-  if [[ "$ASSUME_YES" -eq 1 ]]; then
+  # When piped (`curl ... | bash`) stdin is the script itself, so never read it.
+  if [[ "$ASSUME_YES" -eq 1 || ! -t 0 ]]; then
     return 0
   fi
   local answer
@@ -134,7 +141,7 @@ prepare_source() {
   local script_dir self_dir
   self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/aium-install.XXXXXX")"
-  if [[ -n "$self_dir" && -f "$self_dir/CMakeLists.txt" ]]; then
+  if [[ -n "$self_dir" && -f "$self_dir/CMakeLists.txt" ]] && grep -q "project(AIUsageMonitor" "$self_dir/CMakeLists.txt" 2>/dev/null; then
     SRC="$self_dir"
     log "Using local source tree: $SRC"
   else
@@ -172,9 +179,18 @@ do_install() {
 
   $SUDO install -d "$MANIFEST_DIR"
   $SUDO install -d "$(dirname "$PROGRAM_COPY")"
-  if [[ -f "${BASH_SOURCE[0]}" ]]; then
+  if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     $SUDO install -m755 "${BASH_SOURCE[0]}" "$PROGRAM_COPY"
     printf '%s\n' "$PROGRAM_COPY" >> "$BUILD/install_manifest.txt"
+  elif command -v curl >/dev/null 2>&1; then
+    if curl -fsSL "$SCRIPT_URL" | $SUDO tee "$PROGRAM_COPY" >/dev/null; then
+      $SUDO chmod 755 "$PROGRAM_COPY"
+      printf '%s\n' "$PROGRAM_COPY" >> "$BUILD/install_manifest.txt"
+    else
+      warn "Could not save the uninstall helper; uninstall later with the same curl command and --uninstall"
+    fi
+  else
+    warn "curl not found; uninstall helper not saved (use the curl one-liner with --uninstall later)"
   fi
   $SUDO cp "$BUILD/install_manifest.txt" "$MANIFEST"
   log "Saved file manifest: $MANIFEST"
