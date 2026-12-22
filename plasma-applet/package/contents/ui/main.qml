@@ -3,7 +3,6 @@ import QtQuick.Layouts
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
 import org.kde.plasma.components as PlasmaComponents3
-import org.kde.plasma.extras as PlasmaExtras
 import org.kde.plasma.plasma5support as P5Support
 import org.kde.kirigami as Kirigami
 
@@ -135,11 +134,11 @@ PlasmoidItem {
             id: compactRow
             anchors.centerIn: parent
             spacing: 4
-            PlasmaCore.IconItem {
+            Kirigami.Icon {
                 source: "ai-usage-monitor-symbolic"
                 Layout.preferredWidth: 22
                 Layout.preferredHeight: 22
-                active: compact.containsMouse
+                opacity: compact.containsMouse ? 1.0 : 0.85
             }
             PlasmaComponents3.Label {
                 visible: Plasmoid.configuration.showPercentInPanel && root.panelLimit() !== null
@@ -175,7 +174,7 @@ PlasmoidItem {
                 Layout.rightMargin: 6
                 Layout.topMargin: 6
                 spacing: 6
-                PlasmaCore.IconItem {
+                Kirigami.Icon {
                     source: "ai-usage-monitor-symbolic"
                     Layout.preferredWidth: 22
                     Layout.preferredHeight: 22
@@ -226,16 +225,19 @@ PlasmoidItem {
                 color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.12)
             }
 
-            PlasmaExtras.ScrollArea {
+            PlasmaComponents3.ScrollView {
+                id: scrollArea
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.leftMargin: 8
                 Layout.rightMargin: 8
                 Layout.bottomMargin: 8
+                contentWidth: availableWidth
+                contentHeight: listCol.implicitHeight
 
                 ColumnLayout {
                     id: listCol
-                    width: full.width - 22
+                    width: scrollArea.availableWidth
                     spacing: 8
 
                     PlasmaComponents3.Label {

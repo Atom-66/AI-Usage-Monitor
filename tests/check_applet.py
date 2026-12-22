@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Static regression checks for the Plasma 6 applet package.
+
+The headless CI host has no Plasma runtime, so these checks guard against
+Plasma 5-only QML types and metadata that would fail when plasmashell loads
+the applet.
+"""
+import json
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+root = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
+pkg = root / "plasma-applet" / "package"
+main_qml = (pkg / "contents/ui/main.qml").read_text()
+metadata = json.loads((pkg / "metadata.json").read_text())
+config_qml = (pkg / "contents/ui/configGeneral.qml").read_text() if (pkg / "contents/ui/configGeneral.qml").exists() else (pkg / "contents/config/configGeneral.qml").read_text()
+
+errors = []
+
+if metadata.get("KPackageStructure") != "Plasma/Applet":
+    errors.append("metadata KPackageStructure must be Plasma/Applet")
+if metadata.get("X-Plasma-API-Minimum-Version") != "6.0":
+    errors.append("metadata must require Plasma 6 (X-Plasma-API-Minimum-Version 6.0)")
+if "X-Plasma-MainScript" in metadata:
+    errors.append("metadata must not contain legacy X-Plasma-MainScript")
+if metadata.get("KPlugin", {}).get("Id") != "io.github.atom66.aiusagemonitor":
+    errors.append("unexpected applet plugin id")
+
+for forbidden in (
+    "PlasmaExtras.ScrollArea",
+    "import org.kde.plasma.extras",
+    "import org.kde.plasma.components 2",
+    "org.kde.plasma.components 2.0",
+    "org.kde.plasma.core 2",
+    "PlasmaCore.IconItem",
+    "PlasmaExtras.Heading",
+):
+    if forbidden in main_qml:
+        errors.append(f"Plasma 5-only QML found: {forbidden}")
+
+if not main_qml.lstrip().startswith("import QtQuick"):
+    errors.append("main.qml must start with QtQuick imports")
+if "PlasmoidItem {" not in main_qml:
+    errors.append("main.qml root must be PlasmoidItem")
+if "PlasmaComponents3.ScrollView" not in main_qml:
+    errors.append("main.qml must use PlasmaComponents3.ScrollView for scrollable content")
+if "Kirigami.Icon" not in main_qml:
+    errors.append("main.qml must use Kirigami.Icon (Plasma 6)")
+if "preferredRepresentation:" not in main_qml:
+    errors.append("main.qml must declare preferredRepresentation")
+for key in ("showPercentInPanel", "showRemaining", "pinned", "providerId", "limitId"):
+    if key not in config_qml or key not in main_qml:
+        errors.append(f"config key {key} missing from configGeneral.qml or main.qml")
+
+try:
+    tree = ET.parse(pkg / "contents/config/main.xml")
+    names = {e.attrib.get("name") for e in tree.getroot().iter() if e.tag.endswith("entry")}
+    for key in ("showPercentInPanel", "showRemaining", "pinned", "providerId", "limitId"):
+        if key not in names:
+            errors.append(f"config key {key} missing from main.xml")
+except ET.ParseError as exc:
+    errors.append(f"main.xml parse error: {exc}")
+
+# Basic delimiter balance check (catches truncated QML files).
+for open_ch, close_ch in (("{", "}"), ("(", ")")):
+    if main_qml.count(open_ch) != main_qml.count(close_ch):
+        errors.append(f"unbalanced {open_ch}{close_ch} in main.qml")
+
+if errors:
+    print("Applet QML checks failed:")
+    for e in errors:
+        print(" -", e)
+    sys.exit(1)
+print("Plasma 6 applet static checks passed")

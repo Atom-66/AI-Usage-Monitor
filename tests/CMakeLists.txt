@@ -15,3 +15,9 @@ aium_add_test(test_model test_model.cpp)
 aium_add_test(test_providers test_providers.cpp)
 aium_add_test(test_history test_history.cpp)
 aium_add_test(test_monitor test_monitor.cpp)
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME test_applet_qml
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_applet.py ${CMAKE_SOURCE_DIR})
+endif()
