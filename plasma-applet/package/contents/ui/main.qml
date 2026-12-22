@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
@@ -55,6 +56,11 @@ PlasmoidItem {
         return (root.providers || []).filter(function (p) { return p && p.configured === true; });
     }
 
+    function providerName(p) {
+        if (!p) return "";
+        return (p.name && String(p.name).length > 0) ? String(p.name) : String(p.id || "");
+    }
+
     function hasData(p) {
         return !!p && ((p.limits || []).length > 0 || p.hasTokens === true || p.hasBalance === true || p.hasCosts === true);
     }
@@ -62,7 +68,7 @@ PlasmoidItem {
     function isOk(p) {
         if (!p) return false;
         return root.hasData(p) && p.connection !== "error" && p.connection !== "offline" && p.connection !== "not_configured"
-            && p.authStatus !== "unauthorized" && p.authStatus !== "expired";
+            && p.authStatus !== "unauthorized" && p.authStatus !== "expired" && p.authStatus !== "missing_key";
     }
 
     function shortStatus(p) {
@@ -75,10 +81,26 @@ PlasmoidItem {
         return root.t("Connected", "Połączono");
     }
 
+    function isAuthIssue(p) {
+        return !!p && (p.authStatus === "unauthorized" || p.authStatus === "expired" || p.authStatus === "missing_key");
+    }
+
+    function needsAction(p) {
+        if (!p) return false;
+        return root.isAuthIssue(p) || p.connection === "not_configured" || p.connection === "error";
+    }
+
+    function actionLabel(p) {
+        if (root.isAuthIssue(p) && p.authStatus !== "missing_key")
+            return root.t("Sign in again", "Zaloguj ponownie");
+        return root.t("Configure", "Skonfiguruj");
+    }
+
     function statusFor(p) {
         if (root.isOk(p)) return Kirigami.Theme.positiveTextColor;
         if (p && (p.connection === "error" || p.connection === "offline"
-                  || p.authStatus === "unauthorized" || p.authStatus === "expired"))
+                  || p.authStatus === "unauthorized" || p.authStatus === "expired"
+                  || p.authStatus === "missing_key"))
             return Kirigami.Theme.negativeTextColor;
         return Kirigami.Theme.neutralTextColor;
     }
@@ -141,25 +163,113 @@ PlasmoidItem {
         return Plasmoid.configuration.showRemaining || root.globalShowRemaining;
     }
 
+    function usedPercent(limit) {
+        if (!limit || limit.hasPercent !== true) return null;
+        var p = Number(limit.percent);
+        if (!isFinite(p)) return null;
+        return Math.max(0, Math.min(100, p));
+    }
+
+    // limit.remaining is a raw amount (or percentage points for percent limits);
+    // remaining percent is always derived from the used percent so non-100 maxima
+    // and currency limits render correctly.
+    function remainingPercent(limit) {
+        var used = root.usedPercent(limit);
+        return used === null ? 0 : Math.max(0, Math.min(100, 100 - used));
+    }
+
     function displayPercent(limit) {
-        if (root.showRemainingEffective()) {
-            if (limit.remaining !== null && limit.remaining !== undefined)
-                return Math.max(0, Math.min(100, limit.remaining));
-            return 100 - limit.percent;
-        }
-        return Math.max(0, Math.min(100, limit.percent));
+        var used = root.usedPercent(limit);
+        if (used === null) return 0;
+        if (root.showRemainingEffective()) return root.remainingPercent(limit);
+        return used;
     }
 
     function displayPercentLabel(limit) {
+        if (root.usedPercent(limit) === null) return "";
         return Math.round(root.displayPercent(limit)) + "% "
                + (root.showRemainingEffective() ? root.t("remaining", "pozostało") : root.t("used", "wykorzystano"));
     }
 
     function otherPercentLabel(limit) {
-        var pct = root.showRemainingEffective()
-                  ? Math.round(limit.percent)
-                  : Math.round(limit.remaining !== null && limit.remaining !== undefined ? limit.remaining : 100 - limit.percent);
+        var used = root.usedPercent(limit);
+        if (used === null) return "";
+        var pct = root.showRemainingEffective() ? Math.round(used) : Math.round(100 - used);
         return (root.showRemainingEffective() ? root.t("Used: ", "Wykorzystano: ") : root.t("Remaining: ", "Pozostało: ")) + pct + "%";
+    }
+
+    function formatTokens(n) {
+        if (n === null || n === undefined) return "—";
+        if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+        return String(n);
+    }
+    function formatMoney(v, cur) {
+        if (v === null || v === undefined) return "—";
+        cur = (cur || "USD").toUpperCase();
+        return cur === "USD" ? "$" + Number(v).toFixed(2) : Number(v).toFixed(2) + " " + cur;
+    }
+    function formatAmount(limit, value) {
+        if (value === null || value === undefined) return "—";
+        var unit = limit && limit.unit ? limit.unit : "";
+        if (unit === "usd") return root.formatMoney(value, "USD");
+        if (unit === "percent") return Math.round(Number(value)) + "%";
+        if (unit === "tokens") return root.formatTokens(value);
+        return String(Number(value).toFixed(2)) + (unit ? " " + unit : "");
+    }
+
+    function limitDetailText(l) {
+        if (!l) return "";
+        var bits = [];
+        if (l.unit && l.unit !== "percent") {
+            if (l.hasRemaining && l.remaining !== null && l.remaining !== undefined) {
+                bits.push(root.t("Remaining: ", "Pozostało: ") + root.formatAmount(l, l.remaining)
+                    + (l.hasMax && l.max !== null && l.max !== undefined ? " / " + root.formatAmount(l, l.max) : ""));
+            } else if (l.hasUsed && l.used !== null && l.used !== undefined) {
+                bits.push(root.t("Used: ", "Wykorzystano: ") + root.formatAmount(l, l.used)
+                    + (l.hasMax && l.max !== null && l.max !== undefined ? " / " + root.formatAmount(l, l.max) : ""));
+            }
+        } else {
+            var otherPct = root.otherPercentLabel(l);
+            if (otherPct) bits.push(otherPct);
+        }
+        if (l.resetsAt) bits.push(root.t("resets in ", "reset za ") + root.countdown(l.resetsAt));
+        return bits.join(" · ");
+    }
+
+    function nonPercentLimitText(l) {
+        if (!l) return "—";
+        var bits = [];
+        if (l.hasUsed && l.used !== null && l.used !== undefined)
+            bits.push(root.t("Used: ", "Wykorzystano: ") + root.formatAmount(l, l.used));
+        if (l.hasRemaining && l.remaining !== null && l.remaining !== undefined)
+            bits.push(root.t("Remaining: ", "Pozostało: ") + root.formatAmount(l, l.remaining));
+        if (l.hasMax && l.max !== null && l.max !== undefined)
+            bits.push(root.t("Limit: ", "Limit: ") + root.formatAmount(l, l.max));
+        if (l.resetsAt) bits.push(root.t("resets in ", "reset za ") + root.countdown(l.resetsAt));
+        return bits.length ? bits.join(" · ") : "—";
+    }
+
+    function subscriptionLine(p) {
+        if (!p) return "";
+        var s = p.subscription || {};
+        var bits = [];
+        if (s.name) {
+            var subName = String(s.name).trim();
+            var pname = root.providerName(p).trim();
+            var pid = String(p.id || "").trim();
+            if (subName.length > 0
+                && subName.toLowerCase() !== pname.toLowerCase()
+                && subName.toLowerCase() !== pid.toLowerCase())
+                bits.push(subName);
+        }
+        if (s.hasPrice) {
+            bits.push(root.formatMoney(s.price, s.currency)
+                + (s.billingPeriod === "yearly" ? root.t("/yr", "/rok") : root.t("/mo", "/mies.")));
+        }
+        if (s.renewsAt) bits.push(root.t("renews ", "odnowienie ") + String(s.renewsAt).substring(0, 10));
+        return bits.join(" · ");
     }
 
     function panelLimit() {
@@ -193,19 +303,6 @@ PlasmoidItem {
         if (h > 0) return h + (pl ? " godz. " : "h ") + m + (pl ? " min" : "m");
         if (m > 0) return m + (pl ? " min" : "m");
         return s + (pl ? " s" : "s");
-    }
-
-    function formatTokens(n) {
-        if (n === null || n === undefined) return "—";
-        if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
-        if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
-        if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
-        return String(n);
-    }
-    function formatMoney(v, cur) {
-        if (v === null || v === undefined) return "—";
-        cur = (cur || "USD").toUpperCase();
-        return cur === "USD" ? "$" + Number(v).toFixed(2) : Number(v).toFixed(2) + " " + cur;
     }
 
     P5Support.DataSource {
@@ -271,29 +368,52 @@ PlasmoidItem {
 
     fullRepresentation: Item {
         id: fullRep
-        readonly property int maxListHeight: 416
+        // Content-driven popup: compact when empty/small, never taller than the
+        // available work area (screen geometry minus panels/taskbars).
+        readonly property real availScreenW: {
+            var r = Plasmoid.availableScreenRect;
+            if (r && r.width > 0) return r.width;
+            var g = Plasmoid.screenGeometry;
+            return (g && g.width > 0) ? g.width : 0;
+        }
+        readonly property real availScreenH: {
+            var r = Plasmoid.availableScreenRect;
+            if (r && r.height > 0) return r.height;
+            var g = Plasmoid.screenGeometry;
+            return (g && g.height > 0) ? g.height : 0;
+        }
+        readonly property real maxPopupHeight: availScreenH > 0
+            ? Math.max(160, Math.floor(availScreenH - 24))
+            : 360
+        readonly property real maxListHeight: Math.max(72, Math.min(416,
+            maxPopupHeight - headerRow.implicitHeight - bottomAdd.implicitHeight - 46))
+
         implicitWidth: 380
         implicitHeight: mainCol.implicitHeight
-        Layout.minimumWidth: 320
-        Layout.preferredWidth: 380
-        Layout.maximumWidth: 430
-        Layout.minimumHeight: 150
+        Layout.minimumWidth: 250
+        Layout.preferredWidth: availScreenW > 0
+            ? Math.min(400, Math.max(280, Math.floor(availScreenW - 24)))
+            : 380
+        Layout.maximumWidth: Layout.preferredWidth
+        Layout.minimumHeight: Math.min(implicitHeight, 120)
         Layout.preferredHeight: implicitHeight
-        Layout.maximumHeight: maxListHeight + 148
+        Layout.maximumHeight: maxPopupHeight
 
         ColumnLayout {
             id: mainCol
             width: parent.width
             spacing: 0
 
-            // Header: title column can shrink; icon-only buttons with tooltips never clip.
+            // Header: title column can shrink, icon-only buttons with tooltips never clip.
             RowLayout {
+                id: headerRow
                 Layout.fillWidth: true
                 Layout.leftMargin: 10
                 Layout.rightMargin: 6
                 Layout.topMargin: 6
                 Layout.bottomMargin: 4
                 spacing: 4
+
                 Kirigami.Icon {
                     source: "ai-usage-monitor-symbolic"
                     Layout.preferredWidth: 22
@@ -301,15 +421,18 @@ PlasmoidItem {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     spacing: 0
                     PlasmaComponents3.Label {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         text: root.t("AI Usage Monitor", "Monitor AI Usage")
                         font.bold: true
                         elide: Text.ElideRight
                     }
                     PlasmaComponents3.Label {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         text: root.snapshot && root.snapshot.lastSync
                               ? root.t("Last sync: ", "Ostatnia synchronizacja: ") + root.snapshot.lastSync.substring(11, 16) + " UTC"
                               : root.t("Waiting for data…", "Oczekiwanie na dane…")
@@ -322,6 +445,8 @@ PlasmoidItem {
                     icon.name: "view-refresh"
                     text: root.t("Refresh", "Odśwież")
                     display: PlasmaComponents3.AbstractButton.IconOnly
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
                     PlasmaComponents3.ToolTip { text: parent.text }
                     onClicked: {
                         root.runCommand("aium-ctl refresh");
@@ -332,6 +457,8 @@ PlasmoidItem {
                     icon.name: "configure"
                     text: root.t("Settings", "Ustawienia")
                     display: PlasmaComponents3.AbstractButton.IconOnly
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
                     PlasmaComponents3.ToolTip { text: parent.text }
                     onClicked: root.openConfigure()
                 }
@@ -341,6 +468,8 @@ PlasmoidItem {
                     icon.name: "window-pin"
                     text: root.t("Pin panel", "Przypnij panel")
                     display: PlasmaComponents3.AbstractButton.IconOnly
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
                     PlasmaComponents3.ToolTip { text: parent.text }
                     onToggled: Plasmoid.configuration.pinned = checked
                 }
@@ -363,6 +492,8 @@ PlasmoidItem {
                 clip: true
                 contentWidth: availableWidth
                 contentHeight: listCol.implicitHeight
+                QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
+                QQC2.ScrollBar.vertical.policy: QQC2.ScrollBar.AsNeeded
 
                 ColumnLayout {
                     id: listCol
@@ -375,6 +506,7 @@ PlasmoidItem {
                         spacing: 8
                         PlasmaComponents3.Label {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             wrapMode: Text.WordWrap
                             horizontalAlignment: Text.AlignHCenter
                             text: root.t("No configured services. Open the setup wizard to connect one.",
@@ -402,58 +534,83 @@ PlasmoidItem {
 
                             ColumnLayout {
                                 id: cardCol
-                                anchors.fill: parent
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
                                 anchors.margins: 7
-                                spacing: 4
+                                spacing: 5
 
+                                // Title + status + direct remediation action; whole row toggles expansion.
                                 Item {
                                     Layout.fillWidth: true
-                                    implicitHeight: headerRow.implicitHeight
+                                    implicitHeight: headerCol.implicitHeight
                                     MouseArea {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: root.selectedId = (root.selectedId === modelData.id) ? "" : modelData.id
                                     }
-                                    RowLayout {
-                                        id: headerRow
-                                        anchors.fill: parent
-                                        spacing: 6
-                                        PlasmaComponents3.Label {
-                                            text: modelData.name || modelData.id
-                                            font.bold: true
+                                    ColumnLayout {
+                                        id: headerCol
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        spacing: 2
+                                        RowLayout {
                                             Layout.fillWidth: true
-                                            elide: Text.ElideRight
+                                            spacing: 6
+                                            PlasmaComponents3.Label {
+                                                text: root.providerName(modelData)
+                                                font.bold: true
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                elide: Text.ElideRight
+                                            }
+                                            PlasmaComponents3.ToolButton {
+                                                visible: root.needsAction(modelData)
+                                                icon.name: "configure"
+                                                text: root.actionLabel(modelData)
+                                                display: PlasmaComponents3.AbstractButton.IconOnly
+                                                Layout.preferredWidth: 28
+                                                Layout.preferredHeight: 28
+                                                PlasmaComponents3.ToolTip { text: parent.text }
+                                                onClicked: root.openConfigure()
+                                            }
+                                            PlasmaComponents3.Label {
+                                                text: card.expanded ? "▾" : "▸"
+                                                opacity: 0.7
+                                            }
                                         }
                                         PlasmaComponents3.Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             visible: !root.isOk(modelData)
+                                            wrapMode: Text.WordWrap
                                             text: root.shortStatus(modelData)
                                             color: root.statusFor(modelData)
                                             font.pointSize: 8
                                             font.bold: true
-                                        }
-                                        PlasmaComponents3.Label {
-                                            text: card.expanded ? "▾" : "▸"
-                                            opacity: 0.7
                                         }
                                     }
                                 }
 
                                 PlasmaComponents3.Label {
                                     Layout.fillWidth: true
-                                    elide: Text.ElideRight
+                                    Layout.minimumWidth: 0
+                                    wrapMode: Text.WordWrap
                                     font.pointSize: 8
                                     opacity: 0.7
                                     visible: text.length > 0
-                                    text: {
-                                        var s = modelData.subscription || {};
-                                        var bits = [];
-                                        if (s.name) bits.push(s.name);
-                                        if (s.hasPrice) bits.push(root.formatMoney(s.price, s.currency)
-                                            + (s.billingPeriod === "yearly" ? root.t("/yr", "/rok") : root.t("/mo", "/mies.")));
-                                        if (s.renewsAt) bits.push(root.t("renews ", "odnowienie ") + String(s.renewsAt).substring(0, 10));
-                                        return bits.join(" · ");
-                                    }
+                                    text: root.subscriptionLine(modelData)
+                                }
+
+                                PlasmaComponents3.Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    elide: Text.ElideRight
+                                    font.pointSize: 9
+                                    visible: modelData.hasBalance === true
+                                    text: root.t("Balance: ", "Saldo: ") + root.formatMoney(modelData.balanceAmount, modelData.balanceCurrency)
                                 }
 
                                 Repeater {
@@ -468,6 +625,7 @@ PlasmoidItem {
                                                 text: root.limitName(modelData.name)
                                                 font.pointSize: 9
                                                 Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
                                                 elide: Text.ElideRight
                                             }
                                             PlasmaComponents3.Label {
@@ -486,7 +644,7 @@ PlasmoidItem {
                                             radius: 3.5
                                             color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.14)
                                             Rectangle {
-                                                width: parent.width * root.displayPercent(modelData) / 100
+                                                width: parent.width * Math.max(0, Math.min(100, root.displayPercent(modelData))) / 100
                                                 height: parent.height
                                                 radius: 3.5
                                                 color: root.colorFor(modelData.percent)
@@ -495,17 +653,14 @@ PlasmoidItem {
                                         }
                                         PlasmaComponents3.Label {
                                             Layout.fillWidth: true
-                                            elide: Text.ElideRight
+                                            Layout.minimumWidth: 0
+                                            wrapMode: Text.WordWrap
                                             font.pointSize: 8
                                             opacity: 0.65
+                                            visible: text.length > 0
                                             text: {
                                                 root.countdownTick;
-                                                var bits = [];
-                                                if (modelData.hasRemaining)
-                                                    bits.push(root.otherPercentLabel(modelData));
-                                                if (modelData.resetsAt)
-                                                    bits.push(root.t("resets in ", "reset za ") + root.countdown(modelData.resetsAt));
-                                                return bits.join(" · ");
+                                                return root.limitDetailText(modelData);
                                             }
                                         }
                                     }
@@ -520,20 +675,29 @@ PlasmoidItem {
                                             text: root.limitName(modelData.name)
                                             font.pointSize: 9
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             elide: Text.ElideRight
                                         }
                                         PlasmaComponents3.Label {
-                                            text: Number(modelData.used || 0).toFixed(1) + " " + (modelData.unit === "usd" ? "$" : (modelData.unit || ""))
+                                            text: {
+                                                root.countdownTick;
+                                                return root.nonPercentLimitText(modelData);
+                                            }
                                             font.bold: true
                                             font.pointSize: 9
+                                            horizontalAlignment: Text.AlignRight
+                                            wrapMode: Text.WordWrap
+                                            Layout.maximumWidth: card.width * 0.6
                                         }
                                     }
                                 }
 
                                 PlasmaComponents3.Label {
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
                                     font.pointSize: 9
                                     visible: root.isOk(modelData) && modelData.hasTokens === true
+                                             && !card.expanded
                                              && (modelData.limits || []).filter(function (l) { return !l.hidden; }).length === 0
                                     elide: Text.ElideRight
                                     text: root.t("In: ", "Wej.: ") + root.formatTokens(modelData.inputTokens)
@@ -553,12 +717,7 @@ PlasmoidItem {
                                     }
                                     PlasmaComponents3.Label {
                                         Layout.fillWidth: true
-                                        font.pointSize: 9
-                                        visible: modelData.hasBalance === true
-                                        text: root.t("Balance: ", "Saldo: ") + root.formatMoney(modelData.balanceAmount, modelData.balanceCurrency)
-                                    }
-                                    PlasmaComponents3.Label {
-                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         wrapMode: Text.WordWrap
                                         font.pointSize: 9
                                         visible: modelData.hasCosts === true
@@ -569,12 +728,22 @@ PlasmoidItem {
                                     }
                                     PlasmaComponents3.Label {
                                         Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         wrapMode: Text.WordWrap
                                         font.pointSize: 9
                                         visible: modelData.hasTokens === true
                                         text: root.t("Tokens in ", "Tokeny wej. ") + root.formatTokens(modelData.inputTokens)
                                               + root.t(" / out ", " / wyj. ") + root.formatTokens(modelData.outputTokens)
                                               + (modelData.requests ? " · " + root.t("requests ", "zapytań ") + modelData.requests : "")
+                                    }
+                                    PlasmaComponents3.Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        wrapMode: Text.WordWrap
+                                        font.pointSize: 8
+                                        opacity: 0.65
+                                        visible: !!modelData.error && !root.isAuthIssue(modelData)
+                                        text: modelData.error || ""
                                     }
                                     Repeater {
                                         model: (modelData.models || []).slice(0, 5)
@@ -585,6 +754,7 @@ PlasmoidItem {
                                                 text: modelData.model
                                                 font.pointSize: 8
                                                 Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
                                                 elide: Text.ElideRight
                                             }
                                             PlasmaComponents3.Label {
@@ -595,7 +765,28 @@ PlasmoidItem {
                                             }
                                         }
                                     }
-
+                                    Repeater {
+                                        model: modelData.details || []
+                                        delegate: PlasmaComponents3.Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            wrapMode: Text.WordWrap
+                                            font.pointSize: 8
+                                            opacity: 0.65
+                                            text: modelData
+                                        }
+                                    }
+                                    Repeater {
+                                        model: modelData.unavailable || []
+                                        delegate: PlasmaComponents3.Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            wrapMode: Text.WordWrap
+                                            font.pointSize: 8
+                                            opacity: 0.65
+                                            text: root.t("Unavailable: ", "Niedostępne: ") + modelData
+                                        }
+                                    }
                                 }
                             }
                         }
