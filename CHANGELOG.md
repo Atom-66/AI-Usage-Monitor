@@ -2,6 +2,11 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.3.4 — 2026-12-22
+
+### Fixed
+- Saving/testing an API token is no longer disabled while a browser sign-in is pending: the provider editor keeps “Save and test” usable, and using it cancels the pending browser sign-in for that provider first.
+
 ## 0.3.3 — 2026-12-22
 
 ### Fixed

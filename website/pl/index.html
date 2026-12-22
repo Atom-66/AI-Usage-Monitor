@@ -494,7 +494,7 @@ td:nth-child(3){color:var(--color-text-muted)}
       <h1>AI Usage Monitor</h1>
       <p class="lead">Natywny menedżer dla Linuksa i KDE Plasma 6 do monitorowania subskrypcji AI, limitów i użycia: wiele niezależnych limitów, odliczanie do resetu, subskrypcje i koszty, historia i powiadomienia — z jednego wspólnego lokalnego demona.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/latest" target="_blank" rel="noopener">Pobierz v0.3.3</a>
+        <a class="btn btn-primary" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/latest" target="_blank" rel="noopener">Pobierz v0.3.4</a>
         <a class="btn btn-secondary" href="https://github.com/Atom-66/AI-Usage-Monitor" target="_blank" rel="noopener">Kod źródłowy na GitHub</a>
       </div>
       <div class="cmd-box">
@@ -505,7 +505,7 @@ td:nth-child(3){color:var(--color-text-muted)}
     <aside class="hero-panel" aria-label="Podsumowanie techniczne AI Usage Monitor">
       <div class="panel-head">
         <span class="panel-title">Podsumowanie projektu</span>
-        <span class="panel-tag">v0.3.3</span>
+        <span class="panel-tag">v0.3.4</span>
       </div>
       <dl class="panel-list">
         <div><dt>Stack</dt><dd>C++20 · Qt 6 · QML</dd></div>
@@ -515,7 +515,7 @@ td:nth-child(3){color:var(--color-text-muted)}
         <div><dt>Pamięć</dt><dd>historia SQLite</dd></div>
         <div><dt>Dostawcy</dt><dd>11 modułów</dd></div>
         <div><dt>Licencja</dt><dd>GPL-3.0-or-later</dd></div>
-        <div><dt>Wersja</dt><dd>0.3.3</dd></div>
+        <div><dt>Wersja</dt><dd>0.3.4</dd></div>
         <div><dt>Telemetria</dt><dd>brak</dd></div>
       </dl>
       <div class="panel-foot"><span>aiusage.atomicmc.pl</span><span>Linux</span></div>
@@ -629,7 +629,7 @@ td:nth-child(3){color:var(--color-text-muted)}
         <li>Czyta <code>aium-ctl snapshot --json</code> przez Plasma5Support — demon zarządza dostawcami, a aplet nigdy nie rozmawia bezpośrednio z API dostawców.</li>
         <li>Korzysta z API Plasma 6 / Kirigami po przeniesieniu z usuniętych dodatków Plasma 5.</li>
       </ul>
-      <div class="callout"><strong>Status weryfikacji.</strong> Układ i interakcje apletu v0.3.3 zweryfikowano w bezserwerowym środowisku Plasma 6 plasmoidviewer/plasmawindowed (ciemny/jasny motyw, angielski/polski, 0–8 dostawców, rozwijanie/zwijanie, przewijanie kółkiem i skalowanie 100–200%). Pełne osadzenie w działającym panelu plasmashell i weryfikacja Wayland są śledzone osobno i nie są tu twierdzone.</div>
+      <div class="callout"><strong>Status weryfikacji.</strong> Układ i interakcje apletu v0.3.4 zweryfikowano w bezserwerowym środowisku Plasma 6 plasmoidviewer/plasmawindowed (ciemny/jasny motyw, angielski/polski, 0–8 dostawców, rozwijanie/zwijanie, przewijanie kółkiem i skalowanie 100–200%). Pełne osadzenie w działającym panelu plasmashell i weryfikacja Wayland są śledzone osobno i nie są tu twierdzone.</div>
     </div>
     <aside class="hero-panel" aria-label="Specyfikacja apletu Plazmy">
       <div class="panel-head">
@@ -658,12 +658,12 @@ td:nth-child(3){color:var(--color-text-muted)}
     </div>
     <div class="table-wrap" role="region" aria-label="Tabela integracji dostawców" tabindex="0">
       <table>
-        <caption>Integracje dostawców AI Usage Monitor i status weryfikacji v0.3.3</caption>
+        <caption>Integracje dostawców AI Usage Monitor i status weryfikacji v0.3.4</caption>
         <thead>
-          <tr><th scope="col">Dostawca</th><th scope="col">Co odczytuje</th><th scope="col">Uwierzytelnianie</th><th scope="col">Status v0.3.3</th></tr>
+          <tr><th scope="col">Dostawca</th><th scope="col">Co odczytuje</th><th scope="col">Uwierzytelnianie</th><th scope="col">Status v0.3.4</th></tr>
         </thead>
         <tbody>
-          <tr class="group-row"><th colspan="4" scope="rowgroup">Zweryfikowane na żywo (v0.3.3)<span class="group-note">Sprawdzone wobec prawdziwej usługi lub CLI na hoście deweloperskim.</span></th></tr>
+          <tr class="group-row"><th colspan="4" scope="rowgroup">Zweryfikowane na żywo (v0.3.4)<span class="group-note">Sprawdzone wobec prawdziwej usługi lub CLI na hoście deweloperskim.</span></th></tr>
           <tr>
             <td scope="row">OpenCode Go</td>
             <td>Kroczące okna 5-godzinne, tygodniowe i miesięczne z czasami resetu; dostępne modele; lokalne statystyki sesji OpenCode.</td>
@@ -844,13 +844,13 @@ td:nth-child(3){color:var(--color-text-muted)}
         </div>
         <div class="tab-panel" id="panel-packages" role="tabpanel" aria-labelledby="tab-packages" tabindex="0" data-panel="packages">
           <div class="code-block"><span class="c"># Debian / Ubuntu / Linux Mint</span>
-<span class="c">$</span> sudo apt install ./ai-usage-monitor_0.3.3_amd64.deb
+<span class="c">$</span> sudo apt install ./ai-usage-monitor_0.3.4_amd64.deb
 
 <span class="c"># Fedora (lub pakiet .rpm ze strony wydań)</span>
-<span class="c">$</span> sudo dnf install ./ai-usage-monitor-0.3.3-1.*.rpm
+<span class="c">$</span> sudo dnf install ./ai-usage-monitor-0.3.4-1.*.rpm
 
 <span class="c"># Ogólne archiwum Linuksa ze strony wydań</span>
-<span class="c">$</span> tar -xzf ai-usage-monitor-0.3.3-Linux.tar.gz</div>
+<span class="c">$</span> tar -xzf ai-usage-monitor-0.3.4-Linux.tar.gz</div>
         </div>
         <div class="tab-panel" id="panel-source" role="tabpanel" aria-labelledby="tab-source" tabindex="0" data-panel="source">
           <div class="code-block"><span class="c"># Konfiguracja, kompilacja i testy</span>
@@ -892,7 +892,7 @@ td:nth-child(3){color:var(--color-text-muted)}
       <div class="compat-item"><b>Debian / Ubuntu</b><span>pakiet <code>.deb</code>, zależności Qt 6</span></div>
       <div class="compat-item"><b>Fedora / openSUSE / RHEL</b><span>pakiet <code>.rpm</code> lub spec <code>packaging/fedora</code></span></div>
       <div class="compat-item"><b>Arch / Garuda</b><span>Instalator jednoliniowy lub <code>packaging/arch/PKGBUILD</code></span></div>
-      <div class="compat-item"><b>Ogólny Linux</b><span><code>ai-usage-monitor-0.3.3-Linux.tar.gz</code></span></div>
+      <div class="compat-item"><b>Ogólny Linux</b><span><code>ai-usage-monitor-0.3.4-Linux.tar.gz</code></span></div>
     </div>
     <div class="callout"><strong>Wymagania środowiska.</strong> Qt 6.5+ i sterownik SQLite Qt. KWallet6 i Plasma 6 są zalecane dla apletu i bezpiecznego przechowywania. Samodzielna aplikacja i demon zostały zweryfikowane na żywo na X11; środowisko apletu Plazmy czeka na weryfikację, jak opisano wyżej.</div>
   </div>
@@ -902,26 +902,26 @@ td:nth-child(3){color:var(--color-text-muted)}
   <div class="wrap">
     <div class="section-head">
       <span class="eyebrow">Pobieranie</span>
-      <h2>Pliki wydania v0.3.3.</h2>
+      <h2>Pliki wydania v0.3.4.</h2>
       <p>Bezpośrednie pobieranie z wydania GitHub. Sumy kontrolne publikuje <code>SHA256SUMS</code>.</p>
     </div>
     <div class="download-grid">
       <div class="asset-list">
         <div class="asset">
-          <div class="asset-info"><span class="asset-name">ai-usage-monitor_0.3.3_amd64.deb</span><span class="asset-meta">Pakiet Debiana / Ubuntu</span></div>
-          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.3/ai-usage-monitor_0.3.3_amd64.deb">Pobierz .deb ↓</a>
+          <div class="asset-info"><span class="asset-name">ai-usage-monitor_0.3.4_amd64.deb</span><span class="asset-meta">Pakiet Debiana / Ubuntu</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.4/ai-usage-monitor_0.3.4_amd64.deb">Pobierz .deb ↓</a>
         </div>
         <div class="asset">
-          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.3.3-Linux.rpm</span><span class="asset-meta">Pakiet Fedora / openSUSE / RHEL</span></div>
-          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.3/ai-usage-monitor-0.3.3-Linux.rpm">Pobierz .rpm ↓</a>
+          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.3.4-Linux.rpm</span><span class="asset-meta">Pakiet Fedora / openSUSE / RHEL</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.4/ai-usage-monitor-0.3.4-Linux.rpm">Pobierz .rpm ↓</a>
         </div>
         <div class="asset">
-          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.3.3-Linux.tar.gz</span><span class="asset-meta">Ogólne archiwum Linuksa</span></div>
-          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.3/ai-usage-monitor-0.3.3-Linux.tar.gz">Pobierz .tar.gz ↓</a>
+          <div class="asset-info"><span class="asset-name">ai-usage-monitor-0.3.4-Linux.tar.gz</span><span class="asset-meta">Ogólne archiwum Linuksa</span></div>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.4/ai-usage-monitor-0.3.4-Linux.tar.gz">Pobierz .tar.gz ↓</a>
         </div>
         <div class="asset">
           <div class="asset-info"><span class="asset-name">SHA256SUMS</span><span class="asset-meta">Sumy kontrolne SHA-256 wszystkich plików wydania</span></div>
-          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.3/SHA256SUMS">Pobierz SHA256SUMS ↓</a>
+          <a class="asset-link" href="https://github.com/Atom-66/AI-Usage-Monitor/releases/download/v0.3.4/SHA256SUMS">Pobierz SHA256SUMS ↓</a>
         </div>
       </div>
       <div class="download-aside">
@@ -951,7 +951,7 @@ td:nth-child(3){color:var(--color-text-muted)}
     <div class="faq">
       <details open>
         <summary>Którzy dostawcy są zweryfikowani?</summary>
-        <div class="faq-body"><p>Czterech dostawców zweryfikowano na żywo w v0.3.3: OpenCode Go, Google Antigravity, GitHub Copilot i Hermes Agent. Dla OpenCode Go zweryfikowano też automatyczne użycie poświadczenia z CLI na hoście oraz logowanie przez przeglądarkę (device flow) wobec lokalnego serwera testowego. Logowanie PKCE ChatGPT / Codex, odświeżanie tokenów i pojedyncze komunikaty błędów zweryfikowano wobec lokalnego serwera testowego OAuth/użycia; prawdziwe logowanie konta OpenAI nadal wymaga działania użytkownika. OpenRouter, DeepSeek API, OpenAI API, Anthropic API oraz Claude / Claude Code są zaimplementowani i przetestowani przez parser, ale wymagają poświadczeń konta lub istniejącego logowania CLI. Google AI Pro / Gemini API jest niedostępne z założenia.</p></div>
+        <div class="faq-body"><p>Czterech dostawców zweryfikowano na żywo w v0.3.4: OpenCode Go, Google Antigravity, GitHub Copilot i Hermes Agent. Dla OpenCode Go zweryfikowano też automatyczne użycie poświadczenia z CLI na hoście oraz logowanie przez przeglądarkę (device flow) wobec lokalnego serwera testowego. Logowanie PKCE ChatGPT / Codex, odświeżanie tokenów i pojedyncze komunikaty błędów zweryfikowano wobec lokalnego serwera testowego OAuth/użycia; prawdziwe logowanie konta OpenAI nadal wymaga działania użytkownika. OpenRouter, DeepSeek API, OpenAI API, Anthropic API oraz Claude / Claude Code są zaimplementowani i przetestowani przez parser, ale wymagają poświadczeń konta lub istniejącego logowania CLI. Google AI Pro / Gemini API jest niedostępne z założenia.</p></div>
       </details>
       <details>
         <summary>Dlaczego niektórzy dostawcy są niedostępni?</summary>
@@ -967,7 +967,7 @@ td:nth-child(3){color:var(--color-text-muted)}
       </details>
       <details>
         <summary>Czy aplet Plazmy jest zweryfikowany?</summary>
-        <div class="faq-body"><p>Aplet v0.3.3 uruchomiono w bezserwerowym środowisku Plasma 6 plasmoidviewer/plasmawindowed na syntetycznych danych i zweryfikowano w ciemnym/jasnym motywie, po polsku i angielsku, dla 0–8 dostawców, rozwijania/zwijania szczegółów, przewijania, zmiany rozmiaru i skalowania 100–200%. Pełne osadzenie w działającym panelu plasmashell oraz Wayland są śledzone osobno.</p></div>
+        <div class="faq-body"><p>Aplet v0.3.4 uruchomiono w bezserwerowym środowisku Plasma 6 plasmoidviewer/plasmawindowed na syntetycznych danych i zweryfikowano w ciemnym/jasnym motywie, po polsku i angielsku, dla 0–8 dostawców, rozwijania/zwijania szczegółów, przewijania, zmiany rozmiaru i skalowania 100–200%. Pełne osadzenie w działającym panelu plasmashell oraz Wayland są śledzone osobno.</p></div>
       </details>
       <details>
         <summary>Na jakiej licencji?</summary>

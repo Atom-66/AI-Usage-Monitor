@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.3.3
+Version:        0.3.4
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.3.4-1
+- Keep Save and Test usable during a pending browser sign-in and cancel that sign-in when testing an API token.
+
 * Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.3.3-1
 - Resolve relative OpenCode device verification URIs against the console origin; add cancel for browser sign-in and scope its busy state to the signing-in provider.
 

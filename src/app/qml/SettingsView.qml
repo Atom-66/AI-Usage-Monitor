@@ -195,8 +195,9 @@ Rectangle {
     }
     function selectedProblematic() { return root.isProblematic(root.selectedSnapshot); }
     function selectedBusy() {
-        return root.testing || root.installing || root.hermesLoginBusy
-               || (root.loginBusy && root.loginProviderId === root.selectedId);
+        // Browser sign-in is long-running and cancellable; it must not disable saving/testing
+        // an API token for the same provider.
+        return root.testing || root.installing || root.hermesLoginBusy;
     }
     function transientMessage() {
         var p = root.currentProvider();
@@ -308,6 +309,8 @@ Rectangle {
         root.generalStatus = H.t(root.strings, "settingsSaved");
     }
     function doSaveAndTest() {
+        if (root.loginBusy && root.loginProviderId === root.selectedId)
+            root.cancelLoginRequested();
         syncGeneral();
         syncProvider();
         root.saveSettings(root.draft);
@@ -827,6 +830,7 @@ Rectangle {
                                               : (root.selectedProblematic() ? H.t(root.strings, "browserLoginAgain")
                                                                             : H.t(root.strings, "browserLogin"))
                                         enabled: !root.selectedBusy()
+                                                 && !(root.loginBusy && root.loginProviderId === root.selectedId)
                                         onClicked: {
                                             root.secretStatus = "";
                                             root.browserLoginRequested(root.selectedId, root.currentProvider().type);
