@@ -26,6 +26,8 @@ public:
              Callback cb);
     void postJson(const QUrl &url, const QList<QPair<QByteArray, QByteArray>> &headers,
                   const QJsonDocument &body, int timeoutMs, Callback cb);
+    void postForm(const QUrl &url, const QList<QPair<QByteArray, QByteArray>> &headers,
+                  const QByteArray &body, int timeoutMs, Callback cb);
 
     static QJsonDocument parseJson(const QByteArray &body);
 

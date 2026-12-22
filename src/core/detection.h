@@ -31,6 +31,7 @@ QString existingOpenCodeSource();
 
 // Existence checks for existing authorized CLI sessions / env variables.
 bool codexAuthPresent();
+QJsonObject codexSessionInfo();
 bool claudeAuthPresent();
 bool envPresent(const QString &name);
 

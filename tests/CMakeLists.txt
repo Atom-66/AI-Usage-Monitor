@@ -15,6 +15,19 @@ aium_add_test(test_model test_model.cpp)
 aium_add_test(test_providers test_providers.cpp)
 aium_add_test(test_history test_history.cpp)
 aium_add_test(test_monitor test_monitor.cpp)
+aium_add_test(test_codexauth test_codexauth.cpp)
+
+add_executable(test_loginflow test_loginflow.cpp test_loginflow.h urlcatcher.h ../src/app/appcontroller.cpp)
+target_link_libraries(test_loginflow PRIVATE aium_core Qt6::Test Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg Qt6::Widgets)
+target_include_directories(test_loginflow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/../src/app)
+target_compile_definitions(test_loginflow PRIVATE QT_WIDGETS_LIB)
+qt_add_resources(test_loginflow "test_loginflow_resources"
+    PREFIX "/"
+    BASE "${CMAKE_SOURCE_DIR}"
+    FILES ${CMAKE_SOURCE_DIR}/i18n/en.json ${CMAKE_SOURCE_DIR}/i18n/pl.json
+)
+add_test(NAME test_loginflow COMMAND test_loginflow)
+set_tests_properties(test_loginflow PROPERTIES ENVIRONMENT "${AIUM_TEST_ENV};QT_QPA_PLATFORM=offscreen")
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)

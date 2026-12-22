@@ -1,6 +1,7 @@
 #include "appcontroller.h"
 #include "core/settings.h"
 #include "core/detection.h"
+#include "core/codexauth.h"
 #include "providers/providers.h"
 
 #include <QAction>
@@ -29,7 +30,6 @@
 #include <QHostAddress>
 #include <QFileInfo>
 #include <QJsonParseError>
-#include <QSaveFile>
 #include <QStandardPaths>
 
 namespace aium {
@@ -211,6 +211,26 @@ QString AppController::useExistingAuth(const QString &providerId)
     return res;
 }
 
+QString AppController::disconnectProvider(const QString &providerId)
+{
+    QString res;
+    if (m_useLocal && m_local) {
+        QString err;
+        if (!m_local->disconnectProvider(providerId, &err))
+            return err.isEmpty() ? QStringLiteral("ERROR: could not disconnect provider") : err;
+        res = QStringLiteral("OK");
+    } else {
+        res = daemonCall(QStringLiteral("disconnectProvider"), {providerId}, 4000);
+    }
+    if (res == QLatin1String("OK") || res.startsWith(QLatin1String("OK"))) {
+        refreshSetupInfo();
+        reload();
+        QTimer::singleShot(1200, this, &AppController::reload);
+        return QStringLiteral("OK");
+    }
+    return res.isEmpty() ? QStringLiteral("ERROR: could not disconnect provider") : res;
+}
+
 QString AppController::installComponent(const QString &component)
 {
     if (component != QLatin1String("antigravity-cli"))
@@ -269,48 +289,6 @@ bool hermesUrlAllowed(const QString &baseUrl)
     return false;
 }
 
-QByteArray decodeJwtPayload(const QString &jwt)
-{
-    const QStringList parts = jwt.split('.');
-    if (parts.size() < 2)
-        return {};
-    QByteArray b = parts.at(1).toLatin1();
-    b = b.replace('-', '+').replace('_', '/');
-    while (b.size() % 4 != 0)
-        b.append('=');
-    return QByteArray::fromBase64(b);
-}
-
-QString chatgptAccountIdFromIdToken(const QString &idToken)
-{
-    const QJsonDocument doc = QJsonDocument::fromJson(decodeJwtPayload(idToken));
-    if (!doc.isObject())
-        return {};
-    const QJsonObject auth = doc.object().value(QStringLiteral("https://api.openai.com/auth")).toObject();
-    return auth.value(QStringLiteral("chatgpt_account_id")).toString().trimmed();
-}
-
-bool writeJsonFileAtomic600(const QString &path, const QJsonObject &root)
-{
-    const QFileInfo fi(path);
-    if (!QDir().mkpath(fi.absolutePath()))
-        return false;
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly))
-        return false;
-    f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    if (!f.commit())
-        return false;
-    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    return true;
-}
-
-QString expandHomePath(const QString &path)
-{
-    if (path.startsWith("~/"))
-        return QDir::homePath() + path.mid(1);
-    return path;
-}
 } // namespace
 
 bool AppController::setProviderBaseUrl(const QString &providerId, const QString &baseUrl)
@@ -402,7 +380,7 @@ void AppController::exchangeHermesCode(const QString &code)
                                  QString err;
                                  res = m_local->setProviderSecret(providerId, tokenJson, &err);
                                  if (res == "stored")
-                                     m_local->refreshProvider(providerId, true);
+                                     m_local->refreshProvider(providerId, false);
                              } else {
                                  res = daemonCall(QStringLiteral("setSecret"), {providerId, tokenJson}, 4000);
                                  if (res.startsWith("stored")) {
@@ -627,7 +605,7 @@ void AppController::pollOpenCodeDevice(int generation, const QString &providerId
                     if (m_useLocal && m_local) {
                         QTimer::singleShot(0, this, [this, providerId]() {
                             if (m_useLocal && m_local)
-                                m_local->refreshProvider(providerId, true);
+                                m_local->refreshProvider(providerId, false);
                         });
                     } else {
                         QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "refreshProvider");
@@ -700,12 +678,6 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
                 QString uri = o.value(QStringLiteral("verification_uri_complete")).toString();
                 if (uri.isEmpty())
                     uri = o.value(QStringLiteral("verification_uri")).toString();
-                if (!uri.isEmpty() && uri.startsWith('/')) {
-                    const QUrl consoleUrl(m_browserConsoleUrl);
-                    uri = consoleUrl.scheme() + QStringLiteral("://") + consoleUrl.host()
-                          + (consoleUrl.port() > 0 ? QStringLiteral(":%1").arg(consoleUrl.port()) : QString())
-                          + uri;
-                }
                 if (!resp.ok() || device.isEmpty() || uri.isEmpty()) {
                     failBrowserLogin(providerId,
                                      QStringLiteral("Could not start OpenCode sign-in (HTTP %1)").arg(resp.status));
@@ -721,7 +693,7 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
                 m_browserExpiresAt = QDateTime::currentDateTimeUtc().addSecs(expires);
                 if (qEnvironmentVariableIntValue("AIUM_OPENCODE_NO_BROWSER") != 1) {
                     if (!QDesktopServices::openUrl(QUrl(uri))) {
-                        failBrowserLogin(providerId, QStringLiteral("ERROR: could not open the system browser"));
+                        failBrowserLogin(providerId, QStringLiteral("Could not open the system default browser for OpenCode sign-in"));
                         return;
                     }
                 }
@@ -742,26 +714,46 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
             authBase = QStringLiteral("https://auth.openai.com/oauth/authorize");
         QString tokenUrl = QString::fromLocal8Bit(qgetenv("AIUM_CODEX_TOKEN_URL")).trimmed();
         if (tokenUrl.isEmpty())
-            tokenUrl = QStringLiteral("https://auth.openai.com/oauth/token");
-        QString authFile = QString::fromLocal8Bit(qgetenv("AIUM_CODEX_AUTH_FILE")).trimmed();
-        if (authFile.isEmpty())
-            authFile = QStringLiteral("~/.codex/auth.json");
-        authFile = expandHomePath(authFile);
-        int port = qEnvironmentVariableIntValue("AIUM_CODEX_CALLBACK_PORT");
-        if (port <= 0 || port > 65535)
-            port = 1455;
+            tokenUrl = QString::fromLatin1(CodexAuth::kTokenUrl);
+        int requestedPort = qEnvironmentVariableIntValue("AIUM_CODEX_CALLBACK_PORT");
+        if (requestedPort < 0 || requestedPort > 65535)
+            requestedPort = 0;
         if (!m_browserHttp)
             m_browserHttp = std::make_unique<FormHttp>();
 
-        QByteArray verifierBytes(32, 0);
-        QByteArray stateBytes(24, 0);
+        QByteArray verifierBytes(64, 0);
+        QByteArray stateBytes(32, 0);
         QRandomGenerator::system()->generate(verifierBytes.begin(), verifierBytes.end());
         QRandomGenerator::system()->generate(stateBytes.begin(), stateBytes.end());
         const QString verifier = b64url(verifierBytes);
         const QString state = b64url(stateBytes);
         const QString challenge = b64url(
             QCryptographicHash::hash(verifier.toLatin1(), QCryptographicHash::Sha256));
-        const QString redirectUri = QStringLiteral("http://localhost:%1/auth/callback").arg(port);
+
+        // 1455 is the Codex CLI default callback port; 1457 is its registered fallback.
+        QList<quint16> candidatePorts;
+        if (requestedPort > 0)
+            candidatePorts.append(quint16(requestedPort));
+        else
+            candidatePorts = {quint16(1455), quint16(1457)};
+        QTcpServer *server = nullptr;
+        quint16 boundPort = 0;
+        for (const quint16 port : candidatePorts) {
+            auto *candidate = new QTcpServer(this);
+            if (candidate->listen(QHostAddress::LocalHost, port)) {
+                server = candidate;
+                boundPort = port;
+                break;
+            }
+            candidate->deleteLater();
+        }
+        if (!server) {
+            const QString ports = requestedPort > 0 ? QString::number(requestedPort)
+                                                     : QStringLiteral("1455/1457");
+            cleanupBrowserLogin();
+            return QStringLiteral("ERROR: ChatGPT sign-in callback ports %1 are busy; close another Codex login and retry").arg(ports);
+        }
+        const QString redirectUri = QStringLiteral("http://localhost:%1/auth/callback").arg(boundPort);
 
         m_browserProviderId = providerId;
         m_browserMode = QStringLiteral("codex");
@@ -769,26 +761,27 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
         m_browserState = state;
         m_browserRedirectUri = redirectUri;
         m_browserTokenUrl = tokenUrl;
-
-        m_browserServer = new QTcpServer(this);
-        if (!m_browserServer->listen(QHostAddress::LocalHost, quint16(port))) {
-            const QString err = QStringLiteral("ERROR: cannot start local sign-in listener on port %1").arg(port);
-            cleanupBrowserLogin();
-            return err;
-        }
+        m_browserServer = server;
         const int gen = ++m_browserGeneration;
         connect(m_browserServer, &QTcpServer::newConnection, this, [this, gen, providerId]() {
             while (m_browserServer && gen == m_browserGeneration
                    && m_browserServer->hasPendingConnections()) {
                 QTcpSocket *sock = m_browserServer->nextPendingConnection();
-                connect(sock, &QTcpSocket::readyRead, this, [this, gen, providerId, sock]() {
+                sock->setParent(this);
+                auto process = [this, gen, providerId, sock]() {
+                    if (sock->property("aiumHandled").toBool())
+                        return;
                     QByteArray buf = sock->property("aium_buf").toByteArray();
                     buf.append(sock->readAll());
                     sock->setProperty("aium_buf", buf);
                     if (!buf.contains("\r\n\r\n") && buf.size() < 8192)
                         return;
+                    sock->setProperty("aiumHandled", true);
                     handleCodexCallback(gen, providerId, buf, sock);
-                });
+                };
+                connect(sock, &QTcpSocket::readyRead, this, process);
+                if (sock->bytesAvailable() > 0)
+                    process();
                 connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
             }
         });
@@ -801,9 +794,9 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
         q.addQueryItem(QStringLiteral("code_challenge"), challenge);
         q.addQueryItem(QStringLiteral("code_challenge_method"), QStringLiteral("S256"));
         q.addQueryItem(QStringLiteral("state"), state);
+        q.addQueryItem(QStringLiteral("prompt"), QStringLiteral("select_account"));
         q.addQueryItem(QStringLiteral("id_token_add_organizations"), QStringLiteral("true"));
         q.addQueryItem(QStringLiteral("codex_cli_simplified_flow"), QStringLiteral("true"));
-        q.addQueryItem(QStringLiteral("originator"), QStringLiteral("codex_cli_rs"));
         authorize.setQuery(q);
         m_browserTimer = new QTimer(this);
         m_browserTimer->setSingleShot(true);
@@ -839,6 +832,7 @@ void AppController::handleCodexCallback(int generation, const QString &providerI
     auto respond = [sock](const QByteArray &status, const QByteArray &html) {
         sock->write("HTTP/1.1 " + status + "\r\nContent-Type: text/html; charset=utf-8\r\n"
                     "Content-Length: " + QByteArray::number(html.size()) + "\r\nConnection: close\r\n\r\n" + html);
+        sock->flush();
         sock->disconnectFromHost();
     };
     if (cbUrl.path() != QLatin1String("/auth/callback")) {
@@ -898,61 +892,48 @@ void AppController::exchangeCodexCode(int generation, const QString &providerId,
             const QJsonObject o = resp.json.object();
             const QString access = o.value(QStringLiteral("access_token")).toString().trimmed();
             if (!resp.ok() || access.isEmpty()) {
-                failBrowserLogin(providerId,
-                                 QStringLiteral("Codex sign-in token exchange failed (HTTP %1)").arg(resp.status));
+                QString codeName;
+                if (o.value(QStringLiteral("error")).isString())
+                    codeName = o.value(QStringLiteral("error")).toString();
+                else if (o.value(QStringLiteral("error")).isObject())
+                    codeName = o.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString();
+                QString message = QStringLiteral("ChatGPT sign-in token exchange failed (HTTP %1)").arg(resp.status);
+                if (!codeName.isEmpty())
+                    message += QStringLiteral(": ") + codeName.left(80);
+                if (resp.status == 0 && !resp.error.isEmpty())
+                    message = QStringLiteral("Could not reach OpenAI sign-in service: ") + resp.error;
+                failBrowserLogin(providerId, message);
                 return;
             }
-            QString refresh = o.value(QStringLiteral("refresh_token")).toString().trimmed();
-            QString idToken = o.value(QStringLiteral("id_token")).toString().trimmed();
-            QString accountId = chatgptAccountIdFromIdToken(idToken);
-            if (accountId.isEmpty())
-                accountId = o.value(QStringLiteral("account_id")).toString().trimmed();
-            if (accountId.isEmpty())
-                accountId = o.value(QStringLiteral("tokens")).toObject()
-                                .value(QStringLiteral("account_id")).toString().trimmed();
-            QString authFile = QString::fromLocal8Bit(qgetenv("AIUM_CODEX_AUTH_FILE")).trimmed();
-            if (authFile.isEmpty())
-                authFile = QStringLiteral("~/.codex/auth.json");
-            authFile = expandHomePath(authFile);
-            QJsonObject root;
-            {
-                QFile f(authFile);
-                if (f.open(QIODevice::ReadOnly)) {
-                    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-                    if (doc.isObject())
-                        root = doc.object();
+            const QString refresh = o.value(QStringLiteral("refresh_token")).toString().trimmed();
+            const QString idToken = o.value(QStringLiteral("id_token")).toString().trimmed();
+            QJsonObject authDoc = CodexAuth::makeAuthDocument(access, refresh, idToken);
+            CodexAuth::TokenInfo info;
+            QString parseErr;
+            if (!CodexAuth::applyTokenResponse(authDoc, o, QDateTime::currentDateTimeUtc(), &info, &parseErr)) {
+                authDoc = CodexAuth::makeAuthDocument(access, refresh, idToken);
+                if (!CodexAuth::parseAuthDocument(authDoc, &info, &parseErr)) {
+                    failBrowserLogin(providerId, QStringLiteral("ChatGPT sign-in response could not be parsed"));
+                    return;
                 }
             }
-            QJsonObject tokens = root.value(QStringLiteral("tokens")).toObject();
-            tokens.insert(QStringLiteral("access_token"), access);
-            if (!refresh.isEmpty())
-                tokens.insert(QStringLiteral("refresh_token"), refresh);
-            if (!idToken.isEmpty())
-                tokens.insert(QStringLiteral("id_token"), idToken);
-            if (!accountId.isEmpty())
-                tokens.insert(QStringLiteral("account_id"), accountId);
-            root.insert(QStringLiteral("tokens"), tokens);
-            if (root.value(QStringLiteral("auth_mode")).toString().trimmed().isEmpty())
-                root.insert(QStringLiteral("auth_mode"), QStringLiteral("chatgpt"));
-            root.insert(QStringLiteral("last_refresh"),
-                        QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-            if (!writeJsonFileAtomic600(authFile, root)) {
-                failBrowserLogin(providerId, QStringLiteral("Could not save Codex authorization"));
-                return;
-            }
+            const QString tokenJson = QString::fromUtf8(QJsonDocument(authDoc).toJson(QJsonDocument::Compact));
+            QString res;
+            QString err;
             if (m_useLocal && m_local) {
-                QTimer::singleShot(0, this, [this, providerId]() {
-                    if (m_useLocal && m_local)
-                        m_local->refreshProvider(providerId, true);
-                });
+                res = m_local->setCodexAuth(providerId, tokenJson, &err);
+                if (res != QLatin1String("stored"))
+                    res = err.isEmpty() ? res : err;
             } else {
-                QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "refreshProvider");
-                msg.setArguments({providerId});
-                QDBusConnection::sessionBus().call(msg, QDBus::NoBlock);
+                res = daemonCall(QStringLiteral("setCodexAuth"), {providerId, tokenJson}, 5000);
             }
-            refreshSetupInfo();
-            QTimer::singleShot(1500, this, &AppController::reload);
-            finishBrowserLogin(providerId, QStringLiteral("Signed in to ChatGPT / Codex"));
+            if (res == QLatin1String("stored") || res.startsWith(QLatin1String("stored"))) {
+                refreshSetupInfo();
+                QTimer::singleShot(1200, this, &AppController::reload);
+                finishBrowserLogin(providerId, QStringLiteral("Signed in to ChatGPT"));
+            } else {
+                failBrowserLogin(providerId, QStringLiteral("Could not save ChatGPT session: ") + res);
+            }
         });
 }
 
@@ -964,8 +945,11 @@ QString AppController::startCliLogin(const QString &providerType)
         exe = Detection::findAntigravityCli();
         args = {QStringLiteral("login")};
     } else if (providerType == QLatin1String("codex")) {
-        exe = QStandardPaths::findExecutable(QStringLiteral("codex"));
-        args = {QStringLiteral("login")};
+        // ChatGPT / Codex always uses the native in-app browser PKCE flow (startBrowserLogin).
+        return QStringLiteral("ERROR: ChatGPT sign-in must use the in-app browser flow");
+    } else if (providerType == QLatin1String("claude-code")) {
+        exe = QStandardPaths::findExecutable(QStringLiteral("claude"));
+        args = {QStringLiteral("auth"), QStringLiteral("login"), QStringLiteral("--claudeai")};
     } else {
         return QStringLiteral("ERROR: no automated CLI login for this provider");
     }

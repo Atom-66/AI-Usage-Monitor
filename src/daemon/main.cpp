@@ -80,6 +80,21 @@ public slots:
             return result;
         return QStringLiteral("ERROR: ") + error;
     }
+    QString setCodexAuth(const QString &providerId, const QString &authJson)
+    {
+        QString error;
+        const QString result = m_monitor->setCodexAuth(providerId, authJson, &error);
+        if (result == "stored")
+            return result;
+        return QStringLiteral("ERROR: ") + error;
+    }
+    QString disconnectProvider(const QString &providerId)
+    {
+        QString error;
+        if (!m_monitor->disconnectProvider(providerId, &error))
+            return QStringLiteral("ERROR: ") + error;
+        return QStringLiteral("OK");
+    }
     QString clearSecret(const QString &providerId)
     {
         return m_monitor->removeProviderSecret(providerId) ? QStringLiteral("OK")

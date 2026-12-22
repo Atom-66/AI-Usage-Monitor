@@ -2,6 +2,14 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.3.1 — 2026-12-22
+
+### Fixed
+- ChatGPT/Codex refresh now runs under the shared Codex `auth.lock` with a re-read inside the lock, preserving unknown fields with atomic 0600 writes; a failed refresh no longer modifies the CLI credential file. In-app browser login stores its own session in KWallet/Secret Service and shares an existing Codex CLI session in place without copying rotating refresh tokens or overwriting existing CLI auth.
+- HTTP 403/429/5xx, malformed responses and network failures are no longer reported as expired authorization: only permanent OAuth rejection (401/rejected refresh) marks expired. In-app token exchange rejects forged callback state, validates redirect/verifier fields and reports one inline failure message without tokens.
+- OpenCode Go prefers the live v2 `opencode.db` credential ahead of stale legacy `auth.json`, supports browser device sign-in with token rotation in KWallet, and no longer mislabels 403/429/5xx as expiry. Claude Code refreshes expired OAuth under a file lock and distinguishes expired OAuth from rejected API keys.
+- Added deterministic OAuth/JWT/refresh/locking, mock-provider, browser PKCE callback/state and app-session tests (`test_codexauth`, `test_loginflow`, extended `test_providers`/`test_monitor`), while retaining existing version-consistency checks.
+
 ## 0.3.0 — 2026-12-22
 
 ### Fixed

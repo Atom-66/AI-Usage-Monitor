@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.3.0
+Version:        0.3.1
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,10 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.3.1-1
+- ChatGPT/Codex and Claude OAuth refresh safety: shared file locks, atomic 0600 writes preserving unknown fields, app sessions in KWallet, 403/429/5xx no longer reported as expired.
+- OpenCode Go late-v2 credential precedence and browser device sign-in; regression tests for refresh, locking, PKCE callback/state and login flows.
+
 * Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.3.0-1
 - UI ergonomics, responsive layouts, theme-aware symbolic applet icon and content-sized Plasma popup.
 - Settings reorganised into Integrations, General and Diagnostics; clearer provider setup and diagnostics.

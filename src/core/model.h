@@ -102,6 +102,7 @@ struct ProviderSnapshot {
     QString authStatus = "unknown";  // authorized | unauthorized | expired | missing_key | unknown
     QString connection = "offline";  // online | offline | error | degraded | not_configured
     QString error;
+    QDateTime lastSuccessAt;
     QDateTime updatedAt;
     QString source;
     QString confidence = "unknown";

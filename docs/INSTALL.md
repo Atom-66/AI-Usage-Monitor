@@ -131,16 +131,24 @@ aium-ctl providers           # provider types and capabilities
 
 ## Provider authentication
 
-- **OpenCode Go**: store `OPENCODE_GO_API_KEY` in KWallet via Settings → Providers, or
-  export `OPENCODE_GO_API_KEY`, or point `options.keyFile` at an existing key file.
+- **OpenCode Go**: store `OPENCODE_GO_API_KEY` in KWallet via Settings → Providers, use
+  the browser **Sign in to OpenCode Go** device flow, export `OPENCODE_GO_API_KEY`, or
+  point `options.keyFile` at an existing key file. An existing OpenCode v2 CLI session
+  in `~/.local/share/opencode/opencode.db` (or legacy `auth.json`) is detected read-only.
 - **OpenRouter**: `OPENROUTER_API_KEY` (management/owner key for `/credits` balance).
 - **Google Antigravity**: sign in once with `agy login`; no extra key is needed.
 - **GitHub Copilot**: `GH_TOKEN` with billing/Plan read permission, or store the token
   in Settings.
 - **Hermes Agent**: no configuration needed for local Hermes; optional custom
   `dbPath`, `projectsDb`, `kanbanDb` in provider options.
-- **Codex / Claude Code**: use existing `codex login` / Claude Code login; the monitor
-  only reads the credential to query usage and never refreshes or rewrites it.
+- **Codex / Claude Code**: sign in from Settings with **Zaloguj / Zaloguj ponownie**
+  (opens the system default browser; Codex uses official PKCE on a loopback port and
+  stores the app session only in KWallet/Secret Service), or reuse an existing
+  `codex login` / Claude Code session. Existing CLI sessions keep rotating refresh
+  tokens in place; refresh uses the official endpoints under a file lock and never
+  overwrites credentials on failure. **Zmień konto** starts a fresh sign-in,
+  **Użyj istniejącej sesji** adopts a CLI login, and **Odłącz** removes the stored
+  session.
 - **DeepSeek / OpenAI Admin / Anthropic Admin**: store the API key (admin key for
   OpenAI/Anthropic cost reports) in Settings or via environment variables.
 

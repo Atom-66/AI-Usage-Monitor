@@ -158,6 +158,7 @@ QJsonObject ProviderSnapshot::toJson() const
     o.insert("connection", connection);
     o.insert("error", error);
     o.insert("updatedAt", updatedAt.isValid() ? updatedAt.toUTC().toString(Qt::ISODate) : QString());
+    o.insert("lastSuccessAt", lastSuccessAt.isValid() ? lastSuccessAt.toUTC().toString(Qt::ISODate) : QString());
     o.insert("source", source);
     o.insert("confidence", confidence);
     o.insert("configured", configured);
@@ -218,6 +219,7 @@ ProviderSnapshot ProviderSnapshot::fromJson(const QJsonObject &o)
     s.connection = o.value("connection").toString("offline");
     s.error = o.value("error").toString();
     s.updatedAt = parseIso(o.value("updatedAt").toString());
+    s.lastSuccessAt = parseIso(o.value("lastSuccessAt").toString());
     s.source = o.value("source").toString();
     s.confidence = o.value("confidence").toString("unknown");
     s.configured = o.value("configured").toBool();

@@ -36,15 +36,18 @@ remaining allowance, reset countdowns and subscription information.
   upcoming renewals, low balance, budget alerts and lost authorization — configurable
   globally and per provider.
 - **Security**: secrets only in KWallet/Secret Service (or environment variables /
-  existing CLI key files), read-only provider access, no telemetry, no model calls for
-  monitoring, no purchases or subscription changes.
+  existing CLI credential files, which are read only at the user's choice), no
+  telemetry, no model calls for monitoring, no purchases or subscription changes.
+  Codex/Claude OAuth refresh uses the official token endpoints under an inter-process
+  file lock, preserves unknown credential fields and writes atomically; rotating
+  Codex CLI refresh tokens are shared in place, never copied into a second store.
 - **English (default) and full Polish translation**.
 
 ## Verified integrations (v0.2.0)
 
 | Provider | What is read | Auth | 0.1.0 verification |
 |---|---|---|---|
-| **OpenCode Go** | Rolling 5-hour, weekly and monthly windows + reset times from `GET /zen/go/v1/usage`; available models; local OpenCode session stats from its SQLite DB | `OPENCODE_GO_API_KEY`, key file, or KWallet | **Verified live** |
+| **OpenCode Go** | Rolling 5-hour, weekly and monthly windows + reset times from `GET /zen/go/v1/usage`; available models; local OpenCode session stats from its SQLite DB | OpenCode Console browser device sign-in, `OPENCODE_GO_API_KEY`, key file, KWallet, or existing OpenCode v2 CLI session (read-only) | **Verified live**; browser sign-in and credential fallback tested |
 | **Google Antigravity** | Gemini and Claude/GPT shared pools (5-hour + weekly), reset times, models per pool from `agy usage --json` | Existing `agy login` | **Verified live** |
 | **GitHub Copilot** | Monthly AI credits usage, tokens and per-model breakdown from the official GitHub billing API | GitHub PAT with billing/Plan read | **Verified live** |
 | **Hermes Agent** | Tokens by model/provider/project, active agents/tasks, costs when recorded; local read-only SQLite or remote read-only dashboard API | None (local) or browser PKCE sign-in (remote, tokens in KWallet) | **Verified live (local)**; remote API/parser + PKCE endpoint tested, full sign-in needs your account |
@@ -52,8 +55,8 @@ remaining allowance, reset countdowns and subscription information.
 | **DeepSeek API** | Prepaid balance (`/user/balance`) | API key | Implemented + parser tested; needs key |
 | **OpenAI API** | Organization costs (`/v1/organization/costs`) | Admin API key | Implemented + parser tested; needs key |
 | **Anthropic API** | Organization cost report | Admin API key | Implemented + parser tested; needs key |
-| **ChatGPT / Codex** | 5-hour/weekly Codex windows + local Codex session logs | Existing Codex CLI login | Implemented + parser tested; needs login |
-| **Claude / Claude Code** | 5-hour/weekly/Opus/Sonnet windows + local Claude Code logs | Existing Claude Code login | Implemented + parser tested; needs login |
+| **ChatGPT / Codex** | 5-hour/weekly Codex windows, plan, credits/reset bank and reset times + local Codex session logs | Browser sign-in from Settings (PKCE, system default browser) or existing Codex CLI login (shared safely; automatic refresh) | Implemented + parser, refresh and lock tests; live sign-in needs your account |
+| **Claude / Claude Code** | 5-hour/weekly/Opus/Sonnet windows + local Claude Code logs | Existing Claude Code login (automatic OAuth refresh) | Implemented + parser and refresh tests; needs login |
 | **Google AI Pro / Gemini API** | No public usage/quota API exists → explicit unavailable state + manual subscription | — | Unavailable by design (verified) |
 
 The monitor never presents ChatGPT/Claude/Google AI Pro consumer plans as paid API
@@ -126,8 +129,11 @@ autostart.
 - Configure API keys in **Settings → Providers** (stored in KWallet/Secret Service) or
   via environment variables such as `OPENCODE_GO_API_KEY`, `OPENROUTER_API_KEY`,
   `GH_TOKEN`, `DEEPSEEK_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`.
-- Antigravity uses the existing `agy` login; Codex/Claude Code use their existing CLI
-  logins read-only (the monitor never refreshes or modifies tokens).
+- Antigravity uses the existing `agy` login. ChatGPT/Codex can be connected directly
+  from Settings (browser PKCE sign-in, or reuse an existing Codex CLI session).
+  ChatGPT/Codex and Claude Code refresh expired OAuth tokens automatically through the
+  official endpoints using a shared file lock and atomic writes; failed refreshes never
+  overwrite credentials. Local CLI token history is shown separately from quota usage.
 - Hermes integration reads local Hermes databases or connects read-only to a Hermes
 dashboard URL you configure (browser PKCE sign-in; no address is embedded in the project).
 - Manual subscription price/renewal data is marked **MANUAL**; automatic data is
@@ -142,7 +148,10 @@ dashboard URL you configure (browser PKCE sign-in; no address is embedded in the
   standard Qt 6 / Plasma components and was not runtime-tested on this host.
 - OpenRouter, DeepSeek, OpenAI/Anthropic Admin APIs, Codex and Claude Code integrations
   are implemented against official/documented endpoints and covered by unit tests, but
-  live verification requires the respective credentials/CLI logins.
+  live verification requires the respective credentials/CLI logins. The real ChatGPT
+  OAuth sign-in and Codex usage endpoint were probed on the build host (endpoint
+  reachable; credential-gated operations rejected fake tokens correctly), but a
+  completed account sign-in requires your browser session/account.
 - Google AI Pro / Gemini API usage is not publicly exposed; the app shows it as
   unavailable and accepts manual subscription details.
 - Per-model OpenRouter analytics (management API) is not queried.

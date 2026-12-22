@@ -67,10 +67,16 @@ void DeepSeekProvider::fetch(Done done)
     m_http.get(QUrl(base + "/user/balance"),
                {{"Authorization", "Bearer " + token.toUtf8()}, {"Accept", "application/json"}}, 12000,
                [this, snap, done](const HttpResponse &resp) mutable {
-                   if (resp.status == 401 || resp.status == 403) {
+                   if (resp.status == 401) {
                        snap.authStatus = "unauthorized";
                        snap.connection = "error";
-                       snap.error = "DeepSeek rejected the API key";
+                       snap.error = "DeepSeek rejected the API key (HTTP 401)";
+                       snap.confidence = "unavailable";
+                       markUnavailable(snap, "balance", snap.error);
+                   } else if (resp.status == 403) {
+                       snap.authStatus = "authorized";
+                       snap.connection = "degraded";
+                       snap.error = "DeepSeek API key lacks balance access (HTTP 403)";
                        snap.confidence = "unavailable";
                        markUnavailable(snap, "balance", snap.error);
                    } else if (!resp.ok()) {

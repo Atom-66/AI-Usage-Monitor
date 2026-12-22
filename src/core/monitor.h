@@ -38,6 +38,8 @@ public:
     QJsonObject subscriptionsView() const;
     QJsonObject setupInfo() const;
     QString useExistingAuth(const QString &providerId, QString *error = nullptr);
+    QString setCodexAuth(const QString &providerId, const QString &authJson, QString *error = nullptr);
+    bool disconnectProvider(const QString &providerId, QString *error = nullptr);
     bool exportHistory(const QString &path, int days, QString *error = nullptr) const;
 
     QString refreshProvider(const QString &id, bool manual = true);

@@ -174,19 +174,31 @@ void AntigravityProvider::fetch(Done done)
                     snap.confidence = "live";
                 } else {
                     const QString combined = QString::fromUtf8(err + out).toLower();
-                    if (combined.contains("login") || combined.contains("auth") || combined.contains("sign in")) {
-                        snap.authStatus = "unauthorized";
-                        snap.connection = "error";
-                        snap.error = "Antigravity CLI is not signed in (run `agy login`)";
+                    const bool authFailure = combined.contains("not logged in")
+                                             || combined.contains("not signed in")
+                                             || combined.contains("login required")
+                                             || combined.contains("please log in")
+                                             || combined.contains("please login")
+                                             || combined.contains("unauthenticated")
+                                             || combined.contains("unauthorized")
+                                             || combined.contains("session expired")
+                                             || combined.contains("token expired")
+                                             || combined.contains("http 401")
+                                             || combined.contains(" 401");
+                    if (authFailure) {
+                        snap.authStatus = combined.contains("expired") ? QStringLiteral("expired")
+                                                                       : QStringLiteral("unauthorized");
+                        snap.connection = QStringLiteral("error");
+                        snap.error = QStringLiteral("Antigravity CLI is not signed in (run `agy login` or use Reconnect)");
                     } else {
-                        snap.authStatus = "unknown";
-                        snap.connection = "error";
+                        snap.authStatus = QStringLiteral("unknown");
+                        snap.connection = QStringLiteral("error");
                         snap.error = parseErr.isEmpty()
                                          ? QStringLiteral("Antigravity CLI failed (exit %1): %2")
                                                .arg(code).arg(QString::fromUtf8(err).trimmed().left(200))
                                          : parseErr;
                     }
-                    snap.confidence = "unavailable";
+                    snap.confidence = QStringLiteral("unavailable");
                 }
                 done(snap);
             });

@@ -419,11 +419,36 @@ void HermesProvider::refreshRemote(const QString &base, const QJsonObject &token
                             requestRemote(base, updated.value("access_token").toString(), updated,
                                           true, true, snap, done);
                         } else {
-                            snap.authStatus = "expired";
-                            snap.connection = "error";
-                            snap.error = resp.status == 401 || resp.status == 403
-                                             ? QStringLiteral("Hermes session expired — sign in again")
-                                             : QStringLiteral("Hermes token refresh failed (HTTP %1)").arg(resp.status);
+                            QString errCode;
+                            if (resp.json.isObject()) {
+                                const QJsonObject o = resp.json.object();
+                                errCode = o.value("error").toString();
+                                if (errCode.isEmpty() && o.value("error").isObject())
+                                    errCode = o.value("error").toObject().value("code").toString();
+                                if (errCode.isEmpty())
+                                    errCode = o.value("error_code").toString();
+                            }
+                            const bool permanent = resp.status == 401 || resp.status == 403
+                                                   || (resp.status == 400
+                                                       && (errCode == "invalid_grant"
+                                                           || errCode.startsWith("refresh_token_")));
+                            if (permanent) {
+                                snap.authStatus = "expired";
+                                snap.connection = "error";
+                                snap.error = QStringLiteral("Hermes session expired — sign in again");
+                            } else {
+                                // Network/5xx/429 failures are transient, not proof of an expired session.
+                                snap.authStatus = "unknown";
+                                snap.connection = "error";
+                                if (resp.status == 429)
+                                    snap.error = QStringLiteral("Hermes sign-in service is rate-limited (HTTP 429); retry later");
+                                else if (resp.status >= 500)
+                                    snap.error = QStringLiteral("Hermes sign-in service is temporarily unavailable (HTTP %1)").arg(resp.status);
+                                else if (resp.status == 0 && !resp.error.isEmpty())
+                                    snap.error = QStringLiteral("Could not reach Hermes sign-in service: ") + resp.error;
+                                else
+                                    snap.error = QStringLiteral("Could not refresh Hermes session (HTTP %1)").arg(resp.status);
+                            }
                             snap.confidence = "unavailable";
                             done(snap);
                         }

@@ -78,4 +78,27 @@ void HttpClient::postJson(const QUrl &url, const QList<QPair<QByteArray, QByteAr
     });
 }
 
+void HttpClient::postForm(const QUrl &url, const QList<QPair<QByteArray, QByteArray>> &headers,
+                          const QByteArray &body, int timeoutMs, Callback cb)
+{
+    QNetworkRequest req(url);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/0.1"));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
+    for (const auto &h : headers)
+        req.setRawHeader(h.first, h.second);
+    QNetworkReply *reply = m_nam.post(req, body);
+    QTimer *timer = new QTimer(reply);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, reply, [reply]() {
+        if (reply->isRunning())
+            reply->abort();
+    });
+    timer->start(timeoutMs);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, timer]() {
+        timer->stop();
+        finish(reply, cb);
+    });
+}
+
 } // namespace aium

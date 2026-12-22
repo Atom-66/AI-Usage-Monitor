@@ -1,4 +1,5 @@
 #include "core/detection.h"
+#include "core/codexauth.h"
 
 #include <QAtomicInt>
 #include <QDir>
@@ -191,12 +192,38 @@ QString findAntigravityCli(const QString &explicitPath)
 
 bool codexAuthPresent()
 {
-    const QString path = QDir::homePath() + "/.codex/auth.json";
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
+    QJsonObject doc;
+    if (!CodexAuth::loadAuthFile(CodexAuth::resolveAuthFile(), &doc))
         return false;
-    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-    return !o.isEmpty();
+    CodexAuth::TokenInfo info;
+    return CodexAuth::parseAuthDocument(doc, &info);
+}
+
+QJsonObject codexSessionInfo()
+{
+    const QString path = CodexAuth::resolveAuthFile();
+    QJsonObject out{{QStringLiteral("authFound"), false},
+                    {QStringLiteral("authPath"), path}};
+    QJsonObject doc;
+    CodexAuth::TokenInfo info;
+    if (!QFileInfo::exists(path) || !CodexAuth::loadAuthFile(path, &doc)
+        || !CodexAuth::parseAuthDocument(doc, &info))
+        return out;
+    const bool expired = info.expiresAt.isValid()
+                         && info.expiresAt <= QDateTime::currentDateTimeUtc();
+    out.insert(QStringLiteral("authFound"), true);
+    out.insert(QStringLiteral("hasAccessToken"), !info.accessToken.isEmpty());
+    out.insert(QStringLiteral("hasRefreshToken"), !info.refreshToken.isEmpty());
+    out.insert(QStringLiteral("expired"), expired);
+    if (!info.email.isEmpty())
+        out.insert(QStringLiteral("email"), info.email);
+    if (!info.planType.isEmpty())
+        out.insert(QStringLiteral("plan"), CodexAuth::planDisplayName(info.planType));
+    if (!info.authMode.isEmpty())
+        out.insert(QStringLiteral("authMode"), info.authMode);
+    if (info.expiresAt.isValid())
+        out.insert(QStringLiteral("expiresAt"), info.expiresAt.toUTC().toString(Qt::ISODate));
+    return out;
 }
 
 bool claudeAuthPresent()
@@ -241,10 +268,7 @@ QJsonObject detectAll()
                          {QStringLiteral("envPresent"), envPresent(QStringLiteral("OPENCODE_GO_API_KEY"))
                                                         || envPresent(QStringLiteral("OPENCODE_API_KEY"))}});
 
-    const QString codexPath = QDir::homePath() + "/.codex/auth.json";
-    o.insert(QStringLiteral("codex"),
-             QJsonObject{{QStringLiteral("authFound"), codexAuthPresent()},
-                         {QStringLiteral("authPath"), codexPath}});
+    o.insert(QStringLiteral("codex"), codexSessionInfo());
 
     const QString claudePath = QDir::homePath() + "/.claude/.credentials.json";
     o.insert(QStringLiteral("claude-code"),

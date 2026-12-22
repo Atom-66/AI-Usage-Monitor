@@ -58,6 +58,7 @@ public:
     Q_INVOKABLE QString removeProvider(const QString &id);
     Q_INVOKABLE void refreshSetupInfo();
     Q_INVOKABLE QString useExistingAuth(const QString &providerId);
+    Q_INVOKABLE QString disconnectProvider(const QString &providerId);
     Q_INVOKABLE QString installComponent(const QString &component);
     Q_INVOKABLE QString startCliLogin(const QString &providerType);
     Q_INVOKABLE QString startHermesLogin(const QString &providerId, const QString &baseUrl);

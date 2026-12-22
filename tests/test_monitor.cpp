@@ -1,4 +1,5 @@
 #include "core/monitor.h"
+#include "core/codexauth.h"
 #include "providers/helpers.h"
 
 #include <QJsonArray>
@@ -9,6 +10,31 @@
 #include <QtTest>
 
 using namespace aium;
+
+namespace {
+const ProviderConfig *findProvider(const AppSettings &settings, const QString &id)
+{
+    for (const auto &p : settings.providers)
+        if (p.id == id)
+            return &p;
+    return nullptr;
+}
+
+QString testIdTokenStub()
+{
+    const QJsonObject header{{"alg", "none"}, {"typ", "JWT"}};
+    const QJsonObject claims{
+        {"email", "test@example.com"},
+        {"https://api.openai.com/auth", QJsonObject{{"chatgpt_plan_type", "plus"},
+                                                    {"chatgpt_account_id", "acct-test"}}},
+    };
+    auto b64 = [](const QJsonDocument &d) {
+        return QString::fromLatin1(d.toJson(QJsonDocument::Compact)
+                                       .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    };
+    return b64(QJsonDocument(header)) + "." + b64(QJsonDocument(claims)) + ".sig";
+}
+} // namespace
 
 class TestMonitor : public QObject {
     Q_OBJECT
@@ -196,6 +222,65 @@ private slots:
         QCOMPARE(Monitor::backoffSeconds(300, 4), 1800);
         QCOMPARE(Monitor::backoffSeconds(30, 1), 30);
         QCOMPARE(Monitor::backoffSeconds(30, 10), 1800);
+    }
+
+    void codexAuthLifecycle()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        QJsonObject settings = m.settings().toJson();
+        QJsonArray providers = settings.value("providers").toArray();
+        const QString authFile = dir.path() + "/cli-auth.json";
+        for (int i = 0; i < providers.size(); ++i) {
+            QJsonObject p = providers[i].toObject();
+            if (p.value("id").toString() == "codex") {
+                p.insert("options", QJsonObject{
+                                       {"codexAuthSource", "auto"},
+                                       {"authFile", authFile},
+                                       {"usageUrl", "http://127.0.0.1:9/usage"},
+                                       {"tokenUrl", "http://127.0.0.1:9/token"},
+                                       {"sessionsDir", dir.path() + "/sessions"},
+                                   });
+            }
+            providers[i] = p;
+        }
+        settings.insert("providers", providers);
+        QVERIFY(m.updateSettings(settings, &err));
+
+        const QString idToken = testIdTokenStub();
+        const QJsonObject doc = CodexAuth::makeAuthDocument("fake-access-token", "fake-refresh-token", idToken);
+        const QString compact = QString::fromUtf8(QJsonDocument(doc).toJson(QJsonDocument::Compact));
+        QCOMPARE(m.setCodexAuth("codex", compact, &err), QString("stored"));
+        const ProviderConfig *cfg = findProvider(m.settings(), "codex");
+        QVERIFY(cfg != nullptr);
+        QVERIFY(cfg->enabled);
+        QCOMPARE(cfg->options.value("codexAuthSource").toString(), QString("app"));
+        QVERIFY(m.secretStore()->get(cfg->secretKey).contains("fake-refresh-token"));
+        const QString snap = m.snapshotJsonString();
+        QVERIFY(!snap.contains("fake-access-token"));
+        QVERIFY(!snap.contains("fake-refresh-token"));
+
+        QVERIFY(m.disconnectProvider("codex", &err));
+        cfg = findProvider(m.settings(), "codex");
+        QVERIFY(cfg != nullptr);
+        QVERIFY(!cfg->enabled);
+        QCOMPARE(cfg->options.value("codexAuthSource").toString(), QString("none"));
+        QVERIFY(m.secretStore()->get(cfg->secretKey).isEmpty());
+
+        // Existing Codex CLI session can be adopted without copying rotating refresh tokens.
+        QJsonObject cliDoc = CodexAuth::makeAuthDocument("cli-access", "cli-refresh", idToken);
+        QVERIFY(CodexAuth::writeAuthFileAtomic(authFile, cliDoc, &err));
+        const QString adopted = m.useExistingAuth("codex", &err);
+        QVERIFY2(!adopted.isEmpty(), qPrintable(err));
+        cfg = findProvider(m.settings(), "codex");
+        QVERIFY(cfg != nullptr);
+        QVERIFY(cfg->enabled);
+        QCOMPARE(cfg->options.value("codexAuthSource").toString(), QString("cli"));
+        QVERIFY(m.secretStore()->get(cfg->secretKey).isEmpty());
+        QTest::qWait(50);
     }
 
     void secretsNeverInSnapshotOrDiagnostics()

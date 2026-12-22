@@ -1,7 +1,8 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "core/codexauth.h"
+#include "core/secretstore.h"
 
-#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -9,9 +10,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
-#include <functional>
-#include <memory>
+#include <QJsonParseError>
+#include <QPointer>
+#include <QSharedPointer>
+#include <QTimer>
 
 namespace aium {
 
@@ -30,94 +32,95 @@ Capability CodexProvider::declaredCapabilities() const
 }
 
 namespace {
-QString titleCase(const QString &s)
-{
-    if (s.isEmpty())
-        return {};
-    return s.left(1).toUpper() + s.mid(1);
-}
 
-QDateTime resetFromJson(const QJsonValue &v)
+double jsonNumber(const QJsonValue &v, double fallback = 0.0)
 {
-    return parseResetValue(v);
-}
-
-QByteArray decodeJwtPayload(const QString &jwt)
-{
-    const QStringList parts = jwt.split('.');
-    if (parts.size() < 2)
-        return {};
-    QByteArray b = parts.at(1).toLatin1();
-    b = b.replace('-', '+').replace('_', '/');
-    while (b.size() % 4 != 0)
-        b.append('=');
-    return QByteArray::fromBase64(b);
-}
-
-// Returns the JWT "exp" claim in Unix milliseconds, or 0 when unavailable.
-qint64 jwtExpMs(const QString &token)
-{
-    const QJsonDocument doc = QJsonDocument::fromJson(decodeJwtPayload(token));
-    if (!doc.isObject())
-        return 0;
-    const QJsonValue v = doc.object().value(QStringLiteral("exp"));
-    if (!v.isDouble())
-        return 0;
-    const qint64 secs = qint64(v.toDouble());
-    return secs > 0 ? secs * 1000 : 0;
-}
-
-QString jwtAccountId(const QString &idToken)
-{
-    const QJsonDocument doc = QJsonDocument::fromJson(decodeJwtPayload(idToken));
-    if (!doc.isObject())
-        return {};
-    const QJsonObject auth = doc.object().value(QStringLiteral("https://api.openai.com/auth")).toObject();
-    return auth.value(QStringLiteral("chatgpt_account_id")).toString().trimmed();
-}
-
-bool writeAuthAtomic(const QString &path, const QJsonObject &root, QString *error)
-{
-    const QFileInfo fi(path);
-    if (!QDir().mkpath(fi.absolutePath())) {
-        if (error)
-            *error = QStringLiteral("cannot create auth directory");
-        return false;
+    if (v.isDouble())
+        return v.toDouble();
+    if (v.isString()) {
+        bool ok = false;
+        const double n = v.toString().trimmed().toDouble(&ok);
+        return ok ? n : fallback;
     }
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) {
-        if (error)
-            *error = f.errorString();
-        return false;
+    return fallback;
+}
+
+qint64 jsonInt(const QJsonValue &v, qint64 fallback = 0)
+{
+    if (v.isDouble())
+        return qint64(v.toDouble());
+    if (v.isString()) {
+        bool ok = false;
+        const qint64 n = v.toString().trimmed().toLongLong(&ok);
+        return ok ? n : fallback;
     }
-    f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    if (!f.commit()) {
-        if (error)
-            *error = f.errorString();
-        return false;
+    return fallback;
+}
+
+QDateTime resetFromWindow(const QJsonObject &w, const QDateTime &now)
+{
+    if (w.contains(QStringLiteral("reset_at")))
+        return parseResetValue(w.value(QStringLiteral("reset_at")));
+    const double after = jsonNumber(w.value(QStringLiteral("reset_after_seconds")), -1.0);
+    if (after >= 0)
+        return now.addSecs(qint64(after));
+    return {};
+}
+
+QString windowKeyForSeconds(qint64 secs)
+{
+    if (secs == 18000)
+        return QStringLiteral("rolling");
+    if (secs == 604800)
+        return QStringLiteral("weekly");
+    if (secs == 86400)
+        return QStringLiteral("daily");
+    if (secs == 2592000)
+        return QStringLiteral("monthly");
+    if (secs == 3600)
+        return QStringLiteral("hourly");
+    return QStringLiteral("custom");
+}
+
+QString windowNameForSeconds(qint64 secs, const QString &fallback)
+{
+    switch (secs) {
+    case 18000:
+        return QStringLiteral("5-hour limit");
+    case 604800:
+        return QStringLiteral("Weekly limit");
+    case 86400:
+        return QStringLiteral("Daily limit");
+    case 2592000:
+        return QStringLiteral("Monthly limit");
+    case 3600:
+        return QStringLiteral("Hourly limit");
+    default:
+        return fallback;
     }
-    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    return true;
 }
 
 void addWindow(const QJsonObject &w, const QString &fallbackName, const QString &windowKey,
-               const QString &idSuffix, ProviderSnapshot &snap)
+               const QString &idSuffix, ProviderSnapshot &snap, const QDateTime &now)
 {
-    if (w.isEmpty() || !w.contains("used_percent"))
+    if (w.isEmpty() || !w.contains(QStringLiteral("used_percent"))
+        || w.value(QStringLiteral("used_percent")).isNull())
         return;
-    const double used = w.value("used_percent").toDouble();
-    const qint64 secs = qint64(w.value("limit_window_seconds").toDouble(0));
+    const double used = jsonNumber(w.value(QStringLiteral("used_percent")));
+    qint64 secs = jsonInt(w.value(QStringLiteral("limit_window_seconds")));
+    if (secs <= 0)
+        secs = jsonInt(w.value(QStringLiteral("window_minutes"))) * 60;
     QString name = fallbackName;
     QString window = windowKey;
-    if (secs == 18000) {
-        name = "5-hour limit";
-        window = "rolling";
-    } else if (secs == 604800) {
-        name = "Weekly limit";
-        window = "weekly";
+    if (secs > 0) {
+        name = windowNameForSeconds(secs, fallbackName);
+        const QString mapped = windowKeyForSeconds(secs);
+        if (mapped != QLatin1String("custom"))
+            window = mapped;
     }
-    snap.limits.append(percentLimit("codex-" + idSuffix, name, "subscription", window, used,
-                                    resetFromJson(w.value("reset_at")), "Codex usage API", "high"));
+    snap.limits.append(percentLimit(QStringLiteral("codex-") + idSuffix, name, QStringLiteral("subscription"),
+                                    window, used, resetFromWindow(w, now),
+                                    QStringLiteral("Codex usage API"), QStringLiteral("high")));
 }
 
 void readCodexSessions(const QString &dir, ProviderSnapshot &snap, QString &note)
@@ -138,7 +141,7 @@ void readCodexSessions(const QString &dir, ProviderSnapshot &snap, QString &note
         const QDateTime modified = QFileInfo(path).lastModified();
         ++files;
         qint64 fileIn = 0, fileOut = 0, fileCache = 0, fileReason = 0;
-        QString model = "codex";
+        QString model = QStringLiteral("codex");
         while (!f.atEnd()) {
             const QByteArray line = f.readLine().trimmed();
             if (line.isEmpty())
@@ -147,21 +150,21 @@ void readCodexSessions(const QString &dir, ProviderSnapshot &snap, QString &note
             if (!doc.isObject())
                 continue;
             const QJsonObject o = doc.object();
-            const QJsonObject payload = o.value("payload").toObject();
-            if (o.value("type").toString() == "session_meta") {
-                const QString m = payload.value("model").toString();
+            const QJsonObject payload = o.value(QStringLiteral("payload")).toObject();
+            if (o.value(QStringLiteral("type")).toString() == QLatin1String("session_meta")) {
+                const QString m = payload.value(QStringLiteral("model")).toString();
                 if (!m.isEmpty())
                     model = m;
-            } else if (payload.value("type").toString() == "token_count") {
-                const QJsonObject info = payload.value("info").toObject();
-                QJsonObject total = info.value("total_token_usage").toObject();
+            } else if (payload.value(QStringLiteral("type")).toString() == QLatin1String("token_count")) {
+                const QJsonObject info = payload.value(QStringLiteral("info")).toObject();
+                QJsonObject total = info.value(QStringLiteral("total_token_usage")).toObject();
                 if (total.isEmpty())
-                    total = payload.value("total_token_usage").toObject();
+                    total = payload.value(QStringLiteral("total_token_usage")).toObject();
                 if (!total.isEmpty()) {
-                    fileIn = qMax(fileIn, qint64(total.value("input_tokens").toDouble()));
-                    fileOut = qMax(fileOut, qint64(total.value("output_tokens").toDouble()));
-                    fileCache = qMax(fileCache, qint64(total.value("cached_input_tokens").toDouble()));
-                    fileReason = qMax(fileReason, qint64(total.value("reasoning_output_tokens").toDouble()));
+                    fileIn = qMax(fileIn, qint64(jsonNumber(total.value(QStringLiteral("input_tokens")))));
+                    fileOut = qMax(fileOut, qint64(jsonNumber(total.value(QStringLiteral("output_tokens")))));
+                    fileCache = qMax(fileCache, qint64(jsonNumber(total.value(QStringLiteral("cached_input_tokens")))));
+                    fileReason = qMax(fileReason, qint64(jsonNumber(total.value(QStringLiteral("reasoning_output_tokens")))));
                 }
             }
         }
@@ -191,63 +194,22 @@ void readCodexSessions(const QString &dir, ProviderSnapshot &snap, QString &note
     snap.outputTokens = totalOut;
     snap.cacheReadTokens = totalCache;
     snap.reasoningTokens = totalReason;
+    snap.requests = daily.size();
     ModelUsage m;
-    m.model = "codex";
+    m.model = QStringLiteral("codex");
     m.inputTokens = totalIn;
     m.outputTokens = totalOut;
     m.requests = daily.size();
     snap.models.append(m);
     for (const auto &d : daily)
         snap.daily.append(d);
-    snap.details.append(QStringLiteral("Local Codex CLI session logs: %1 tokens (medium confidence, derived from rollouts)").arg(totalIn + totalOut));
+    snap.details.append(QStringLiteral("Local Codex CLI session logs: %1 tokens (medium confidence, derived from rollouts; not quota usage)")
+                            .arg(totalIn + totalOut));
+    snap.extras.insert(QStringLiteral("tokensScope"), QStringLiteral("local-logs"));
+    snap.extras.insert(QStringLiteral("localInputTokens"), double(totalIn));
+    snap.extras.insert(QStringLiteral("localOutputTokens"), double(totalOut));
 }
 
-struct CodexCtx {
-    ProviderSnapshot snap;
-    Provider::Done done;
-    QString token;
-    QString refreshToken;
-    QString idToken;
-    QString accountId;
-    QString authPath;
-    QString usageUrl;
-    QString refreshUrl;
-    QString clientId;
-    QJsonObject authRoot;
-    bool fromAuthFile = false;
-    bool refreshed = false;
-    bool finished = false;
-    HttpClient http;
-    FormHttp form;
-    std::function<void()> runUsage;
-    std::function<void(bool)> runRefresh;
-};
-
-void finishExpired(const std::shared_ptr<CodexCtx> &ctx, const QString &technical)
-{
-    if (ctx->finished)
-        return;
-    ctx->finished = true;
-    ProviderSnapshot &snap = ctx->snap;
-    snap.authStatus = QStringLiteral("expired");
-    snap.connection = QStringLiteral("error");
-    snap.error = QStringLiteral("Codex authorization expired. Sign in again.");
-    snap.confidence = QStringLiteral("unavailable");
-    snap.unavailable.append(QStringLiteral("usage: ") + technical);
-    ctx->done(snap);
-}
-
-void finishTransient(const std::shared_ptr<CodexCtx> &ctx, const QString &message)
-{
-    if (ctx->finished)
-        return;
-    ctx->finished = true;
-    ctx->snap.authStatus = QStringLiteral("unknown");
-    ctx->snap.connection = QStringLiteral("error");
-    ctx->snap.error = message;
-    ctx->snap.confidence = QStringLiteral("unavailable");
-    ctx->done(ctx->snap);
-}
 } // namespace
 
 void CodexProvider::parseUsagePayload(const QJsonDocument &doc, ProviderSnapshot &snap)
@@ -255,45 +217,74 @@ void CodexProvider::parseUsagePayload(const QJsonDocument &doc, ProviderSnapshot
     if (!doc.isObject())
         return;
     const QJsonObject root = doc.object();
-    const QJsonObject rate = root.contains("rate_limit") ? root.value("rate_limit").toObject() : root;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const QJsonObject rate = root.contains(QStringLiteral("rate_limit"))
+                                 ? root.value(QStringLiteral("rate_limit")).toObject()
+                                 : root;
     if (!rate.isEmpty()) {
-        addWindow(rate.value("primary_window").toObject(), "Session limit", "rolling", "session", snap);
-        addWindow(rate.value("secondary_window").toObject(), "Weekly limit", "weekly", "weekly", snap);
-        for (const auto &av : rate.value("additional_rate_limits").toArray()) {
-            const QJsonObject o = av.toObject();
-            const QString name = o.value("name").toString("Additional limit");
-            for (const auto &w : o.value("limit_windows").toArray()) {
-                const QJsonObject wo = w.toObject();
-                LimitInfo l = percentLimit("codex-" + name.toLower().replace(' ', '-') + "-" + wo.value("window_minutes").toString("window"),
-                                           name, "subscription", "custom", wo.value("used_percent").toDouble(),
-                                           resetFromJson(wo.value("reset_at")), "Codex usage API", "high");
-                snap.limits.append(l);
+        addWindow(rate.value(QStringLiteral("primary_window")).toObject(),
+                  QStringLiteral("Session limit"), QStringLiteral("rolling"),
+                  QStringLiteral("session"), snap, now);
+        addWindow(rate.value(QStringLiteral("secondary_window")).toObject(),
+                  QStringLiteral("Weekly limit"), QStringLiteral("weekly"),
+                  QStringLiteral("weekly"), snap, now);
+        auto addAdditional = [&](const QJsonArray &arr) {
+            for (const auto &av : arr) {
+                const QJsonObject o = av.toObject();
+                const QString name = o.value(QStringLiteral("name")).toString(
+                    o.value(QStringLiteral("model")).toString(
+                        o.value(QStringLiteral("limit_name")).toString(QStringLiteral("Additional limit"))));
+                QString slug = name.toLower();
+                slug.replace(' ', '-');
+                for (const auto &w : o.value(QStringLiteral("limit_windows")).toArray()) {
+                    const QJsonObject windowObj = w.toObject();
+                    addWindow(windowObj, name, QStringLiteral("custom"),
+                              slug + QStringLiteral("-") + windowObj.value(QStringLiteral("window_minutes")).toString(QStringLiteral("window")),
+                              snap, now);
+                }
+                if (!o.value(QStringLiteral("primary_window")).toObject().isEmpty())
+                    addWindow(o.value(QStringLiteral("primary_window")).toObject(), name,
+                              QStringLiteral("rolling"), slug + QStringLiteral("-session"), snap, now);
+                if (!o.value(QStringLiteral("secondary_window")).toObject().isEmpty())
+                    addWindow(o.value(QStringLiteral("secondary_window")).toObject(), name,
+                              QStringLiteral("weekly"), slug + QStringLiteral("-weekly"), snap, now);
             }
-        }
+        };
+        const QJsonArray rateAdditional = rate.value(QStringLiteral("additional_rate_limits")).toArray();
+        if (!rateAdditional.isEmpty())
+            addAdditional(rateAdditional);
+        else if (rate != root)
+            addAdditional(root.value(QStringLiteral("additional_rate_limits")).toArray());
     }
-    const QString plan = root.value("plan_type").toString();
+    const QString plan = root.value(QStringLiteral("plan_type")).toString().trimmed();
     if (!plan.isEmpty()) {
-        snap.plan = titleCase(plan);
-        snap.subscription.source = "auto";
-        snap.subscription.name = QStringLiteral("ChatGPT ") + snap.plan;
-        snap.subscription.status = "active";
-        snap.subscription.note = "Price and renewal date are managed by OpenAI and not exposed by the usage API";
+        snap.plan = CodexAuth::planDisplayName(plan);
     }
-    const QJsonObject credits = root.value("credits").toObject();
-    if (credits.value("has_credits").toBool()) {
-        if (credits.value("unlimited").toBool()) {
-            snap.details.append("Codex credits: unlimited");
-        } else if (credits.contains("balance")) {
+    if (!snap.plan.isEmpty()) {
+        QString subscriptionName = snap.plan;
+        if (!subscriptionName.startsWith(QStringLiteral("ChatGPT"), Qt::CaseInsensitive))
+            subscriptionName = QStringLiteral("ChatGPT ") + subscriptionName;
+        snap.subscription.source = QStringLiteral("auto");
+        snap.subscription.name = subscriptionName;
+        snap.subscription.status = QStringLiteral("active");
+        snap.subscription.note = QStringLiteral("Price and renewal date are managed by OpenAI and not exposed by the usage API");
+    }
+    const QJsonObject credits = root.value(QStringLiteral("credits")).toObject();
+    if (credits.value(QStringLiteral("has_credits")).toBool()) {
+        if (credits.value(QStringLiteral("unlimited")).toBool()) {
+            snap.details.append(QStringLiteral("Codex credits: unlimited"));
+        } else if (credits.contains(QStringLiteral("balance"))) {
             snap.hasBalance = true;
-            snap.balanceAmount = credits.value("balance").toDouble();
-            snap.balanceCurrency = "USD";
-            snap.balanceSource = "live";
+            snap.balanceAmount = jsonNumber(credits.value(QStringLiteral("balance")));
+            snap.balanceCurrency = QStringLiteral("USD");
+            snap.balanceSource = QStringLiteral("live");
         }
     }
-    const int banked = root.value("rate_limit_reset_credits").toObject().value("available_count").toInt();
+    const int banked = int(jsonInt(root.value(QStringLiteral("rate_limit_reset_credits")).toObject()
+                                       .value(QStringLiteral("available_count"))));
     if (banked > 0)
         snap.details.append(QStringLiteral("Banked rate-limit resets: %1").arg(banked));
-    const QString email = root.value("email").toString();
+    const QString email = root.value(QStringLiteral("email")).toString();
     if (!email.isEmpty())
         snap.account = email;
 }
@@ -301,202 +292,482 @@ void CodexProvider::parseUsagePayload(const QJsonDocument &doc, ProviderSnapshot
 void CodexProvider::fetch(Done done)
 {
     ProviderSnapshot snap = baseSnapshot();
-    snap.source = "Codex/ChatGPT usage API + local Codex CLI logs";
-    const QString authPath = expandPath(optionString("authFile", "~/.codex/auth.json"));
+    snap.source = QStringLiteral("ChatGPT / Codex usage API + local Codex CLI logs");
+    snap.extras.insert(QStringLiteral("tokensScope"), QStringLiteral("local-logs"));
+    QString localNote;
+    readCodexSessions(expandPath(optionString(QStringLiteral("sessionsDir"), QStringLiteral("~/.codex/sessions"))),
+                      snap, localNote);
+    if (!localNote.isEmpty())
+        markUnavailable(snap, QStringLiteral("local stats"), localNote);
 
-    QString token;
-    QString refreshToken;
-    QString idToken;
-    QString accountId;
-    QJsonObject authRoot;
-    bool fromAuthFile = false;
-    {
-        QFile f(authPath);
-        if (f.open(QIODevice::ReadOnly)) {
-            const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-            if (doc.isObject()) {
-                authRoot = doc.object();
-                const QJsonObject tokens = authRoot.value("tokens").toObject();
-                token = tokens.value("access_token").toString().trimmed();
-                refreshToken = tokens.value("refresh_token").toString().trimmed();
-                idToken = tokens.value("id_token").toString().trimmed();
-                accountId = tokens.value("account_id").toString().trimmed();
-                if (!token.isEmpty())
-                    fromAuthFile = true;
-            }
+    struct Flow {
+        ProviderSnapshot snap;
+        Done done;
+        QString source; // app | cli | token
+        QString authFile;
+        QString lockPath;
+        QJsonObject authDoc;
+        CodexAuth::TokenInfo info;
+        QString usageUrl;
+        bool hasRefresh = false;
+        bool finished = false;
+        QSharedPointer<CodexAuth::ProcessLock> lock;
+        std::function<void(const QString &, const QString &, bool)> requestUsage;
+        std::function<void(bool, bool, int)> refreshFlow;
+    };
+
+    auto flow = QSharedPointer<Flow>::create();
+    flow->snap = snap;
+    flow->done = done;
+    flow->usageUrl = optionString(QStringLiteral("usageUrl"), QString::fromLatin1(CodexAuth::kUsageUrl));
+
+    auto finish = [flow](ProviderSnapshot out) {
+        if (flow->finished)
+            return;
+        flow->finished = true;
+        if (flow->lock)
+            flow->lock->unlock();
+        auto cb = flow->done;
+        if (cb)
+            cb(out);
+    };
+    auto failTransient = [flow, finish](const QString &message) {
+        ProviderSnapshot out = flow->snap;
+        out.connection = QStringLiteral("error");
+        out.confidence = QStringLiteral("unavailable");
+        out.error = message;
+        if (out.authStatus.isEmpty() || out.authStatus == QLatin1String("unknown"))
+            out.authStatus = QStringLiteral("unknown");
+        finish(out);
+    };
+    auto failExpired = [flow, finish](const QString &message) {
+        ProviderSnapshot out = flow->snap;
+        out.authStatus = QStringLiteral("expired");
+        out.connection = QStringLiteral("error");
+        out.confidence = QStringLiteral("unavailable");
+        out.error = message;
+        out.extras.insert(QStringLiteral("needsLogin"), true);
+        finish(out);
+    };
+
+    const QString sourceOpt = optionString(QStringLiteral("codexAuthSource"), QStringLiteral("auto"))
+                                  .trimmed().toLower();
+    flow->authFile = CodexAuth::resolveAuthFile(optionString(QStringLiteral("authFile"), QStringLiteral("~/.codex/auth.json")));
+    flow->lockPath = CodexAuth::lockPathForAuthFile(flow->authFile);
+
+    const QString appSecret = secretValue(m_config.secretKey).trimmed();
+    QJsonObject appDoc;
+    CodexAuth::TokenInfo appInfo;
+    bool appJson = false;
+    QString appError;
+    if (!appSecret.isEmpty() && appSecret.startsWith('{')) {
+        QJsonParseError pe{};
+        const QJsonDocument d = QJsonDocument::fromJson(appSecret.toUtf8(), &pe);
+        if (d.isObject() && CodexAuth::parseAuthDocument(d.object(), &appInfo)) {
+            appDoc = d.object();
+            appJson = true;
+        } else {
+            appError = QStringLiteral("stored ChatGPT session is unreadable; sign in again");
         }
-    }
-    if (token.isEmpty()) {
-        token = resolveSecret().trimmed();
-        if (token.startsWith('{')) {
-            const QJsonObject o = QJsonDocument::fromJson(token.toUtf8()).object();
-            QString access = o.value(QStringLiteral("access_token")).toString().trimmed();
-            if (access.isEmpty())
-                access = o.value(QStringLiteral("access")).toString().trimmed();
-            if (access.isEmpty())
-                access = o.value(QStringLiteral("key")).toString().trimmed();
-            if (!access.isEmpty())
-                token = access;
-        }
+    } else if (!appSecret.isEmpty() && sourceOpt != QLatin1String("cli")
+               && sourceOpt != QLatin1String("none")) {
+        appInfo = CodexAuth::TokenInfo{};
+        appInfo.accessToken = appSecret;
     }
 
-    readCodexSessions(expandPath(optionString("sessionsDir", "~/.codex/sessions")), snap, snap.error);
-    if (snap.error.startsWith("no Codex CLI session logs"))
-        markUnavailable(snap, "local stats", snap.error);
-    snap.error.clear();
+    bool useApp = false, useCli = false;
+    if (sourceOpt == QLatin1String("none")) {
+        // disconnected: never silently reuse a detected CLI session
+    } else if (sourceOpt == QLatin1String("app")) {
+        useApp = appJson || !appInfo.accessToken.isEmpty();
+    } else if (sourceOpt == QLatin1String("cli")) {
+        useCli = true;
+    } else {
+        // auto: prefer an explicitly stored in-app session, then a detected Codex CLI login
+        if (appJson || !appInfo.accessToken.isEmpty())
+            useApp = true;
+        else if (QFileInfo::exists(flow->authFile))
+            useCli = true;
+    }
 
-    if (token.isEmpty()) {
-        snap.authStatus = "missing_key";
-        snap.connection = "not_configured";
-        snap.error = "Codex CLI login not found";
-        snap.confidence = "unavailable";
-        markUnavailable(snap, "usage", QStringLiteral("ChatGPT/Codex usage requires a Codex CLI login (~/.codex/auth.json); no token found"));
-        done(snap);
+    if (sourceOpt == QLatin1String("none")) {
+        flow->snap.authStatus = QStringLiteral("missing_key");
+        flow->snap.connection = QStringLiteral("not_configured");
+        flow->snap.confidence = QStringLiteral("unavailable");
+        flow->snap.error = QStringLiteral("ChatGPT sign-in is disconnected; sign in to ChatGPT to monitor limits");
+        markUnavailable(flow->snap, QStringLiteral("usage"), flow->snap.error);
+        finish(flow->snap);
         return;
     }
 
-    auto ctx = std::make_shared<CodexCtx>();
-    ctx->snap = snap;
-    ctx->done = done;
-    ctx->token = token;
-    ctx->refreshToken = refreshToken;
-    ctx->idToken = idToken;
-    ctx->accountId = accountId;
-    ctx->authPath = authPath;
-    ctx->authRoot = authRoot;
-    ctx->fromAuthFile = fromAuthFile;
-    ctx->usageUrl = optionString("usageUrl", "https://chatgpt.com/backend-api/wham/usage");
-    ctx->refreshUrl = optionString("refreshUrl", "https://auth.openai.com/oauth/token");
-    ctx->clientId = optionString("clientId", "app_EMoamEEZ73f0CkXaXp7hrann");
+    if (useApp) {
+        if (!appJson && appInfo.accessToken.isEmpty()) {
+            flow->snap.authStatus = QStringLiteral("missing_key");
+            flow->snap.connection = QStringLiteral("not_configured");
+            flow->snap.confidence = QStringLiteral("unavailable");
+            flow->snap.error = appError.isEmpty()
+                                   ? QStringLiteral("ChatGPT sign-in required for subscription limits")
+                                   : appError;
+            finish(flow->snap);
+            return;
+        }
+        flow->source = appJson ? QStringLiteral("app") : QStringLiteral("token");
+        flow->authDoc = appDoc;
+        flow->info = appInfo;
+        flow->lockPath = CodexAuth::appSessionLockPath();
+        flow->snap.extras.insert(QStringLiteral("authSource"), flow->source);
+    } else if (useCli) {
+        QJsonObject doc;
+        QString loadError;
+        if (!QFileInfo::exists(flow->authFile)) {
+            flow->snap.authStatus = QStringLiteral("missing_key");
+            flow->snap.connection = QStringLiteral("not_configured");
+            flow->snap.confidence = QStringLiteral("unavailable");
+            flow->snap.error = QStringLiteral("Codex CLI session not found at %1; sign in with ChatGPT")
+                                   .arg(flow->authFile);
+            markUnavailable(flow->snap, QStringLiteral("usage"), flow->snap.error);
+            finish(flow->snap);
+            return;
+        }
+        if (!CodexAuth::loadAuthFile(flow->authFile, &doc, &loadError)) {
+            flow->snap.authStatus = QStringLiteral("unknown");
+            flow->snap.connection = QStringLiteral("error");
+            flow->snap.confidence = QStringLiteral("unavailable");
+            flow->snap.error = QStringLiteral("Codex CLI session file cannot be read: ") + loadError;
+            finish(flow->snap);
+            return;
+        }
+        CodexAuth::TokenInfo info;
+        if (!CodexAuth::parseAuthDocument(doc, &info)) {
+            // A CLI may be authenticated with an API key only; subscription quota needs ChatGPT OAuth.
+            flow->snap.authStatus = QStringLiteral("missing_key");
+            flow->snap.connection = QStringLiteral("not_configured");
+            flow->snap.confidence = QStringLiteral("unavailable");
+            flow->snap.error = QStringLiteral("Codex CLI is not signed in with ChatGPT OAuth; sign in with ChatGPT");
+            markUnavailable(flow->snap, QStringLiteral("usage"), flow->snap.error);
+            finish(flow->snap);
+            return;
+        }
+        flow->source = QStringLiteral("cli");
+        flow->authDoc = doc;
+        flow->info = info;
+        flow->snap.extras.insert(QStringLiteral("authSource"), QStringLiteral("cli"));
+    } else {
+        flow->snap.authStatus = QStringLiteral("missing_key");
+        flow->snap.connection = QStringLiteral("not_configured");
+        flow->snap.confidence = QStringLiteral("unavailable");
+        flow->snap.error = QStringLiteral("ChatGPT sign-in required for subscription limits");
+        markUnavailable(flow->snap, QStringLiteral("usage"), flow->snap.error);
+        finish(flow->snap);
+        return;
+    }
 
-    const std::weak_ptr<CodexCtx> wp = ctx;
-    m_fetchState = ctx;
+    auto applyInfoToSnap = [flow]() {
+        if (!flow->info.email.isEmpty())
+            flow->snap.account = flow->info.email;
+        if (!flow->info.planType.isEmpty()) {
+            flow->snap.plan = CodexAuth::planDisplayName(flow->info.planType);
+            if (flow->snap.subscription.name.isEmpty() && !flow->snap.plan.isEmpty()) {
+                QString name = flow->snap.plan;
+                if (!name.startsWith(QStringLiteral("ChatGPT"), Qt::CaseInsensitive))
+                    name = QStringLiteral("ChatGPT ") + name;
+                flow->snap.subscription.source = QStringLiteral("auto");
+                flow->snap.subscription.name = name;
+                flow->snap.subscription.status = QStringLiteral("active");
+                flow->snap.subscription.note =
+                    QStringLiteral("Price and renewal date are managed by OpenAI and not exposed by the usage API");
+            }
+        }
+        if (flow->info.expiresAt.isValid())
+            flow->snap.extras.insert(QStringLiteral("sessionExpiresAt"),
+                                     flow->info.expiresAt.toUTC().toString(Qt::ISODate));
+    };
+    applyInfoToSnap();
+    flow->hasRefresh = !flow->info.refreshToken.isEmpty();
 
-    ctx->runUsage = [wp]() {
-        auto ctx = wp.lock();
-        if (!ctx || ctx->finished)
+    QPointer<CodexProvider> self(this);
+
+    flow->requestUsage = [self, flow, finish, failExpired](
+                       const QString &token, const QString &accountId, bool retried) {
+        if (!self || flow->finished)
             return;
         QList<QPair<QByteArray, QByteArray>> headers = {
-            {"Authorization", "Bearer " + ctx->token.toUtf8()},
-            {"Accept", "application/json"},
-            {"User-Agent", "codex-cli"},
+            {QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + token.toUtf8()},
+            {QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json")},
+            {QByteArrayLiteral("User-Agent"), QByteArrayLiteral("codex_cli_rs")},
         };
-        if (!ctx->accountId.isEmpty())
-            headers.append({"ChatGPT-Account-ID", ctx->accountId.toUtf8()});
-        ctx->http.get(QUrl(ctx->usageUrl), headers, 15000, [wp](const HttpResponse &resp) {
-            auto c = wp.lock();
-            if (!c || c->finished)
-                return;
-            if (resp.status == 401 || resp.status == 403) {
-                if (c->fromAuthFile && !c->refreshToken.isEmpty() && !c->refreshed) {
-                    c->refreshed = true;
-                    c->runRefresh(true);
-                    return;
-                }
-                finishExpired(c, QStringLiteral("usage request rejected (HTTP %1)").arg(resp.status));
-                return;
-            }
-            if (!resp.ok()) {
-                finishTransient(c, resp.error.isEmpty()
-                                         ? QStringLiteral("Codex usage request failed (HTTP %1)").arg(resp.status)
-                                         : resp.error);
-                return;
-            }
-            c->snap.authStatus = "authorized";
-            c->snap.connection = "online";
-            c->snap.confidence = "live";
-            parseUsagePayload(resp.json, c->snap);
-            if (c->snap.limits.isEmpty()) {
-                c->snap.connection = "degraded";
-                c->snap.error = "Codex usage response contained no rate-limit windows";
-            }
-            c->finished = true;
-            c->done(c->snap);
-        });
+        if (!accountId.isEmpty())
+            headers.append({QByteArrayLiteral("ChatGPT-Account-ID"), accountId.toUtf8()});
+        self->m_http.get(QUrl(flow->usageUrl), headers, 15000,
+                         [self, flow, finish, failExpired, retried](
+                             const HttpResponse &resp) mutable {
+                             if (!self || flow->finished)
+                                 return;
+                             if (resp.status == 401) {
+                                 if (!retried && flow->hasRefresh) {
+                                     flow->refreshFlow(true, true, 0);
+                                     return;
+                                 }
+                                 failExpired(QStringLiteral("ChatGPT session was rejected (HTTP 401) — sign in again"));
+                                 return;
+                             }
+                             if (resp.status == 403) {
+                                 flow->snap.authStatus = QStringLiteral("authorized");
+                                 flow->snap.connection = QStringLiteral("degraded");
+                                 flow->snap.confidence = QStringLiteral("unavailable");
+                                 flow->snap.error = QStringLiteral("ChatGPT/Codex access was forbidden (HTTP 403); check account entitlement or network/region restrictions");
+                                 flow->snap.unavailable.append(QStringLiteral("usage: ") + flow->snap.error);
+                                 finish(flow->snap);
+                                 return;
+                             }
+                             if (resp.status == 429) {
+                                 flow->snap.authStatus = QStringLiteral("authorized");
+                                 flow->snap.connection = QStringLiteral("degraded");
+                                 flow->snap.confidence = QStringLiteral("unavailable");
+                                 flow->snap.error = QStringLiteral("ChatGPT/Codex usage API is rate-limited (HTTP 429); retry later");
+                                 finish(flow->snap);
+                                 return;
+                             }
+                             if (!resp.ok()) {
+                                 flow->snap.authStatus = QStringLiteral("unknown");
+                                 flow->snap.connection = QStringLiteral("error");
+                                 flow->snap.confidence = QStringLiteral("unavailable");
+                                 flow->snap.error = !resp.error.isEmpty()
+                                                        ? resp.error
+                                                        : QStringLiteral("ChatGPT/Codex usage request failed (HTTP %1)").arg(resp.status);
+                                 finish(flow->snap);
+                                 return;
+                             }
+                             flow->snap.authStatus = QStringLiteral("authorized");
+                             flow->snap.connection = QStringLiteral("online");
+                             flow->snap.confidence = QStringLiteral("live");
+                             flow->snap.error.clear();
+                             flow->snap.lastSuccessAt = QDateTime::currentDateTimeUtc();
+                             CodexProvider::parseUsagePayload(resp.json, flow->snap);
+                             if (!flow->info.email.isEmpty() && flow->snap.account.isEmpty())
+                                 flow->snap.account = flow->info.email;
+                             if (!flow->info.planType.isEmpty() && flow->snap.plan.isEmpty())
+                                 flow->snap.plan = CodexAuth::planDisplayName(flow->info.planType);
+                             if (flow->snap.limits.isEmpty()) {
+                                 flow->snap.connection = QStringLiteral("degraded");
+                                 flow->snap.confidence = QStringLiteral("unavailable");
+                                 flow->snap.error = QStringLiteral("ChatGPT/Codex usage response contained no rate-limit windows");
+                             }
+                             finish(flow->snap);
+                         });
     };
 
-    ctx->runRefresh = [wp](bool after401) {
-        auto ctx = wp.lock();
-        if (!ctx || ctx->finished)
+    flow->refreshFlow = [self, flow, finish, failExpired, failTransient, applyInfoToSnap](
+                      bool dueToRejected, bool force, int lockAttempts) mutable {
+        if (!self || flow->finished)
             return;
-        const QList<QPair<QString, QString>> fields = {
-            {QStringLiteral("grant_type"), QStringLiteral("refresh_token")},
-            {QStringLiteral("client_id"), ctx->clientId},
-            {QStringLiteral("refresh_token"), ctx->refreshToken},
-        };
-        ctx->form.postForm(QUrl(ctx->refreshUrl), fields, 15000,
-                           [wp, after401](const HttpResponse &resp) {
-                               auto c = wp.lock();
-                               if (!c || c->finished)
-                                   return;
-                               const QJsonObject o = resp.json.object();
-                               const QString access = o.value(QStringLiteral("access_token")).toString().trimmed();
-                               if (!resp.ok() || access.isEmpty()) {
-                                   QString err = o.value(QStringLiteral("error")).toString();
-                                   const QString desc = o.value(QStringLiteral("error_description")).toString();
-                                   if (err.isEmpty())
-                                       err = QStringLiteral("HTTP %1").arg(resp.status);
-                                   QString tech = QStringLiteral("token refresh failed (%1").arg(err);
-                                   if (!desc.isEmpty())
-                                       tech += QStringLiteral(": ") + desc;
-                                   tech += ')';
-                                   if (after401 || resp.status == 400 || resp.status == 401
-                                       || err.contains(QStringLiteral("invalid_grant"), Qt::CaseInsensitive)
-                                       || err.contains(QStringLiteral("expired"), Qt::CaseInsensitive)) {
-                                       finishExpired(c, tech);
-                                       return;
-                                   }
-                                   // Transient refresh failure before expiry: try the current token.
-                                   c->runUsage();
-                                   return;
-                               }
-                               c->token = access;
-                               const QString newRefresh = o.value(QStringLiteral("refresh_token")).toString().trimmed();
-                               if (!newRefresh.isEmpty())
-                                   c->refreshToken = newRefresh;
-                               const QString newId = o.value(QStringLiteral("id_token")).toString().trimmed();
-                               if (!newId.isEmpty())
-                                   c->idToken = newId;
-                               QString acct = jwtAccountId(c->idToken);
-                               if (acct.isEmpty())
-                                   acct = o.value(QStringLiteral("account_id")).toString().trimmed();
-                               if (acct.isEmpty())
-                                   acct = o.value(QStringLiteral("tokens")).toObject().value(QStringLiteral("account_id")).toString().trimmed();
-                               if (!acct.isEmpty())
-                                   c->accountId = acct;
+        if (flow->info.refreshToken.isEmpty()) {
+            if (dueToRejected || flow->info.accessToken.isEmpty()
+                || (flow->info.expiresAt.isValid() && flow->info.expiresAt <= QDateTime::currentDateTimeUtc()))
+                failExpired(QStringLiteral("ChatGPT session expired — sign in again"));
+            else
+                flow->requestUsage(flow->info.accessToken, flow->info.accountId, dueToRejected);
+            return;
+        }
+        // Serialize refresh across processes (shared auth.lock for Codex CLI, app lock for KWallet session).
+        auto lock = QSharedPointer<CodexAuth::ProcessLock>::create(
+            flow->source == QLatin1String("cli") ? flow->lockPath : CodexAuth::appSessionLockPath());
+        if (!lock->tryLock()) {
+            if (lockAttempts < 40) {
+                QTimer::singleShot(250, self, [flow, dueToRejected, force, lockAttempts]() mutable {
+                    flow->refreshFlow(dueToRejected, force, lockAttempts + 1);
+                });
+            } else {
+                failTransient(QStringLiteral("Another Codex process is updating the session; try again shortly"));
+            }
+            return;
+        }
+        flow->lock = lock;
 
-                               QJsonObject root = c->authRoot;
-                               QJsonObject tokens = root.value("tokens").toObject();
-                               tokens.insert(QStringLiteral("access_token"), c->token);
-                               if (!c->refreshToken.isEmpty())
-                                   tokens.insert(QStringLiteral("refresh_token"), c->refreshToken);
-                               if (!c->idToken.isEmpty())
-                                   tokens.insert(QStringLiteral("id_token"), c->idToken);
-                               if (!c->accountId.isEmpty())
-                                   tokens.insert(QStringLiteral("account_id"), c->accountId);
-                               root.insert(QStringLiteral("tokens"), tokens);
-                               if (root.value(QStringLiteral("auth_mode")).toString().trimmed().isEmpty())
-                                   root.insert(QStringLiteral("auth_mode"), QStringLiteral("chatgpt"));
-                               root.insert(QStringLiteral("last_refresh"),
-                                           QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-                               QString werr;
-                               if (!writeAuthAtomic(c->authPath, root, &werr))
-                                   c->snap.details.append(
-                                       QStringLiteral("Could not update Codex auth file after refresh"));
-                               c->authRoot = root;
-                               c->runUsage();
-                           });
+        // Re-read under the lock: another process may already have rotated the tokens.
+        QJsonObject currentDoc = flow->authDoc;
+        CodexAuth::TokenInfo currentInfo = flow->info;
+        if (flow->source == QLatin1String("cli")) {
+            QJsonObject reloaded;
+            QString err;
+            if (CodexAuth::loadAuthFile(flow->authFile, &reloaded, &err))
+                currentDoc = reloaded;
+        } else if (flow->source == QLatin1String("app") && self) {
+            const QString secret = self->secretValue(self->config().secretKey).trimmed();
+            if (!secret.isEmpty() && secret.startsWith('{')) {
+                const QJsonDocument d = QJsonDocument::fromJson(secret.toUtf8());
+                if (d.isObject() && CodexAuth::parseAuthDocument(d.object(), &currentInfo))
+                    currentDoc = d.object();
+            }
+        }
+        CodexAuth::TokenInfo reloadedInfo;
+        if (!CodexAuth::parseAuthDocument(currentDoc, &reloadedInfo))
+            reloadedInfo = currentInfo;
+        const bool tokenChanged = !reloadedInfo.accessToken.isEmpty()
+                                  && reloadedInfo.accessToken != flow->info.accessToken;
+        const bool changedTokenUsable = !reloadedInfo.accessToken.isEmpty()
+                                        && (!reloadedInfo.expiresAt.isValid()
+                                            || reloadedInfo.expiresAt > QDateTime::currentDateTimeUtc().addSecs(300));
+        if (tokenChanged && changedTokenUsable && dueToRejected) {
+            // Someone else refreshed while we waited; use the fresh token.
+            flow->authDoc = currentDoc;
+            flow->info = reloadedInfo;
+            flow->hasRefresh = !flow->info.refreshToken.isEmpty();
+            flow->snap.authStatus = QStringLiteral("authorized");
+            applyInfoToSnap();
+            if (flow->lock) {
+                flow->lock->unlock();
+                flow->lock.clear();
+            }
+            flow->requestUsage(flow->info.accessToken, flow->info.accountId, true);
+            return;
+        }
+        flow->authDoc = currentDoc;
+        flow->info = reloadedInfo;
+        flow->hasRefresh = !flow->info.refreshToken.isEmpty();
+        const bool accessUsable = !flow->info.accessToken.isEmpty()
+                                  && (!flow->info.expiresAt.isValid()
+                                      || flow->info.expiresAt > QDateTime::currentDateTimeUtc());
+        if (!force && !dueToRejected && accessUsable && !CodexAuth::shouldRefresh(flow->info)) {
+            if (flow->lock) {
+                flow->lock->unlock();
+                flow->lock.clear();
+            }
+            flow->requestUsage(flow->info.accessToken, flow->info.accountId, false);
+            return;
+        }
+        if (flow->info.refreshToken.isEmpty()) {
+            if (flow->lock) {
+                flow->lock->unlock();
+                flow->lock.clear();
+            }
+            if (dueToRejected || !accessUsable)
+                failExpired(QStringLiteral("ChatGPT session expired — sign in again"));
+            else
+                flow->requestUsage(flow->info.accessToken, flow->info.accountId, dueToRejected);
+            return;
+        }
+
+        // Current Codex CLI refresh request: JSON body, client id from OAuth provenance or default.
+        QString clientId = self->optionString(QStringLiteral("clientId")).trimmed();
+        if (clientId.isEmpty())
+            clientId = flow->info.clientId.isEmpty() ? QString::fromLatin1(CodexAuth::kClientId) : flow->info.clientId;
+        QString tokenUrl = self->optionString(QStringLiteral("tokenUrl")).trimmed();
+        if (tokenUrl.isEmpty())
+            tokenUrl = self->optionString(QStringLiteral("refreshUrl")).trimmed();
+        if (tokenUrl.isEmpty()) {
+            const QString issuer = flow->info.issuer.trimmed();
+            tokenUrl = issuer.isEmpty() ? QString::fromLatin1(CodexAuth::kTokenUrl)
+                                        : issuer + QStringLiteral("/oauth/token");
+        }
+        const QJsonObject body{
+            {QStringLiteral("client_id"), clientId},
+            {QStringLiteral("grant_type"), QStringLiteral("refresh_token")},
+            {QStringLiteral("refresh_token"), flow->info.refreshToken},
+        };
+        self->m_http.postJson(QUrl(tokenUrl),
+                              {{"Accept", "application/json"}, {"Content-Type", "application/json"}},
+                              QJsonDocument(body), 20000,
+                              [self, flow, finish, failExpired, failTransient](
+                                  const HttpResponse &resp) mutable {
+                                  if (!self || flow->finished)
+                                      return;
+                                  const bool usableNow = !flow->info.accessToken.isEmpty()
+                                                         && (!flow->info.expiresAt.isValid()
+                                                             || flow->info.expiresAt > QDateTime::currentDateTimeUtc());
+                                  if (resp.ok() && resp.json.isObject()) {
+                                      QJsonObject updated = flow->authDoc;
+                                      CodexAuth::TokenInfo newInfo;
+                                      QString applyErr;
+                                      if (!CodexAuth::applyTokenResponse(updated, resp.json.object(),
+                                                                        QDateTime::currentDateTimeUtc(),
+                                                                        &newInfo, &applyErr)) {
+                                          if (flow->lock)
+                                              flow->lock->unlock();
+                                          failTransient(QStringLiteral("Could not parse refreshed ChatGPT session: ") + applyErr);
+                                          return;
+                                      }
+                                      bool saved = true;
+                                      QString saveErr;
+                                      if (flow->source == QLatin1String("cli")) {
+                                          saved = CodexAuth::writeAuthFileAtomic(flow->authFile, updated, &saveErr);
+                                      } else if (flow->source == QLatin1String("app")) {
+                                          if (!self->m_secrets) {
+                                              saved = false;
+                                              saveErr = QStringLiteral("secure storage unavailable");
+                                          } else {
+                                              const QString compact = QString::fromUtf8(
+                                                  QJsonDocument(updated).toJson(QJsonDocument::Compact));
+                                              saved = self->m_secrets->set(self->config().secretKey, compact, &saveErr);
+                                          }
+                                      }
+                                      if (!saved) {
+                                          if (flow->lock)
+                                              flow->lock->unlock();
+                                          failTransient(QStringLiteral("Could not save refreshed ChatGPT session: ") + saveErr);
+                                          return;
+                                      }
+                                      flow->authDoc = updated;
+                                      flow->info = newInfo;
+                                      flow->hasRefresh = !newInfo.refreshToken.isEmpty();
+                                      if (flow->lock) {
+                                          flow->lock->unlock();
+                                          flow->lock.clear();
+                                      }
+                                      flow->snap.authStatus = QStringLiteral("authorized");
+                                      flow->snap.error.clear();
+                                      if (!newInfo.email.isEmpty())
+                                          flow->snap.account = newInfo.email;
+                                      if (!newInfo.planType.isEmpty())
+                                          flow->snap.plan = CodexAuth::planDisplayName(newInfo.planType);
+                                      if (newInfo.expiresAt.isValid())
+                                          flow->snap.extras.insert(QStringLiteral("sessionExpiresAt"),
+                                                                   newInfo.expiresAt.toUTC().toString(Qt::ISODate));
+                                      flow->requestUsage(newInfo.accessToken, newInfo.accountId, true);
+                                      return;
+                                  }
+                                  const QJsonObject errBody = resp.json.isObject() ? resp.json.object() : QJsonObject{};
+                                  const CodexAuth::RefreshError err =
+                                      CodexAuth::classifyRefreshFailure(resp.status, errBody,
+                                                                        resp.error.isEmpty() && resp.status == 0
+                                                                        ? QStringLiteral("network error") : resp.error);
+                                  if (flow->lock) {
+                                      flow->lock->unlock();
+                                      flow->lock.clear();
+                                  }
+                                  if (err.kind == CodexAuth::RefreshClassification::PermanentAuthFailure) {
+                                      failExpired(err.message);
+                                      return;
+                                  }
+                                  // Transient failures must not be reported as "Authorization expired".
+                                  ProviderSnapshot out = flow->snap;
+                                  out.authStatus = usableNow ? QStringLiteral("authorized") : QStringLiteral("unknown");
+                                  out.connection = QStringLiteral("error");
+                                  out.confidence = QStringLiteral("unavailable");
+                                  out.error = err.message;
+                                  finish(out);
+                              });
     };
 
-    const qint64 expMs = jwtExpMs(ctx->token);
-    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-    if (ctx->fromAuthFile && !ctx->refreshToken.isEmpty() && expMs > 0
-        && expMs <= nowMs + 300000) {
-        ctx->refreshed = true;
-        ctx->runRefresh(false);
-    } else {
-        ctx->runUsage();
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const bool accessExpired = flow->info.accessToken.isEmpty()
+                               || (flow->info.expiresAt.isValid() && flow->info.expiresAt <= now);
+    if (flow->info.refreshToken.isEmpty()) {
+        if (accessExpired) {
+            failExpired(QStringLiteral("ChatGPT session expired — sign in again"));
+            return;
+        }
+        if (!flow->info.accessToken.isEmpty())
+            flow->requestUsage(flow->info.accessToken, flow->info.accountId, false);
+        else
+            failExpired(QStringLiteral("ChatGPT sign-in required for subscription limits"));
+        return;
     }
+    if (CodexAuth::shouldRefresh(flow->info, now, 5)) {
+        flow->refreshFlow(false, false, 0);
+        return;
+    }
+    flow->requestUsage(flow->info.accessToken, flow->info.accountId, false);
 }
 
 } // namespace aium

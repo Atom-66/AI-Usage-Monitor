@@ -1,4 +1,5 @@
 #include "core/monitor.h"
+#include "core/codexauth.h"
 #include "core/detection.h"
 #include "core/provider.h"
 #include "providers/providers.h"
@@ -10,6 +11,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -451,9 +453,33 @@ QJsonObject Monitor::setupInfo() const
 
 QString Monitor::useExistingAuth(const QString &providerId, QString *error)
 {
-    for (const auto &cfg : m_settings.providers) {
-        if (cfg.id != providerId)
+    for (int i = 0; i < m_settings.providers.size(); ++i) {
+        if (m_settings.providers[i].id != providerId)
             continue;
+        if (m_settings.providers[i].type == QLatin1String("codex")) {
+            const QString authFile = CodexAuth::resolveAuthFile(
+                m_settings.providers[i].options.value(QStringLiteral("authFile")).toString());
+            QJsonObject doc;
+            QString loadError;
+            CodexAuth::TokenInfo info;
+            if (!QFileInfo::exists(authFile) || !CodexAuth::loadAuthFile(authFile, &doc, &loadError)
+                || !CodexAuth::parseAuthDocument(doc, &info)) {
+                if (error)
+                    *error = QStringLiteral("no authorized Codex CLI ChatGPT session was found at %1").arg(authFile);
+                return {};
+            }
+            // Use the CLI session in place (never copy rotating refresh tokens into a second store).
+            QJsonObject opts = m_settings.providers[i].options;
+            opts.insert(QStringLiteral("codexAuthSource"), QStringLiteral("cli"));
+            m_settings.providers[i].options = opts;
+            m_settings.providers[i].enabled = true;
+            if (!m_settingsStore.save(m_settings, error))
+                return {};
+            reloadProviders();
+            fetchProvider(providerId, false, true);
+            emit snapshotChanged();
+            return QStringLiteral("Using existing Codex CLI session at ") + authFile;
+        }
         Provider *prov = m_providers.value(providerId, nullptr);
         if (!prov) {
             if (error)
@@ -479,6 +505,73 @@ QString Monitor::useExistingAuth(const QString &providerId, QString *error)
     if (error)
         *error = QStringLiteral("provider not found");
     return {};
+}
+
+QString Monitor::setCodexAuth(const QString &providerId, const QString &authJson, QString *error)
+{
+    QJsonParseError pe{};
+    const QJsonDocument doc = QJsonDocument::fromJson(authJson.toUtf8(), &pe);
+    CodexAuth::TokenInfo info;
+    QString parseErr;
+    if (!doc.isObject() || !CodexAuth::parseAuthDocument(doc.object(), &info, &parseErr)) {
+        if (error)
+            *error = parseErr.isEmpty() ? QStringLiteral("invalid ChatGPT session") : parseErr;
+        return QStringLiteral("failed");
+    }
+    if (info.accessToken.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("ChatGPT session has no access token");
+        return QStringLiteral("failed");
+    }
+    for (int i = 0; i < m_settings.providers.size(); ++i) {
+        if (m_settings.providers[i].id != providerId || m_settings.providers[i].type != QLatin1String("codex"))
+            continue;
+        ProviderConfig &cfg = m_settings.providers[i];
+        if (cfg.secretKey.isEmpty())
+            cfg.secretKey = QStringLiteral("codex-token");
+        if (!m_secrets.set(cfg.secretKey, authJson, error))
+            return QStringLiteral("failed");
+        QJsonObject opts = cfg.options;
+        opts.insert(QStringLiteral("codexAuthSource"), QStringLiteral("app"));
+        cfg.options = opts;
+        cfg.enabled = true;
+        if (!m_settingsStore.save(m_settings, error))
+            return QStringLiteral("secret stored but config save failed");
+        reloadProviders();
+        m_nextDue[providerId] = 0;
+        fetchProvider(providerId, false, true);
+        emit snapshotChanged();
+        return QStringLiteral("stored");
+    }
+    if (error)
+        *error = QStringLiteral("Codex provider not found");
+    return QStringLiteral("failed");
+}
+
+bool Monitor::disconnectProvider(const QString &providerId, QString *error)
+{
+    for (int i = 0; i < m_settings.providers.size(); ++i) {
+        ProviderConfig &cfg = m_settings.providers[i];
+        if (cfg.id != providerId)
+            continue;
+        if (!cfg.secretKey.isEmpty())
+            m_secrets.remove(cfg.secretKey);
+        cfg.enabled = false;
+        if (cfg.type == QLatin1String("codex")) {
+            QJsonObject opts = cfg.options;
+            opts.insert(QStringLiteral("codexAuthSource"), QStringLiteral("none"));
+            cfg.options = opts;
+        }
+        if (!m_settingsStore.save(m_settings, error))
+            return false;
+        m_snapshots.remove(providerId);
+        reloadProviders();
+        emit snapshotChanged();
+        return true;
+    }
+    if (error)
+        *error = QStringLiteral("provider not found");
+    return false;
 }
 
 QJsonObject Monitor::subscriptionsView() const
@@ -674,6 +767,10 @@ void Monitor::handleSnapshot(const ProviderSnapshot &incoming)
     const bool hadPrev = prevIt != m_snapshots.constEnd();
     const ProviderSnapshot prev = hadPrev ? *prevIt : ProviderSnapshot();
     const ProviderSnapshot *prevPtr = hadPrev ? &prev : nullptr;
+    if (snap.connection == QLatin1String("online") && snap.error.isEmpty())
+        snap.lastSuccessAt = QDateTime::currentDateTimeUtc();
+    else if (!snap.lastSuccessAt.isValid() && hadPrev)
+        snap.lastSuccessAt = prev.lastSuccessAt;
 
     const QVector<NotificationEvent> events = m_engine.evaluate(snap, *cfg, m_settings, prevPtr);
     for (const auto &e : events)
@@ -829,6 +926,14 @@ QString Monitor::addProvider(const QString &type, QString *error)
     cfg.icon = meta.value("icon").toString();
     cfg.envVar = meta.value("envVar").toString();
     cfg.secretKey = meta.value("secretKey").toString();
+    for (const auto &existing : m_settings.providers) {
+        if (existing.secretKey == cfg.secretKey) {
+            cfg.secretKey = meta.value("secretKey").toString() + "-" + id;
+            break;
+        }
+    }
+    if (type == QLatin1String("codex"))
+        cfg.options.insert(QStringLiteral("codexAuthSource"), QStringLiteral("app"));
     cfg.enabled = true;
     int maxOrder = -1;
     for (const auto &p : m_settings.providers)

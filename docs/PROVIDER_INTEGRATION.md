@@ -16,12 +16,12 @@ Status legend:
 
 | Provider | Auth methods | Usage / remaining | Reset | Subscription info | Cost / balance | Frequency / limits | 0.1.0 status |
 |---|---|---|---|---|---|---|---|
-| OpenCode Go | API key (`OPENCODE_GO_API_KEY`, key file, or KWallet/Secret Service) | Rolling 5-hour, weekly and monthly % used + remaining | Yes (server `resetsAt`) | Price/billing not exposed by API; manual entry | Local token usage by model; subscription cost optional manual | Read-only `GET /zen/go/v1/usage` + `/models`; default 5 min poll, backoff on errors | **Verified live** |
+| OpenCode Go | API key (`OPENCODE_GO_API_KEY`, key file, KWallet), OpenCode Console browser device sign-in, or existing CLI session (`opencode.db` / `auth.json`) | Rolling 5-hour, weekly and monthly % used + remaining | Yes (server `resetsAt`) | Price/billing not exposed by API; manual entry | Local token usage by model; subscription cost optional manual | Read-only `GET /zen/go/v1/usage` + `/models`; default 5 min poll, backoff on errors; app OAuth tokens refreshed with rotation | **Verified live; browser sign-in and fallback parser tested** |
 | OpenRouter | API key (management/owner key for account credits) | Key monthly/daily/weekly spend, key cap used/remaining, budgets | Key `limit_reset` when configured | Not exposed; manual entry | Account credits from `/api/v1/credits` (management key), key spend from `/api/v1/key` | Read-only GET; 5 min poll | **Implemented, credential required** (parser tested; missing key shown honestly) |
 | Google AI Pro / Gemini | No public OAuth/usage API | Not available via API | No | Not exposed; manual | Prepay balance only in AI Studio | Do not poll; explicit unavailable state | **Unavailable by design** (verified no public API) |
 | Google Antigravity | Existing Antigravity CLI login (`agy login`) | Shared 5-hour and weekly pools: Gemini models and Claude/GPT models | Yes (`reset_time`) | Plan name/status inferred from CLI; price/renewal not exposed → manual | No cost/balance in CLI | Runs `agy usage --json` (local CLI metadata, 0 model tokens), 5 min poll | **Verified live** |
-| ChatGPT / Codex | Existing Codex CLI OAuth session (`~/.codex/auth.json`); read-only | 5-hour session + weekly windows from Codex backend usage endpoint; local Codex rollout token counts | Yes | Plan type from usage payload; price/renewal manual | Credits balance if reported; no API cost for consumer plan | Read-only GET; never refreshes or mutates OAuth tokens | **Implemented, credential required** (no Codex login on host) |
-| Claude / Claude Code | Existing Claude Code OAuth session (`~/.claude/.credentials.json`); read-only | 5-hour, weekly, Opus/Sonnet weekly windows; local Claude Code log tokens | Yes | Plan type from credentials file; price/renewal manual | Extra usage credits limit if enabled | Read-only GET; expired token reported as expired, never refreshed | **Implemented, credential required** (no Claude login on host) |
+| ChatGPT / Codex | In-app browser OAuth sign-in (PKCE, system browser) or existing Codex CLI OAuth session (`~/.codex/auth.json` / `CODEX_HOME`), safely shared with the CLI | 5-hour session + weekly windows, plan, credits, reset times; local Codex rollout token counts shown separately | Yes | Plan type and renewal from API when available; price manual | Credits balance and banked resets when reported | Usage `GET /backend-api/wham/usage`; refresh via official `/oauth/token` under `auth.lock`, atomic 0600 write preserving unknown fields; failed refresh never touches the CLI file | **Implemented + parser, refresh and lock tests; full sign-in needs your account** |
+| Claude / Claude Code | Existing Claude Code OAuth session (`~/.claude/.credentials.json`), automatically refreshed via official `/v1/oauth/token` under a file lock with atomic writes | 5-hour, weekly, Opus/Sonnet weekly windows; local Claude Code log tokens | Yes | Plan type from credentials file; price/renewal manual | Extra usage credits limit if enabled | Usage `GET /api/oauth/usage`; expired OAuth refreshed; API key distinguished from expired OAuth; 403/429/5xx not reported as expiry | **Implemented + parser and refresh tests; requires login** |
 | GitHub Copilot | Personal GitHub PAT with billing/Plan read permission (`GH_TOKEN` or key file) | Monthly AI credits and premium requests used; allowance maximum not returned by API | No reset time from API; monthly period shown | Plan price/renewal not exposed → manual | Net billed amount + list value; tokens per model | Read-only official billing API; 5 min poll (authenticated requests) | **Verified live** |
 | DeepSeek API | API key (`DEEPSEEK_API_KEY`) | No subscription windows | No | Manual | Prepaid balance via `GET /user/balance` (CNY/USD, granted/topped-up) | Read-only GET; 5 min poll | **Implemented, credential required** |
 | OpenAI API | Organization Admin API key (`OPENAI_ADMIN_KEY`) | No per-key usage endpoint; organization costs available | No | Manual | Organization daily cost buckets via `GET /v1/organization/costs` | Admin key required; regular API keys cannot read usage | **Implemented, credential required** (fixture tested) |
@@ -33,9 +33,17 @@ Status legend:
 ### OpenCode Go
 
 - Official usage endpoint: `GET https://opencode.ai/zen/go/v1/usage` with
-  `Authorization: Bearer <key>`. Response: `usage.{rolling,weekly,monthly}` with
+  `Authorization: Bearer <token>`. Response: `usage.{rolling,weekly,monthly}` with
   `status`, `percent` (used 0–100) and `resetsAt`. The 5-hour window is the `rolling`
   window (20% of monthly allowance), weekly is 50% and monthly is the full allowance.
+- Credential selection reads the live OpenCode v2 store
+  `~/.local/share/opencode/opencode.db` (`credential` table, including both API-key and
+  OAuth entries) first, then legacy `~/.local/share/opencode/auth.json` as fallback; a
+  stale legacy key can never mask the current v2 credential. Existing CLI refresh
+  tokens are never copied to app storage and CLI databases are never written.
+- Settings also offers official OpenCode Console device sign-in (browser device code
+  flow) and stores the resulting OAuth token set only in KWallet/Secret Service;
+  expired app-managed OAuth tokens are refreshed automatically with rotation.
 - Available models: `GET https://opencode.ai/zen/go/v1/models` (`data[].id`).
 - Local OpenCode statistics: read-only SQLite over
   `~/.local/share/opencode/opencode.db` (`session_v2` tokens, model, cost, timestamps).
@@ -82,16 +90,27 @@ Status legend:
 
 - Consumer ChatGPT/Codex plans are separate from OpenAI API billing. The app never
   presents ChatGPT subscription limits as OpenAI API limits.
-- Reads an existing Codex CLI OAuth session from `~/.codex/auth.json` (access token +
-  account id) and calls the Codex usage endpoint used by the CLI
-  (`https://chatgpt.com/backend-api/wham/usage`) read-only. If the token is rejected,
-  the provider reports expired authorization and asks the user to run `codex login`;
-  it never refreshes or rewrites credentials.
+- Reads an existing Codex CLI OAuth session from `~/.codex/auth.json` (or
+  `$CODEX_HOME/auth.json`) or an in-app session stored in KWallet/Secret Service and
+  calls the Codex usage endpoint used by the CLI
+  (`https://chatgpt.com/backend-api/wham/usage`) read-only. Before expiry (5-minute
+  window) and on HTTP 401 it refreshes via `https://auth.openai.com/oauth/token`
+  (JSON body as used by the official CLI) under a shared `auth.lock` file lock,
+  re-reading the file inside the lock, preserving unknown fields and writing
+  atomically with 0600 permissions. Rotating refresh tokens stay in place for CLI
+  sessions. Permanent refresh rejection is reported as expired sign-in; 403, 429,
+  5xx, network and malformed responses are not.
+- In-app sign-in uses the official Codex OAuth PKCE flow: loopback callback on
+  `127.0.0.1:1455` (fallback `1457`), a random state and S256 verifier, and the system
+  default browser. No cookies or passwords are read, no tokens are logged, and no
+  paid model requests are made to check limits.
 - Windows: `primary_window` / `secondary_window` labelled by `limit_window_seconds`
-  (18000 → 5-hour, 604800 → weekly), `used_percent`, `reset_at`; plan type, credits
-  balance, banked reset count.
+  (18000 → 5-hour, 604800 → weekly), `used_percent`, `reset_at`; `additional_rate_limits`
+  become separate limits; plan type, credits balance, banked reset count; other
+  non-window API errors surface as degraded/unavailable rather than expiry.
 - Optional local statistics parse `~/.codex/sessions/**/*.jsonl` (`token_count`
-  events) and are marked as local/medium confidence.
+  events) and are marked as local/historical usage — never as subscription quota
+  consumption; quota limits are shown only from the usage API.
 
 ### Claude / Claude Code
 
@@ -99,7 +118,10 @@ Status legend:
 - Reads an existing Claude Code OAuth session from `~/.claude/.credentials.json`
   (`claudeAiOauth.accessToken`, `subscriptionType`, `expiresAt`) and calls
   `https://api.anthropic.com/api/oauth/usage` read-only (OAuth beta header,
-  `User-Agent: claude-code/2.1.0`). Expired tokens are reported, never refreshed.
+  `User-Agent: claude-code/2.1.0`). Expired OAuth tokens are refreshed automatically
+  via `https://platform.claude.com/v1/oauth/token` under a file lock with atomic
+  writes that preserve unknown fields; rejected API keys are distinguished from
+  expired OAuth, and 403/429/5xx/network errors are not treated as expiry.
 - Parses `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` utilization
   and reset times, plus `extra_usage` monthly credits when enabled.
 - Local usage stats from `~/.claude/projects/**/*.jsonl` are optional and marked

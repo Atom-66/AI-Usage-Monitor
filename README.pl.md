@@ -35,15 +35,18 @@ wykorzystania limitów, pozostałe środki, terminy resetowania i informacje o s
   zbliżające się odnowienie, niskie saldo, budżet, utrata autoryzacji — konfigurowalne
   globalnie i dla dostawcy.
 - **Bezpieczeństwo**: sekrety tylko w KWallet/Secret Service (lub zmienne środowiskowe /
-  istniejące pliki kluczy CLI), dostęp tylko do odczytu, brak telemetrii, brak wywołań
-  modeli przy monitorowaniu, brak zakupów i zmian subskrypcji.
+  istniejące pliki poświadczeń CLI, wybrane przez użytkownika), brak telemetrii, brak
+  wywołań modeli przy monitorowaniu, brak zakupów i zmian subskrypcji. Odświeżanie
+  OAuth ChatGPT/Codex i Claude Code korzysta wyłącznie z oficjalnych endpointów tokenów,
+  blokady międzyprocesowej i zapisu atomowego; nieznane pola pliku są zachowywane, a
+  rotujące refresh tokeny CLI Codex są współdzielone w miejscu, bez kopiowania.
 - **Język angielski (domyślny) i pełne tłumaczenie polskie.**
 
 ## Zweryfikowane integracje (0.2.0)
 
 | Dostawca | Co jest pobierane | Autoryzacja | Status 0.2.0 |
 |---|---|---|---|
-| **OpenCode Go** | Okna 5-godzinne, tygodniowe i miesięczne + czasy resetu (`GET /zen/go/v1/usage`), dostępne modele, lokalne statystyki sesji OpenCode | `OPENCODE_GO_API_KEY`, plik klucza lub KWallet | **Zweryfikowane na żywo** |
+| **OpenCode Go** | Kroczące okna 5-godzinne, tygodniowe i miesięczne + czasy resetu (`GET /zen/go/v1/usage`), dostępne modele, lokalne statystyki sesji OpenCode | Logowanie przez przeglądarkę (device flow), `OPENCODE_GO_API_KEY`, plik klucza, KWallet lub istniejąca sesja OpenCode v2 CLI (tylko odczyt) | **Zweryfikowane na żywo**; logowanie w przeglądarce i fallback poświadczeń przetestowane |
 | **Google Antigravity** | Współdzielone pule Gemini i Claude/GPT (5h + tygodniowo), czasy resetu, modele (`agy usage --json`) | Istniejące `agy login` | **Zweryfikowane na żywo** |
 | **GitHub Copilot** | Miesięczne kredyty AI, tokeny i modele z oficjalnego API rozliczeń GitHub | PAT z dostępem do rozliczeń/planu | **Zweryfikowane na żywo** |
 | **Hermes Agent** | Tokeny wg modeli/dostawców/projektów, aktywni agenci/zadania, koszty gdy zapisane; lokalny SQLite lub zdalne API panelu (tylko odczyt) | Brak (lokalnie) lub logowanie przez przeglądarkę PKCE (zdalnie, tokeny w KWallet) | **Zweryfikowane lokalnie**; API/parser i endpointy PKCE przetestowane, pełne logowanie wymaga Twojego konta |
@@ -51,8 +54,8 @@ wykorzystania limitów, pozostałe środki, terminy resetowania i informacje o s
 | **DeepSeek API** | Saldo (`/user/balance`) | Klucz API | Zaimplementowane + testy; wymaga klucza |
 | **OpenAI API** | Koszty organizacji (`/v1/organization/costs`) | Klucz Admin API | Zaimplementowane + testy; wymaga klucza |
 | **Anthropic API** | Raport kosztów organizacji | Klucz Admin API | Zaimplementowane + testy; wymaga klucza |
-| **ChatGPT / Codex** | Okna 5h/tygodniowe + lokalne logi Codex | Istniejące logowanie Codex CLI | Zaimplementowane + testy; wymaga logowania |
-| **Claude / Claude Code** | Okna 5h/tygodniowe/Opus/Sonnet + lokalne logi Claude Code | Istniejące logowanie Claude Code | Zaimplementowane + testy; wymaga logowania |
+| **ChatGPT / Codex** | Okna 5h/tygodniowe, plan, kredyty/pula resetów i czasy resetu + lokalne logi Codex | Logowanie w przeglądarce z Ustawień (PKCE, domyślna przeglądarka systemowa) lub istniejąca sesja Codex CLI (bezpiecznie współdzielona; automatyczne odświeżanie) | Zaimplementowane + testy parsera, odświeżania i blokad; logowanie na żywo wymaga Twojego konta |
+| **Claude / Claude Code** | Okna 5h/tygodniowe/Opus/Sonnet + lokalne logi Claude Code | Istniejące logowanie Claude Code (automatyczne odświeżanie OAuth) | Zaimplementowane + testy parsera i odświeżania; wymaga logowania |
 | **Google AI Pro / Gemini API** | Brak publicznego API użycia/limitów → jawny stan niedostępny + ręczna subskrypcja | — | Niedostępne z założenia (zweryfikowane) |
 
 Aplikacja nie utożsamia planów konsumenckich ChatGPT/Claude/Google AI Pro z płatnymi
@@ -117,7 +120,10 @@ Instrukcja instalacji: [docs/INSTALL.pl.md](docs/INSTALL.pl.md).
   komponentach Qt 6 / Plasma i nie było testowane na tym hoście.
 - Integracje OpenRouter, DeepSeek, OpenAI/Anthropic Admin, Codex i Claude Code są
   zaimplementowane zgodnie z oficjalną dokumentacją i pokryte testami jednostkowymi, ale
-  weryfikacja na żywo wymaga odpowiednich danych dostępowych/logowania CLI.
+  weryfikacja na żywo wymaga odpowiednich danych dostępowych/logowania CLI. Prawdziwe
+  logowanie ChatGPT OAuth i endpoint użycia Codex sprawdzono na hoście budowania
+  (endpointy osiągalne; operacje wymagające poświadczeń poprawnie odrzuciły fałszywe
+  tokeny), natomiast pełne logowanie na Twoim koncie wymaga Twojej przeglądarki.
 - Użycie Google AI Pro / Gemini API nie jest publicznie udostępniane; aplikacja pokazuje
   stan niedostępny i pozwala wpisać dane subskrypcji ręcznie.
 - Zdalny Hermes przez zwykły HTTP jest dopuszczalny tylko dla localhost lub sieci prywatnej

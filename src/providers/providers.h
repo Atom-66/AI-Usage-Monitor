@@ -9,7 +9,6 @@
 #include <QProcess>
 #include <QTimer>
 #include <QUrl>
-#include <memory>
 
 namespace aium {
 
@@ -176,7 +175,6 @@ public:
 private:
     HttpClient m_http;
     FormHttp m_form;
-    std::shared_ptr<void> m_fetchState;
 };
 
 class ClaudeCodeProvider : public Provider {

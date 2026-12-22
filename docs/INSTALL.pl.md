@@ -118,16 +118,24 @@ aium-ctl providers
 
 ## Uwierzytelnianie dostawców
 
-- **OpenCode Go**: `OPENCODE_GO_API_KEY` w KWallet (Ustawienia → Dostawcy) lub w
-  środowisku, albo `options.keyFile` wskazujący istniejący plik klucza.
+- **OpenCode Go**: `OPENCODE_GO_API_KEY` w KWallet (Ustawienia → Dostawcy), logowanie w
+  przeglądarce **Zaloguj się do OpenCode Go**, zmienna środowiskowa lub `options.keyFile`.
+  Istniejąca sesja OpenCode v2 CLI w `~/.local/share/opencode/opencode.db` (lub starsza
+  `auth.json`) jest wykrywana tylko do odczytu.
 - **OpenRouter**: `OPENROUTER_API_KEY` (klucz zarządzania/właściciela dla salda).
 - **Google Antigravity**: zaloguj się raz przez `agy login`.
 - **GitHub Copilot**: `GH_TOKEN` z uprawnieniem do rozliczeń/planu lub token w
   Ustawieniach.
 - **Hermes Agent**: działa lokalnie bez konfiguracji; opcjonalnie własne ścieżki
   `dbPath`, `projectsDb`, `kanbanDb`.
-- **Codex / Claude Code**: istniejące logowanie `codex login` / Claude Code; monitor
-  tylko odczytuje dane uwierzytelniające i nigdy ich nie odświeża ani nie zmienia.
+- **Codex / Claude Code**: zaloguj się w Ustawieniach przyciskiem **Zaloguj / Zaloguj
+  ponownie** (otwiera domyślną przeglądarkę systemową; Codex używa oficjalnego PKCE na
+  porcie lokalnym, a sesja aplikacji trafia wyłącznie do KWallet/Secret Service) lub
+  użyj istniejącej sesji `codex login` / Claude Code. Istniejące sesje CLI zachowują
+  rotujące refresh tokeny w miejscu; odświeżanie używa oficjalnych endpointów pod
+  blokadą pliku i nie nadpisuje poświadczeń przy błędzie. **Zmień konto** rozpoczyna
+  nowe logowanie, **Użyj istniejącej sesji** przejmuje sesję CLI, a **Odłącz** usuwa
+  zapisaną sesję.
 - **DeepSeek / OpenAI Admin / Anthropic Admin**: klucz API (dla OpenAI/Anthropic klucz
   admina) w Ustawieniach lub zmiennych środowiskowych.
 

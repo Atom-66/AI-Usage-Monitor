@@ -1,32 +1,189 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
 #include "core/detection.h"
+#include "core/codexauth.h"
 #include "core/secretstore.h"
 
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonArray>
-#include <QTcpServer>
-#include <QTcpSocket>
-#include <QHostAddress>
-#include <QEventLoop>
-#include <QTimer>
-#include <QTemporaryDir>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QDir>
+#include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSharedPointer>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QEventLoop>
+#include <QTimer>
 #include <QUrl>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QtTest>
-#include <sys/stat.h>
 
 using namespace aium;
 
 static QJsonDocument jd(const char *s) { return QJsonDocument::fromJson(QByteArray(s)); }
 
 namespace {
+QString testB64url(const QByteArray &data)
+{
+    return QString::fromLatin1(data.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+}
+
+QString testJwt(const QJsonObject &claims)
+{
+    const QJsonObject header{{"alg", "none"}, {"typ", "JWT"}};
+    return testB64url(QJsonDocument(header).toJson(QJsonDocument::Compact)) + "."
+           + testB64url(QJsonDocument(claims).toJson(QJsonDocument::Compact)) + ".sig";
+}
+
+QString testIdToken(qint64 exp, const QString &email, const QString &plan, const QString &account)
+{
+    return testJwt(QJsonObject{
+        {"email", email},
+        {"exp", exp},
+        {"https://api.openai.com/auth", QJsonObject{
+                                            {"chatgpt_plan_type", plan},
+                                            {"chatgpt_account_id", account},
+                                        }},
+    });
+}
+
+struct MockReply {
+    int status = 200;
+    QByteArray body;
+    QByteArray contentType = "application/json";
+};
+
+class MockHttpServer {
+public:
+    QTcpServer server;
+    std::function<MockReply(const QByteArray &method, const QByteArray &target,
+                            const QByteArray &headers, const QByteArray &body)> handler;
+    QList<QByteArray> methods;
+    QList<QByteArray> targets;
+    QList<QByteArray> bodies;
+
+    bool start()
+    {
+        if (!server.listen(QHostAddress::LocalHost, 0))
+            return false;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this]() {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                auto buffer = QSharedPointer<QByteArray>::create();
+                QObject::connect(sock, &QTcpSocket::readyRead, &server, [this, sock, buffer]() {
+                    buffer->append(sock->readAll());
+                    const int headerEnd = buffer->indexOf("\r\n\r\n");
+                    if (headerEnd < 0)
+                        return;
+                    const QByteArray headers = buffer->left(headerEnd);
+                    int contentLength = 0;
+                    for (const QByteArray &line : headers.split('\n')) {
+                        if (line.toLower().startsWith("content-length:"))
+                            contentLength = line.mid(15).trimmed().toInt();
+                    }
+                    const QByteArray body = buffer->mid(headerEnd + 4);
+                    if (body.size() < contentLength)
+                        return;
+                    const int firstSpace = headers.indexOf(' ');
+                    const int secondSpace = headers.indexOf(' ', firstSpace + 1);
+                    const QByteArray method = headers.left(firstSpace);
+                    const QByteArray target = headers.mid(firstSpace + 1, secondSpace - firstSpace - 1);
+                    const QByteArray completeBody = body.left(contentLength);
+                    methods.append(method);
+                    targets.append(target);
+                    bodies.append(completeBody);
+                    MockReply reply;
+                    if (handler)
+                        reply = handler(method, target, headers, completeBody);
+                    const QByteArray reason = reply.status == 200 ? "OK"
+                                             : reply.status == 400 ? "Bad Request"
+                                             : reply.status == 401 ? "Unauthorized"
+                                             : reply.status == 403 ? "Forbidden"
+                                             : reply.status == 429 ? "Too Many Requests"
+                                             : reply.status == 503 ? "Service Unavailable"
+                                                                   : "Error";
+                    QByteArray response = "HTTP/1.1 " + QByteArray::number(reply.status) + " " + reason
+                                          + "\r\nContent-Type: " + reply.contentType
+                                          + "\r\nContent-Length: " + QByteArray::number(reply.body.size())
+                                          + "\r\nConnection: close\r\n\r\n" + reply.body;
+                    sock->write(response);
+                    sock->disconnectFromHost();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+        return true;
+    }
+
+    QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()); }
+};
+
+ProviderSnapshot runFetch(Provider &provider, int timeoutMs = 5000)
+{
+    ProviderSnapshot out;
+    bool called = false;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    provider.fetch([&](const ProviderSnapshot &s) {
+        out = s;
+        called = true;
+        loop.quit();
+    });
+    if (!called) {
+        timeout.start(timeoutMs);
+        loop.exec();
+    }
+    return out;
+}
+
+QJsonObject writeCliAuth(const QString &path, const QString &access, const QString &refresh,
+                         const QString &idToken, const QString &accountId = QStringLiteral("acct-cli"))
+{
+    QJsonObject tokens{
+        {"id_token", idToken},
+        {"access_token", access},
+        {"refresh_token", refresh},
+        {"account_id", accountId},
+        {"oauth_provenance", QJsonObject{{"issuer", "https://auth.openai.com"},
+                                         {"client_id", "app_EMoamEEZ73f0CkXaXp7hrann"}}},
+    };
+    QJsonObject doc{
+        {"auth_mode", "chatgpt"},
+        {"OPENAI_API_KEY", QJsonValue::Null},
+        {"tokens", tokens},
+        {"last_refresh", "2027-01-01T00:00:00.000Z"},
+        {"agent_identity", QJsonObject{{"opaque", "preserve-me"}}},
+    };
+    QString err;
+    if (!CodexAuth::writeAuthFileAtomic(path, doc, &err))
+        return {};
+    return doc;
+}
+
+QJsonObject codexUsageJson()
+{
+    const qint64 reset = QDateTime::currentSecsSinceEpoch() + 3600;
+    return QJsonObject{
+        {"plan_type", "plus"},
+        {"email", "user@example.com"},
+        {"rate_limit", QJsonObject{
+                           {"primary_window", QJsonObject{{"used_percent", 23.0},
+                                                           {"limit_window_seconds", 18000},
+                                                           {"reset_at", double(reset)}}},
+                           {"secondary_window", QJsonObject{{"used_percent", 51.0},
+                                                             {"limit_window_seconds", 604800},
+                                                             {"reset_at", double(reset + 86400)}}},
+                       }},
+        {"credits", QJsonObject{{"has_credits", true}, {"balance", "3.50"}}},
+        {"rate_limit_reset_credits", QJsonObject{{"available_count", "2"}}},
+    };
+}
 struct EnvVar {
     QByteArray name;
     QByteArray old;
@@ -147,26 +304,6 @@ MockHttp::Response mockJson(int status, const QByteArray &body)
     r.status = status;
     r.body = body;
     return r;
-}
-
-ProviderSnapshot runFetch(Provider &p, int timeoutMs = 6000)
-{
-    ProviderSnapshot out;
-    bool called = false;
-    QEventLoop loop;
-    QTimer timer;
-    timer.setSingleShot(true);
-    QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
-    p.fetch([&](const ProviderSnapshot &s) {
-        out = s;
-        called = true;
-        loop.quit();
-    });
-    timer.start(timeoutMs);
-    loop.exec();
-    if (!called)
-        out.connection = QStringLiteral("timeout");
-    return out;
 }
 
 bool makeOpenCodeDb(const QString &dataHome, const QList<QPair<QString, QString>> &creds)
@@ -558,6 +695,496 @@ private slots:
         QVERIFY(out.details.join(" ").contains("Hermes version"));
     }
 
+    void codexRefreshesExpiredCliSession()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString authFile = dir.path() + "/auth.json";
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QString oldAccess = testJwt(QJsonObject{{"exp", now - 60}, {"sub", "old-access"}});
+        const QString newAccess = testJwt(QJsonObject{{"exp", now + 864000}, {"sub", "new-access"}});
+        const QString newId = testIdToken(now + 864000, "new@example.com", "plus", "acct-new");
+        QVERIFY(!writeCliAuth(authFile, oldAccess, "old-refresh",
+                              testIdToken(now - 60, "old@example.com", "plus", "acct-cli")).isEmpty());
+
+        MockHttpServer mock;
+        int tokenCalls = 0, usageCalls = 0;
+        QByteArray tokenBody, seenAuth, seenAccount;
+        mock.handler = [&](const QByteArray &method, const QByteArray &target,
+                           const QByteArray &headers, const QByteArray &body) {
+            MockReply reply;
+            if (method == "POST" && target == "/oauth/token") {
+                ++tokenCalls;
+                tokenBody = body;
+                reply.body = QJsonDocument(QJsonObject{
+                    {"access_token", newAccess}, {"refresh_token", "new-refresh"},
+                    {"id_token", newId}, {"expires_in", 864000}}).toJson(QJsonDocument::Compact);
+                return reply;
+            }
+            if (method == "GET" && target == "/wham/usage") {
+                ++usageCalls;
+                for (const QByteArray &line : headers.split('\n')) {
+                    const int colon = line.indexOf(':');
+                    if (colon <= 0)
+                        continue;
+                    const QByteArray name = line.left(colon).trimmed().toLower();
+                    const QString value = QString::fromUtf8(line.mid(colon + 1).trimmed());
+                    if (name == "authorization") seenAuth = value.toUtf8();
+                    if (name == "chatgpt-account-id") seenAccount = value.toUtf8();
+                }
+                reply.body = QJsonDocument(codexUsageJson()).toJson(QJsonDocument::Compact);
+                return reply;
+            }
+            reply.status = 404;
+            reply.body = "{}";
+            return reply;
+        };
+        QVERIFY(mock.start());
+
+        ProviderConfig cfg;
+        cfg.id = "codex"; cfg.type = "codex"; cfg.name = "ChatGPT / Codex";
+        cfg.secretKey = "codex-token";
+        cfg.options = QJsonObject{
+            {"authFile", authFile},
+            {"codexAuthSource", "cli"},
+            {"usageUrl", mock.baseUrl() + "/wham/usage"},
+            {"tokenUrl", mock.baseUrl() + "/oauth/token"},
+            {"sessionsDir", dir.path() + "/sessions"},
+        };
+        CodexProvider p(cfg, nullptr);
+        const ProviderSnapshot out = runFetch(p);
+        QCOMPARE(out.authStatus, QString("authorized"));
+        QCOMPARE(out.connection, QString("online"));
+        QCOMPARE(out.plan, QString("Plus"));
+        QCOMPARE(out.account, QString("user@example.com"));
+        QCOMPARE(out.subscription.name, QString("ChatGPT Plus"));
+        QCOMPARE(out.subscription.source, QString("auto"));
+        QCOMPARE(out.limits.size(), 2);
+        QCOMPARE(out.limits[0].percent, 23.0);
+        QCOMPARE(out.limits[1].percent, 51.0);
+        QVERIFY(out.limits[0].resetsAt.isValid());
+        QVERIFY(out.lastSuccessAt.isValid());
+        QVERIFY(out.hasBalance);
+        QCOMPARE(out.balanceAmount, 3.5);
+        QVERIFY(out.details.join(" ").contains("Banked rate-limit resets: 2"));
+        QCOMPARE(tokenCalls, 1);
+        QCOMPARE(usageCalls, 1);
+
+        const QJsonObject tokenReq = QJsonDocument::fromJson(tokenBody).object();
+        QCOMPARE(tokenReq.value("grant_type").toString(), QString("refresh_token"));
+        QCOMPARE(tokenReq.value("refresh_token").toString(), QString("old-refresh"));
+        QCOMPARE(tokenReq.value("client_id").toString(), QString::fromLatin1(CodexAuth::kClientId));
+        QVERIFY(seenAuth == "Bearer " + newAccess.toUtf8());
+        QVERIFY(seenAccount == "acct-new");
+
+        QJsonObject updated;
+        QVERIFY(CodexAuth::loadAuthFile(authFile, &updated));
+        const QJsonObject tokens = updated.value("tokens").toObject();
+        QCOMPARE(tokens.value("access_token").toString(), newAccess);
+        QCOMPARE(tokens.value("refresh_token").toString(), QString("new-refresh"));
+        QCOMPARE(tokens.value("account_id").toString(), QString("acct-new"));
+        QCOMPARE(updated.value("agent_identity").toObject().value("opaque").toString(), QString("preserve-me"));
+        QVERIFY(!QJsonDocument(out.toJson()).toJson().contains(newAccess.toUtf8()));
+        QVERIFY(!QJsonDocument(out.toJson()).toJson().contains("new-refresh"));
+    }
+
+    void codexRefreshesAfter401AndRetries()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString authFile = dir.path() + "/auth.json";
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QString oldAccess = testJwt(QJsonObject{{"exp", now + 3600}, {"sub", "still-valid-locally"}});
+        const QString newAccess = testJwt(QJsonObject{{"exp", now + 7200}, {"sub", "refreshed"}});
+        const QString newId = testIdToken(now + 7200, "user@example.com", "plus", "acct-cli");
+        QVERIFY(!writeCliAuth(authFile, oldAccess, "refresh-2", newId).isEmpty());
+
+        MockHttpServer mock;
+        int usageCalls = 0, tokenCalls = 0;
+        bool sawRefreshedBearer = false;
+        mock.handler = [&](const QByteArray &, const QByteArray &target,
+                           const QByteArray &headers, const QByteArray &) {
+            MockReply reply;
+            if (target == "/oauth/token") {
+                ++tokenCalls;
+                reply.body = QJsonDocument(QJsonObject{
+                    {"access_token", newAccess}, {"refresh_token", "refresh-2b"},
+                    {"id_token", newId}}).toJson(QJsonDocument::Compact);
+                return reply;
+            }
+            if (target == "/wham/usage") {
+                ++usageCalls;
+                if (usageCalls == 1) {
+                    reply.status = 401;
+                    reply.body = R"({"error":"token_expired"})";
+                    return reply;
+                }
+                for (const QByteArray &line : headers.split('\n'))
+                    if (line.toLower().startsWith("authorization:")
+                        && line.contains(newAccess.toUtf8()))
+                        sawRefreshedBearer = true;
+                reply.body = QJsonDocument(codexUsageJson()).toJson(QJsonDocument::Compact);
+                return reply;
+            }
+            reply.status = 404;
+            return reply;
+        };
+        QVERIFY(mock.start());
+
+        ProviderConfig cfg;
+        cfg.id = "codex"; cfg.type = "codex"; cfg.name = "ChatGPT / Codex";
+        cfg.options = QJsonObject{
+            {"authFile", authFile}, {"codexAuthSource", "cli"},
+            {"usageUrl", mock.baseUrl() + "/wham/usage"},
+            {"tokenUrl", mock.baseUrl() + "/oauth/token"},
+            {"sessionsDir", dir.path() + "/sessions"},
+        };
+        CodexProvider p(cfg, nullptr);
+        const ProviderSnapshot out = runFetch(p);
+        QCOMPARE(out.authStatus, QString("authorized"));
+        QCOMPARE(out.connection, QString("online"));
+        QCOMPARE(out.limits.size(), 2);
+        QCOMPARE(usageCalls, 2);
+        QCOMPARE(tokenCalls, 1);
+        QVERIFY(sawRefreshedBearer);
+        QJsonObject updated;
+        QVERIFY(CodexAuth::loadAuthFile(authFile, &updated));
+        QCOMPARE(updated.value("tokens").toObject().value("refresh_token").toString(), QString("refresh-2b"));
+    }
+
+    void codexPermanentFailureExpiredAndLocalTokensAreNotQuota()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString authFile = dir.path() + "/auth.json";
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QString oldAccess = testJwt(QJsonObject{{"exp", now - 120}});
+        const QString idToken = testIdToken(now - 120, "user@example.com", "plus", "acct-cli");
+        QVERIFY(!writeCliAuth(authFile, oldAccess, "dead-refresh", idToken).isEmpty());
+
+        const QString sessionsDir = dir.path() + "/sessions/2026/12/22";
+        QVERIFY(QDir().mkpath(sessionsDir));
+        QFile log(sessionsDir + "/rollout.jsonl");
+        QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Text));
+        log.write(R"({"type":"session_meta","payload":{"model":"gpt-5-codex"}})" "\n");
+        log.write(R"({"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1234,"output_tokens":456,"cached_input_tokens":100,"reasoning_output_tokens":20}}}})" "\n");
+        log.close();
+
+        MockHttpServer mock;
+        mock.handler = [&](const QByteArray &, const QByteArray &target,
+                           const QByteArray &, const QByteArray &) {
+            MockReply reply;
+            if (target == "/oauth/token") {
+                reply.status = 400;
+                reply.body = R"({"error":"invalid_grant","error_description":"Refresh token expired"})";
+                return reply;
+            }
+            reply.status = 500;
+            return reply;
+        };
+        QVERIFY(mock.start());
+
+        ProviderConfig cfg;
+        cfg.id = "codex"; cfg.type = "codex"; cfg.name = "ChatGPT / Codex";
+        cfg.options = QJsonObject{
+            {"authFile", authFile}, {"codexAuthSource", "cli"},
+            {"usageUrl", mock.baseUrl() + "/wham/usage"},
+            {"tokenUrl", mock.baseUrl() + "/oauth/token"},
+            {"sessionsDir", dir.path() + "/sessions"},
+        };
+        CodexProvider p(cfg, nullptr);
+        const ProviderSnapshot out = runFetch(p);
+        QCOMPARE(out.authStatus, QString("expired"));
+        QCOMPARE(out.connection, QString("error"));
+        QVERIFY(out.error.contains("sign in again", Qt::CaseInsensitive));
+        QVERIFY(out.extras.value("needsLogin").toBool());
+        QVERIFY(out.limits.isEmpty());
+        // Local history remains visible but is explicitly not quota usage.
+        QVERIFY(out.hasTokens);
+        QCOMPARE(out.inputTokens, qint64(1234));
+        QCOMPARE(out.outputTokens, qint64(456));
+        QCOMPARE(out.extras.value("tokensScope").toString(), QString("local-logs"));
+        QVERIFY(out.details.join(" ").contains("not quota usage"));
+        QVERIFY(!out.error.contains("dead-refresh"));
+        // The original CLI auth file is untouched after a permanent refresh failure.
+        QJsonObject after;
+        QVERIFY(CodexAuth::loadAuthFile(authFile, &after));
+        QCOMPARE(after.value("tokens").toObject().value("refresh_token").toString(), QString("dead-refresh"));
+    }
+
+    void codexTransientRefreshFailureNotExpired()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString authFile = dir.path() + "/auth.json";
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QString oldAccess = testJwt(QJsonObject{{"exp", now - 120}});
+        QVERIFY(!writeCliAuth(authFile, oldAccess, "refresh-3",
+                              testIdToken(now - 120, "user@example.com", "plus", "acct-cli")).isEmpty());
+        MockHttpServer mock;
+        mock.handler = [&](const QByteArray &, const QByteArray &target,
+                           const QByteArray &, const QByteArray &) {
+            MockReply reply;
+            if (target == "/oauth/token") {
+                reply.status = 503;
+                reply.body = R"({"error":"temporarily_unavailable"})";
+                return reply;
+            }
+            reply.status = 500;
+            return reply;
+        };
+        QVERIFY(mock.start());
+        ProviderConfig cfg;
+        cfg.id = "codex"; cfg.type = "codex"; cfg.name = "ChatGPT / Codex";
+        cfg.options = QJsonObject{
+            {"authFile", authFile}, {"codexAuthSource", "cli"},
+            {"usageUrl", mock.baseUrl() + "/wham/usage"},
+            {"tokenUrl", mock.baseUrl() + "/oauth/token"},
+            {"sessionsDir", dir.path() + "/sessions"},
+        };
+        CodexProvider p(cfg, nullptr);
+        const ProviderSnapshot out = runFetch(p);
+        QVERIFY(out.authStatus != "expired");
+        QCOMPARE(out.authStatus, QString("unknown"));
+        QCOMPARE(out.connection, QString("error"));
+        QVERIFY(out.error.contains("temporarily unavailable"));
+        QVERIFY(!out.error.contains("expired", Qt::CaseInsensitive));
+        QVERIFY(!out.extras.value("needsLogin").toBool());
+        QJsonObject after;
+        QVERIFY(CodexAuth::loadAuthFile(authFile, &after));
+        QCOMPARE(after.value("tokens").toObject().value("refresh_token").toString(), QString("refresh-3"));
+    }
+
+    void codexForbiddenAndRateLimitedNotExpired()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString authFile = dir.path() + "/auth.json";
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QString access = testJwt(QJsonObject{{"exp", now + 3600}});
+        QVERIFY(!writeCliAuth(authFile, access, "refresh-4",
+                              testIdToken(now + 3600, "user@example.com", "plus", "acct-cli")).isEmpty());
+        MockHttpServer mock;
+        int calls = 0;
+        mock.handler = [&](const QByteArray &, const QByteArray &target,
+                           const QByteArray &, const QByteArray &) {
+            MockReply reply;
+            if (target == "/wham/usage") {
+                ++calls;
+                reply.status = calls == 1 ? 403 : 429;
+                reply.body = "{}";
+                return reply;
+            }
+            reply.status = 500;
+            return reply;
+        };
+        QVERIFY(mock.start());
+        ProviderConfig cfg;
+        cfg.id = "codex"; cfg.type = "codex"; cfg.name = "ChatGPT / Codex";
+        cfg.options = QJsonObject{
+            {"authFile", authFile}, {"codexAuthSource", "cli"},
+            {"usageUrl", mock.baseUrl() + "/wham/usage"},
+            {"tokenUrl", mock.baseUrl() + "/oauth/token"},
+            {"sessionsDir", dir.path() + "/sessions"},
+        };
+        CodexProvider p(cfg, nullptr);
+        const ProviderSnapshot forbidden = runFetch(p);
+        QCOMPARE(forbidden.authStatus, QString("authorized"));
+        QCOMPARE(forbidden.connection, QString("degraded"));
+        QVERIFY(forbidden.error.contains("403"));
+        QVERIFY(!forbidden.error.contains("expired", Qt::CaseInsensitive));
+        const ProviderSnapshot limited = runFetch(p);
+        QCOMPARE(limited.authStatus, QString("authorized"));
+        QCOMPARE(limited.connection, QString("degraded"));
+        QVERIFY(limited.error.contains("429"));
+        QVERIFY(!limited.extras.value("needsLogin").toBool());
+    }
+
+    void codexAppSessionRefreshPersistsInSecretStore()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray oldDataDir = qgetenv("AIUM_DATA_DIR");
+        qputenv("AIUM_DATA_DIR", (dir.path() + "/data").toUtf8());
+        qputenv("AIUM_ALLOW_MEMORY_SECRETS", "1");
+        SecretStore store;
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QString oldAccess = testJwt(QJsonObject{{"exp", now - 60}});
+        const QString newAccess = testJwt(QJsonObject{{"exp", now + 3600}});
+        const QString newId = testIdToken(now + 3600, "app@example.com", "plus", "acct-app");
+        QJsonObject appDoc{
+            {"auth_mode", "chatgpt"},
+            {"tokens", QJsonObject{{"access_token", oldAccess},
+                                    {"refresh_token", "app-refresh"},
+                                    {"id_token", testIdToken(now - 60, "app@example.com", "plus", "acct-app")},
+                                    {"account_id", "acct-app"}}},
+        };
+        QVERIFY(store.set("codex-token", QString::fromUtf8(QJsonDocument(appDoc).toJson(QJsonDocument::Compact))));
+
+        MockHttpServer mock;
+        mock.handler = [&](const QByteArray &, const QByteArray &target,
+                           const QByteArray &, const QByteArray &body) {
+            MockReply reply;
+            if (target == "/oauth/token") {
+                const QJsonObject req = QJsonDocument::fromJson(body).object();
+                if (req.value("refresh_token").toString() != "app-refresh") {
+                    reply.status = 400;
+                    reply.body = R"({"error":"invalid_grant"})";
+                    return reply;
+                }
+                reply.body = QJsonDocument(QJsonObject{
+                    {"access_token", newAccess}, {"refresh_token", "app-refresh-2"},
+                    {"id_token", newId}}).toJson(QJsonDocument::Compact);
+                return reply;
+            }
+            reply.body = QJsonDocument(codexUsageJson()).toJson(QJsonDocument::Compact);
+            return reply;
+        };
+        QVERIFY(mock.start());
+        ProviderConfig cfg;
+        cfg.id = "codex"; cfg.type = "codex"; cfg.name = "ChatGPT / Codex";
+        cfg.secretKey = "codex-token";
+        cfg.options = QJsonObject{
+            {"codexAuthSource", "app"},
+            {"authFile", dir.path() + "/missing-auth.json"},
+            {"usageUrl", mock.baseUrl() + "/wham/usage"},
+            {"tokenUrl", mock.baseUrl() + "/oauth/token"},
+            {"sessionsDir", dir.path() + "/sessions"},
+        };
+        CodexProvider p(cfg, &store);
+        const ProviderSnapshot out = runFetch(p);
+        QCOMPARE(out.authStatus, QString("authorized"));
+        QCOMPARE(out.connection, QString("online"));
+        QCOMPARE(out.extras.value("authSource").toString(), QString("app"));
+        QCOMPARE(out.limits.size(), 2);
+        CodexAuth::TokenInfo stored;
+        QVERIFY(CodexAuth::parseAuthJson(store.get("codex-token").toUtf8(), &stored));
+        QCOMPARE(stored.accessToken, newAccess);
+        QCOMPARE(stored.refreshToken, QString("app-refresh-2"));
+        QVERIFY(!QFileInfo::exists(dir.path() + "/missing-auth.json"));
+        if (oldDataDir.isEmpty())
+            qunsetenv("AIUM_DATA_DIR");
+        else
+            qputenv("AIUM_DATA_DIR", oldDataDir);
+    }
+
+    void claudeRefreshesExpiredCredentials()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString credFile = dir.path() + "/.credentials.json";
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        const QJsonObject doc{
+            {"claudeAiOauth", QJsonObject{
+                {"accessToken", "claude-old"},
+                {"refreshToken", "claude-refresh"},
+                {"expiresAt", double(nowMs - 60000)},
+                {"subscriptionType", "max"},
+                {"scopes", QJsonArray{"user:inference", "user:profile"}},
+                {"extraField", "keep-me"},
+            }},
+            {"topLevelKeep", true},
+        };
+        QString err;
+        QVERIFY(CodexAuth::writeJsonFileAtomic(credFile, doc, &err));
+
+        MockHttpServer mock;
+        int tokenCalls = 0, usageCalls = 0;
+        QByteArray seenAuth;
+        mock.handler = [&](const QByteArray &, const QByteArray &target,
+                           const QByteArray &headers, const QByteArray &body) {
+            MockReply reply;
+            if (target == "/v1/oauth/token") {
+                ++tokenCalls;
+                const QJsonObject req = QJsonDocument::fromJson(body).object();
+                if (req.value("refresh_token").toString() != "claude-refresh"
+                    || req.value("client_id").toString() != QString("9d1c250a-e61b-44d9-88ed-5944d1962f5e")) {
+                    reply.status = 400;
+                    reply.body = R"({"error":"invalid_grant"})";
+                    return reply;
+                }
+                reply.body = QJsonDocument(QJsonObject{
+                    {"access_token", "claude-new"}, {"refresh_token", "claude-refresh-2"},
+                    {"expires_in", 3600}}).toJson(QJsonDocument::Compact);
+                return reply;
+            }
+            if (target == "/api/oauth/usage") {
+                ++usageCalls;
+                for (const QByteArray &line : headers.split('\n'))
+                    if (line.toLower().startsWith("authorization:"))
+                        seenAuth = line.mid(line.indexOf(':') + 1).trimmed();
+                reply.body = R"({"five_hour":{"utilization":0.25,"resets_at":"2026-12-22T10:00:00Z"},
+                                 "seven_day":{"utilization":42.0,"resets_at":"2026-12-29T10:00:00Z"}})";
+                return reply;
+            }
+            reply.status = 404;
+            return reply;
+        };
+        QVERIFY(mock.start());
+        ProviderConfig cfg;
+        cfg.id = "claude-code"; cfg.type = "claude-code"; cfg.name = "Claude / Claude Code";
+        cfg.options = QJsonObject{
+            {"credentialsFile", credFile},
+            {"projectsDir", dir.path() + "/projects"},
+            {"tokenUrl", mock.baseUrl() + "/v1/oauth/token"},
+            {"usageUrl", mock.baseUrl() + "/api/oauth/usage"},
+        };
+        ClaudeCodeProvider p(cfg, nullptr);
+        const ProviderSnapshot out = runFetch(p);
+        QCOMPARE(out.authStatus, QString("authorized"));
+        QCOMPARE(out.connection, QString("online"));
+        QCOMPARE(out.plan, QString("Claude Max"));
+        QCOMPARE(out.limits.size(), 2);
+        QCOMPARE(out.limits[0].percent, 25.0);
+        QVERIFY(out.lastSuccessAt.isValid());
+        QCOMPARE(tokenCalls, 1);
+        QCOMPARE(usageCalls, 1);
+        QVERIFY(seenAuth.contains("Bearer claude-new"));
+        QJsonObject after;
+        QVERIFY(CodexAuth::loadAuthFile(credFile, &after));
+        const QJsonObject oauth = after.value("claudeAiOauth").toObject();
+        QCOMPARE(oauth.value("accessToken").toString(), QString("claude-new"));
+        QCOMPARE(oauth.value("refreshToken").toString(), QString("claude-refresh-2"));
+        QVERIFY(oauth.value("expiresAt").toDouble() > double(nowMs));
+        QCOMPARE(oauth.value("extraField").toString(), QString("keep-me"));
+        QVERIFY(after.value("topLevelKeep").toBool());
+        QVERIFY(!QJsonDocument(out.toJson()).toJson().contains("claude-new"));
+    }
+
+    void hermesTransientRefreshNotExpired()
+    {
+        MockHttpServer mock;
+        mock.handler = [&](const QByteArray &, const QByteArray &target,
+                           const QByteArray &, const QByteArray &) {
+            MockReply reply;
+            if (target == "/auth/native/refresh") {
+                reply.status = 503;
+                reply.body = R"({"error":"unavailable"})";
+                return reply;
+            }
+            reply.status = 401;
+            reply.body = "{}";
+            return reply;
+        };
+        QVERIFY(mock.start());
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QString tokenJson = QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"access_token", "hermes-access"}, {"refresh_token", "hermes-refresh"},
+            {"expires_at", double(now - 60)}}).toJson(QJsonDocument::Compact));
+        qputenv("AIUM_TEST_HERMES_TOKEN2", tokenJson.toUtf8());
+        ProviderConfig cfg;
+        cfg.id = "hermes"; cfg.type = "hermes"; cfg.name = "Hermes Agent";
+        cfg.useEnvironment = true; cfg.envVar = "AIUM_TEST_HERMES_TOKEN2";
+        cfg.options.insert("baseUrl", mock.baseUrl());
+        HermesProvider p(cfg, nullptr);
+        const ProviderSnapshot out = runFetch(p);
+        qunsetenv("AIUM_TEST_HERMES_TOKEN2");
+        QCOMPARE(out.authStatus, QString("unknown"));
+        QVERIFY(out.connection == "error" || out.connection == "offline");
+        QVERIFY(out.error.contains("503"));
+        QVERIFY(!out.error.contains("expired", Qt::CaseInsensitive));
+    }
+
     void opencodeDetectionPrefersV2Db()
     {
         QTemporaryDir tmp;
@@ -846,236 +1473,6 @@ private slots:
         QCOMPARE(out.outputTokens, qint64(200));
         QCOMPARE(out.models.size(), 1);
         QCOMPARE(out.models[0].model, QString("gpt-test"));
-    }
-
-    void codexRefreshesExpiredTokenAndUpdatesAuthFile()
-    {
-        QTemporaryDir tmp;
-        QVERIFY(tmp.isValid());
-        const QString authPath = tmp.path() + "/.codex/auth.json";
-        const QString expiredJwt = jwtWithExp(QDateTime::currentSecsSinceEpoch() - 3600);
-        const QJsonObject auth{
-            {"auth_mode", "chatgpt"},
-            {"unknown_field", "keep-me"},
-            {"tokens", QJsonObject{
-                {"access_token", expiredJwt},
-                {"refresh_token", "old-refresh"},
-                {"id_token", "old-id"},
-                {"account_id", "acct-1"},
-                {"extra_token_field", "keep-token-field"},
-            }},
-            {"last_refresh", "2020-01-01T00:00:00Z"},
-        };
-        const QByteArray original = QJsonDocument(auth).toJson(QJsonDocument::Indented);
-        QVERIFY(writeFile(authPath, original));
-
-        MockHttp mock;
-        QVERIFY(mock.start());
-        QList<QMap<QString, QString>> refreshForms;
-        QStringList usageAuths;
-        QString usageAccountHeader;
-        mock.handler = [&](const MockHttp::Request &r) {
-            if (r.method == "POST" && r.path == "/oauth/token") {
-                refreshForms.append(r.form);
-                return mockJson(200, R"({"access_token":"new-access","refresh_token":"new-refresh","id_token":"new-id-token","expires_in":3600})");
-            }
-            if (r.method == "GET" && r.path == "/usage") {
-                const QByteArray authHdr = bearerOf(r);
-                usageAuths.append(QString::fromUtf8(authHdr));
-                usageAccountHeader = r.headers.value("chatgpt-account-id");
-                if (authHdr == "Bearer new-access")
-                    return mockJson(200, kCodexUsage);
-                return mockJson(401, R"({"error":"expired"})");
-            }
-            return mockJson(404, "{}");
-        };
-
-        ProviderConfig cfg;
-        cfg.id = "codex";
-        cfg.type = "codex";
-        cfg.name = "ChatGPT / Codex";
-        cfg.secretKey = "aium-test-codex-unused";
-        cfg.options.insert("usageUrl", mock.url("/usage"));
-        cfg.options.insert("refreshUrl", mock.url("/oauth/token"));
-        cfg.options.insert("authFile", authPath);
-        cfg.options.insert("sessionsDir", tmp.path() + "/no-sessions");
-        CodexProvider p(cfg, nullptr);
-        const ProviderSnapshot out = runFetch(p);
-        QCOMPARE(out.authStatus, QString("authorized"));
-        QCOMPARE(out.connection, QString("online"));
-        QCOMPARE(out.limits.size(), 2);
-        QCOMPARE(refreshForms.size(), 1);
-        QCOMPARE(refreshForms[0].value("grant_type"), QString("refresh_token"));
-        QCOMPARE(refreshForms[0].value("client_id"), QString("app_EMoamEEZ73f0CkXaXp7hrann"));
-        QCOMPARE(refreshForms[0].value("refresh_token"), QString("old-refresh"));
-        QCOMPARE(usageAuths.size(), 1);
-        QCOMPARE(usageAuths[0], QString("Bearer new-access"));
-        QCOMPARE(usageAccountHeader, QString("acct-1"));
-
-        struct stat st {};
-        QCOMPARE(::stat(authPath.toLocal8Bit().constData(), &st), 0);
-        QCOMPARE(int(st.st_mode & 0777), 0600);
-        QFile f(authPath);
-        QVERIFY(f.open(QIODevice::ReadOnly));
-        const QJsonObject updated = QJsonDocument::fromJson(f.readAll()).object();
-        QCOMPARE(updated.value("auth_mode").toString(), QString("chatgpt"));
-        QCOMPARE(updated.value("unknown_field").toString(), QString("keep-me"));
-        QVERIFY(updated.value("last_refresh").toString() != "2020-01-01T00:00:00Z");
-        const QJsonObject tokens = updated.value("tokens").toObject();
-        QCOMPARE(tokens.value("access_token").toString(), QString("new-access"));
-        QCOMPARE(tokens.value("refresh_token").toString(), QString("new-refresh"));
-        QCOMPARE(tokens.value("id_token").toString(), QString("new-id-token"));
-        QCOMPARE(tokens.value("account_id").toString(), QString("acct-1"));
-        QCOMPARE(tokens.value("extra_token_field").toString(), QString("keep-token-field"));
-    }
-
-    void codexRefreshesOn401Once()
-    {
-        QTemporaryDir tmp;
-        QVERIFY(tmp.isValid());
-        const QString authPath = tmp.path() + "/auth.json";
-        const QJsonObject auth{
-            {"auth_mode", "chatgpt"},
-            {"tokens", QJsonObject{{"access_token", "opaque-old"}, {"refresh_token", "r1"}, {"account_id", "acct-2"}}},
-        };
-        QVERIFY(writeFile(authPath, QJsonDocument(auth).toJson(QJsonDocument::Compact)));
-
-        MockHttp mock;
-        QVERIFY(mock.start());
-        int refreshCalls = 0;
-        QStringList usageAuths;
-        QString refreshTokenSeen;
-        mock.handler = [&](const MockHttp::Request &r) {
-            if (r.method == "POST" && r.path == "/oauth/token") {
-                ++refreshCalls;
-                refreshTokenSeen = r.form.value("refresh_token");
-                return mockJson(200, R"({"access_token":"new-access-2","refresh_token":"r2","expires_in":3600})");
-            }
-            if (r.method == "GET" && r.path == "/usage") {
-                const QByteArray authHdr = bearerOf(r);
-                usageAuths.append(QString::fromUtf8(authHdr));
-                if (authHdr == "Bearer new-access-2")
-                    return mockJson(200, kCodexUsage);
-                return mockJson(401, R"({"error":"unauthorized"})");
-            }
-            return mockJson(404, "{}");
-        };
-
-        ProviderConfig cfg;
-        cfg.id = "codex";
-        cfg.type = "codex";
-        cfg.name = "ChatGPT / Codex";
-        cfg.secretKey = "aium-test-codex-unused";
-        cfg.options.insert("usageUrl", mock.url("/usage"));
-        cfg.options.insert("refreshUrl", mock.url("/oauth/token"));
-        cfg.options.insert("authFile", authPath);
-        cfg.options.insert("sessionsDir", tmp.path() + "/no-sessions");
-        CodexProvider p(cfg, nullptr);
-        const ProviderSnapshot out = runFetch(p);
-        QCOMPARE(out.authStatus, QString("authorized"));
-        QCOMPARE(refreshCalls, 1);
-        QCOMPARE(refreshTokenSeen, QString("r1"));
-        QCOMPARE(usageAuths.size(), 2);
-        QCOMPARE(usageAuths[0], QString("Bearer opaque-old"));
-        QCOMPARE(usageAuths[1], QString("Bearer new-access-2"));
-        QFile f(authPath);
-        QVERIFY(f.open(QIODevice::ReadOnly));
-        const QJsonObject tokens = QJsonDocument::fromJson(f.readAll()).object().value("tokens").toObject();
-        QCOMPARE(tokens.value("access_token").toString(), QString("new-access-2"));
-        QCOMPARE(tokens.value("refresh_token").toString(), QString("r2"));
-        QCOMPARE(tokens.value("account_id").toString(), QString("acct-2"));
-    }
-
-    void codexInvalidGrantLeavesAuthUntouched()
-    {
-        QTemporaryDir tmp;
-        QVERIFY(tmp.isValid());
-        const QString authPath = tmp.path() + "/auth.json";
-        const QString expiredJwt = jwtWithExp(QDateTime::currentSecsSinceEpoch() - 3600);
-        const QJsonObject auth{
-            {"auth_mode", "chatgpt"},
-            {"unknown_field", "keep-me"},
-            {"tokens", QJsonObject{{"access_token", expiredJwt}, {"refresh_token", "bad-refresh"}, {"account_id", "acct-3"}}},
-            {"last_refresh", "2020-01-01T00:00:00Z"},
-        };
-        const QByteArray original = QJsonDocument(auth).toJson(QJsonDocument::Indented);
-        QVERIFY(writeFile(authPath, original));
-
-        MockHttp mock;
-        QVERIFY(mock.start());
-        int refreshCalls = 0;
-        int usageCalls = 0;
-        mock.handler = [&](const MockHttp::Request &r) {
-            if (r.method == "POST" && r.path == "/oauth/token") {
-                ++refreshCalls;
-                return mockJson(400, R"({"error":"invalid_grant","error_description":"refresh token expired"})");
-            }
-            if (r.method == "GET" && r.path == "/usage") {
-                ++usageCalls;
-                return mockJson(200, kCodexUsage);
-            }
-            return mockJson(404, "{}");
-        };
-
-        ProviderConfig cfg;
-        cfg.id = "codex";
-        cfg.type = "codex";
-        cfg.name = "ChatGPT / Codex";
-        cfg.secretKey = "aium-test-codex-unused";
-        cfg.options.insert("usageUrl", mock.url("/usage"));
-        cfg.options.insert("refreshUrl", mock.url("/oauth/token"));
-        cfg.options.insert("authFile", authPath);
-        cfg.options.insert("sessionsDir", tmp.path() + "/no-sessions");
-        CodexProvider p(cfg, nullptr);
-        const ProviderSnapshot out = runFetch(p);
-        QCOMPARE(out.authStatus, QString("expired"));
-        QCOMPARE(out.connection, QString("error"));
-        QCOMPARE(out.error, QString("Codex authorization expired. Sign in again."));
-        QVERIFY(!out.error.contains("invalid_grant"));
-        QVERIFY(out.unavailable.join(" ").contains("invalid_grant"));
-        QCOMPARE(refreshCalls, 1);
-        QCOMPARE(usageCalls, 0);
-        QFile f(authPath);
-        QVERIFY(f.open(QIODevice::ReadOnly));
-        QCOMPARE(f.readAll(), original);
-    }
-
-    void codexExplicitSecretStillWorks()
-    {
-        QTemporaryDir tmp;
-        QVERIFY(tmp.isValid());
-        SecretStore secrets;
-        const QString key = QStringLiteral("aium-test-codex-secret");
-        QString err;
-        QVERIFY2(secrets.set(key, QStringLiteral("stored-access"), &err), qPrintable(err));
-
-        MockHttp mock;
-        QVERIFY(mock.start());
-        QString seenAuth;
-        mock.handler = [&](const MockHttp::Request &r) {
-            if (r.method == "GET" && r.path == "/usage") {
-                seenAuth = QString::fromUtf8(bearerOf(r));
-                if (seenAuth == "Bearer stored-access")
-                    return mockJson(200, kCodexUsage);
-                return mockJson(401, R"({"error":"unauthorized"})");
-            }
-            return mockJson(404, "{}");
-        };
-        ProviderConfig cfg;
-        cfg.id = "codex";
-        cfg.type = "codex";
-        cfg.name = "ChatGPT / Codex";
-        cfg.secretKey = key;
-        cfg.options.insert("usageUrl", mock.url("/usage"));
-        cfg.options.insert("refreshUrl", mock.url("/oauth/token"));
-        cfg.options.insert("authFile", tmp.path() + "/absent-auth.json");
-        cfg.options.insert("sessionsDir", tmp.path() + "/no-sessions");
-        CodexProvider p(cfg, &secrets);
-        const ProviderSnapshot out = runFetch(p);
-        QCOMPARE(out.authStatus, QString("authorized"));
-        QCOMPARE(out.limits.size(), 2);
-        QCOMPARE(seenAuth, QString("Bearer stored-access"));
-        QVERIFY(secrets.remove(key));
     }
 
     void geminiExplicitlyUnavailable()
