@@ -99,17 +99,30 @@ Pakiety: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ` lub
 `scripts/build-packages.sh`. Pliki `PKGBUILD` (Arch) i `.spec` (Fedora) są w
 `packaging/`.
 
-### Szybka instalacja na Garuda Linux / Arch Linux
+### Instalacja jedną komendą (Linux)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash
+curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash
 ```
 
-Deinstalacja tą samą komendą z `--uninstall`, np.
-`curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall`
-(dodaj `--purge`, aby usunąć też konfigurację, historię i cache). Kopia skryptu jest
-też zapisywana w `/usr/share/ai-usage-monitor/install-garuda.sh`.
-Instrukcja instalacji: [docs/INSTALL.pl.md](docs/INSTALL.pl.md).
+Publiczny instalator (do przejrzenia przed uruchomieniem pod adresem
+<https://aiusage.atomicmc.pl/install.sh> oraz w [`install.sh`](install.sh)) wykrywa
+dystrybucję i architekturę, pobiera najnowsze stabilne wydanie GitHub Releases,
+weryfikuje podpis Ed25519 pliku `SHA256SUMS` oraz sumę SHA-256 pakietu, a następnie
+instaluje natywny pakiet: Arch/Garuda/CachyOS/EndeavourOS/Manjaro otrzymują
+`.pkg.tar.zst` przez `pacman -U`; Fedora `.rpm`; Debian/Ubuntu `.deb`. Instalator
+włącza/restartuje demona użytkownika, odświeża cache apletu Plasma i zachowuje
+konfigurację, historię oraz sekrety podczas aktualizacji.
+
+```bash
+# Deinstalacja (zachowuje konfigurację, historię i cache):
+curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall
+# Deinstalacja z usunięciem konfiguracji, historii i cache:
+curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+```
+
+Ponowne uruchomienie tej samej komendy aktualizuje do najnowszego stabilnego
+wydania. Szczegóły apletu, demona i autostartu: [docs/INSTALL.pl.md](docs/INSTALL.pl.md).
 
 ## Znane ograniczenia 0.2.0
 

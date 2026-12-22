@@ -111,17 +111,30 @@ sudo cmake --install build --prefix /usr
 Packages: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ`, or
 `scripts/build-packages.sh`. Arch `PKGBUILD` and Fedora `.spec` are in `packaging/`.
 
-### Quick install on Garuda Linux / Arch Linux
+### One-command install (Linux)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash
+curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash
 ```
 
-Uninstall with the same one-liner plus `--uninstall`, e.g.
-`curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall`
-(add `--purge` to also delete config, history and cache). A copy is also saved at
-`/usr/share/ai-usage-monitor/install-garuda.sh`.
-See [docs/INSTALL.md](docs/INSTALL.md) for enabling the Plasma applet, daemon and
+The public installer (readable before running at
+<https://aiusage.atomicmc.pl/install.sh> and in [`install.sh`](install.sh)) detects
+the distribution and architecture, downloads the latest stable GitHub Release,
+verifies the Ed25519 signature over `SHA256SUMS` and the SHA-256 of the package,
+then installs the native package: Arch/Garuda/CachyOS/EndeavourOS/Manjaro use the
+`.pkg.tar.zst` package with `pacman -U`; Fedora uses `.rpm`; Debian/Ubuntu use
+`.deb`. It enables/restarts the user daemon, refreshes the Plasma applet caches and
+preserves configuration, history and secrets on upgrades.
+
+```bash
+# Uninstall (keeps config, history and cache):
+curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall
+# Uninstall and also delete config, history and cache:
+curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+```
+
+Re-running the same command updates to the newest stable release. See
+[docs/INSTALL.md](docs/INSTALL.md) for enabling the Plasma applet, daemon and
 autostart.
 
 ## Usage notes

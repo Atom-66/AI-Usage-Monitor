@@ -4,35 +4,34 @@
 
 Wydania zawierają:
 
-- `ai-usage-monitor_<wersja>_<arch>.deb` — Debian / Ubuntu / Linux Mint
-- `ai-usage-monitor-<wersja>.*.rpm` — Fedora / openSUSE / RHEL
+- `ai-usage-monitor-<wersja>-1-x86_64.pkg.tar.zst` — Arch / Garuda / CachyOS / EndeavourOS / Manjaro
+- `ai-usage-monitor_<wersja>_amd64.deb` — Debian / Ubuntu / Linux Mint
+- `ai-usage-monitor-<wersja>-1.x86_64.rpm` — Fedora / openSUSE / RHEL
 - `ai-usage-monitor-<wersja>-Linux.tar.gz` — uniwersalne archiwum binarne
+- `SHA256SUMS` i `SHA256SUMS.sig` — sumy kontrolne podpisane kluczem Ed25519 Atom-66
 
-Arch Linux / Garuda Linux: jedna komenda, bez ręcznego pobierania i klonowania (skrypt doinstalowuje zależności przez pacman, pobiera źródła do katalogu tymczasowego, buduje, uruchamia testy, instaluje do `/usr`, włącza usługę użytkownika i zapisuje manifest do deinstalacji):
+Jedna komenda na dowolnej obsługiwanej dystrybucji Linuksa (pobiera i weryfikuje najnowsze stabilne wydanie, wybiera natywny pakiet, doinstalowuje zależności, włącza usługę użytkownika i zachowuje dane użytkownika):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash
+curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash
 ```
 
-Deinstalacja (domyślnie zachowuje konfigurację i historię):
+Instalator jest publiczny i czytelny pod adresem <https://aiusage.atomicmc.pl/install.sh> oraz w [`install.sh`](install.sh).
+
+Deinstalacja (domyślnie zachowuje konfigurację, historię i cache):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall
+curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall
 # lub usuń też konfigurację, historię i cache:
-curl -fsSL https://raw.githubusercontent.com/Atom-66/AI-Usage-Monitor/main/install-garuda.sh | bash -s -- --uninstall --purge
+curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
-Instalator zapisuje też kopię w `/usr/share/ai-usage-monitor/install-garuda.sh`, więc działa również `bash /usr/share/ai-usage-monitor/install-garuda.sh --uninstall`.
-
-Alternatywnie pakiet Arch: `cp packaging/arch/PKGBUILD . && makepkg -si` (po `sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg`). Fedora:
-`packaging/fedora/ai-usage-monitor.spec` (`rpmbuild -ba` lub `fedpkg`). Metadane pakietu
-źródłowego Debian/Ubuntu są w `packaging/debian/`; pakiet `.deb` można też zbudować przez
-`scripts/build-packages.sh` (`cpack -G DEB`).
+Ponowne uruchomienie komendy instalacyjnej wykonuje bezpieczną aktualizację do najnowszego stabilnego wydania bez duplikowania plików ani usług; starsze instalacje spoza menedżera pakietów są migrowane automatycznie. Ręczne pakiety pozostają dostępne i można je budować przez `packaging/arch/PKGBUILD`, `packaging/fedora/ai-usage-monitor.spec`, `packaging/debian/` lub `scripts/build-packages.sh` (`cpack -G DEB`).
 
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ai-usage-monitor_0.1.0_amd64.deb
+sudo apt install ./ai-usage-monitor_0.4.0_amd64.deb
 ```
 
 Zależności: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql, Svg,
@@ -42,7 +41,7 @@ kluczy) i `plasma-workspace` (aplet Plasma 6).
 ### Fedora
 
 ```bash
-sudo dnf install ./ai-usage-monitor-0.1.0-1.*.rpm
+sudo dnf install ./ai-usage-monitor-0.4.0-1.*.rpm
 ```
 
 ### Ręczne budowanie i instalacja

@@ -28,6 +28,7 @@ REQUIRED_FILES = [
     "DESIGN.md",
     "logo.svg",
     "favicon.svg",
+    "install.sh",
     "fonts/inter-latin-ext-wght-normal.woff2",
     "fonts/inter-latin-wght-normal.woff2",
     "fonts/jetbrains-mono-latin-ext-wght-normal.woff2",

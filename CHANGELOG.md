@@ -2,6 +2,12 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.4.0 — 2026-12-22
+
+- **Official one-command Linux installer (`install.sh`, https://aiusage.atomicmc.pl/install.sh):** detects the distribution/architecture, downloads the latest stable GitHub Release, verifies the Ed25519-signed `SHA256SUMS` and package SHA-256, then installs the native `.pkg.tar.zst` package via `pacman -U` on Arch/Garuda/CachyOS/EndeavourOS/Manjaro, `.rpm` via `dnf` on Fedora or `.deb` via `apt` on Debian/Ubuntu. Re-running is idempotent and preserves user configuration/history; `--uninstall` keeps user data and `--purge` removes config, history and cache. Legacy unmanaged installs are migrated safely.
+- **Release pipeline:** every new stable release now builds and attaches the Arch package and signs `SHA256SUMS` as `SHA256SUMS.sig` (Ed25519); the website shows the installation command with a copy button and readable script link, and README/README.pl/docs document installation, updates, manual packages and uninstall.
+- **Website:** installation, compatibility and download sections show the one-command installer, copy button, Arch package and signed checksums while keeping manual `.deb`/`.rpm`/`.tar.gz` downloads.
+
 ## 0.3.5 — 2026-12-22
 
 ### Fixed

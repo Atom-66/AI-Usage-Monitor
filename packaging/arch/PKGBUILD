@@ -1,12 +1,12 @@
 # Maintainer: Atom-66 <wojtekkrawiec66@gmail.com>
 pkgname=ai-usage-monitor
-pkgver=0.3.5
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Atom-66/AI-Usage-Monitor"
 license=('GPL-3.0-or-later')
-depends=('qt6-base' 'qt6-declarative' 'qt6-svg')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja')
 optdepends=('kwallet: secure storage of API keys' 'plasma-workspace: Plasma 6 applet')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
@@ -23,7 +23,7 @@ build() {
 
 check() {
   cd "$_pkgdir"
-  ctest --test-dir build --output-on-failure
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 }
 
 package() {

@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.3.5
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.4.0-1
+- Official one-command installer at https://aiusage.atomicmc.pl/install.sh with Ed25519-signed checksums and native Arch .pkg.tar.zst package.
+
 * Tue Dec 22 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.3.5-1
 - Plasma 6 applet settings/provider/Add provider buttons open AI Usage Monitor settings; single-instance aium-app forwards activation and switches settings section/provider in the existing window.
 
