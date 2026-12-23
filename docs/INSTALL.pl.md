@@ -31,7 +31,7 @@ Ponowne uruchomienie komendy instalacyjnej wykonuje bezpieczną aktualizację do
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ai-usage-monitor_0.4.0_amd64.deb
+sudo apt install ./ai-usage-monitor_0.4.1_amd64.deb
 ```
 
 Zależności: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql, Svg,
@@ -41,7 +41,7 @@ kluczy) i `plasma-workspace` (aplet Plasma 6).
 ### Fedora
 
 ```bash
-sudo dnf install ./ai-usage-monitor-0.4.0-1.*.rpm
+sudo dnf install ./ai-usage-monitor-0.4.1-1.*.rpm
 ```
 
 ### Ręczne budowanie i instalacja

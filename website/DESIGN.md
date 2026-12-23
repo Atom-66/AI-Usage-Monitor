@@ -69,7 +69,7 @@ neutral dashed badge plus text, never colour alone.
 - **Cards:** 1px hairline, 8px radius, 20px padding, no shadows. Provider table, config and
   download sections use the same flat surface treatment.
 - **Screenshots:** genuine captures of the running app are **portrait app windows
-  (440×760)**. They keep their natural aspect ratio at `max-width: 320px`, are never
+  (1120×1560, a 2× HiDPI render of the 560×780 window)**. They keep their natural aspect ratio at `max-width: 320px`, are never
   stretched, cropped or forced to 16:10, and sit in 1px-bordered frames with a 10px radius.
   The layout is a 320px lead (`usage.png`), a 3-up row (`subscriptions.png`, `history.png`,
   `settings.png`) and a 2-up row (`detail.png`, `usage-pl-light.png`); captions state
@@ -131,3 +131,13 @@ neutral dashed badge plus text, never colour alone.
   `settings.png`, `detail.png`, `usage-pl-light.png` (440×760, sample data).
 - `fonts/` — self-hosted Inter + JetBrains Mono woff2 and license texts.
 - `check.py` — deterministic stdlib-only static checker (`python3 check.py` from `website/`).
+
+## Brand assets
+
+- Mark: gauge logo from the shared AI Usage Monitor logo pack. `website/logo.svg` (and
+  `assets/icons/ai-usage-monitor.svg`) is the dark rounded tile version; the symbolic
+  applet/tray variant `assets/icons/ai-usage-monitor-symbolic.svg` recolours with
+  `currentColor` and stays readable at 16, 24 and 32 px.
+- Web icons: `favicon.svg`, `favicon.ico`, `icon-16.png`, `icon-32.png`, `icon-48.png`,
+  `apple-touch-icon.png` (180), `icon-192.png`, `icon-512.png`, plus the 1200×630
+  `og-image.png` referenced by `og:image` / `twitter:image` metadata on both pages.

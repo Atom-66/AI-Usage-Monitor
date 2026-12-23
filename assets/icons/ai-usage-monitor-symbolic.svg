@@ -1,11 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048" width="24" height="24">
   <defs>
     <style type="text/css" id="current-color-scheme">
       .ColorScheme-Text { color: currentColor; }
     </style>
   </defs>
-  <path class="ColorScheme-Text" fill="currentColor" d="M2.5 14a9.5 9.5 0 0 1 19 0h-2.5a7 7 0 0 0-14 0Z"/>
-  <path class="ColorScheme-Text" fill="currentColor" d="M11.19 13.19 18.2 7.8 12.81 14.81Z"/>
-  <circle class="ColorScheme-Text" fill="currentColor" cx="12" cy="14" r="2.1"/>
-  <rect class="ColorScheme-Text" fill="currentColor" x="4.5" y="19.5" width="15" height="1.8" rx="0.9"/>
+  <path class="ColorScheme-Text" fill="currentColor" d="M1643 346 A918 918 0 1 0 1702 405 L1592 514 A763 763 0 1 1 1534 456Z M1038 875 L1440 571 1478 609 1173.5 1012 A150 150 0 1 1 1038 875Z"/>
+  <path class="ColorScheme-Text" fill="currentColor" fill-opacity="0.72" d="M578 1442A611 611 0 0 1 414.3 1064H501Q510 1244 635 1385Z M414.3 984 A611 611 0 0 1 564 622L636 694Q519 820 502 984Z M620 565A611 611 0 0 1 984 414.3V534Q824 544 695 640Z M1064 414.3A611 611 0 0 1 1366 518L1257 600Q1168 552 1064 537Z"/>
+  <path class="ColorScheme-Text" fill="currentColor" fill-opacity="0.42" d="M1531 683A611 611 0 0 1 1456 1456L1330 1330A433 433 0 0 0 1415 838Z"/>
 </svg>

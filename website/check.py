@@ -28,6 +28,14 @@ REQUIRED_FILES = [
     "DESIGN.md",
     "logo.svg",
     "favicon.svg",
+    "favicon.ico",
+    "icon-16.png",
+    "icon-32.png",
+    "icon-48.png",
+    "apple-touch-icon.png",
+    "icon-192.png",
+    "icon-512.png",
+    "og-image.png",
     "install.sh",
     "fonts/inter-latin-ext-wght-normal.woff2",
     "fonts/inter-latin-wght-normal.woff2",
@@ -129,6 +137,21 @@ def main() -> int:
                 re.I,
             ):
                 errors.append(f"{rel}: missing hreflang alternate for {lang}")
+        if rel in ("index.html", "pl/index.html"):
+            if not re.search(
+                r"""<meta\s+property=["']og:image["']\s+content=["']https://aiusage\.atomicmc\.pl/og-image\.png["']""",
+                text,
+                re.I,
+            ):
+                errors.append(f"{rel}: missing og:image metadata")
+            if not re.search(
+                r"""<meta\s+name=["']twitter:image["']\s+content=["']https://aiusage\.atomicmc\.pl/og-image\.png["']""",
+                text,
+                re.I,
+            ):
+                errors.append(f"{rel}: missing twitter:image metadata")
+            if not (ROOT / "og-image.png").is_file():
+                errors.append("og-image.png missing")
 
         # 2. Anchors and local href/src resolution.
         for match in ATTR_RE.finditer(text):

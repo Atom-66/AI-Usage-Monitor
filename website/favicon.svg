@@ -1,10 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#0c1319"/>
-  <path d="M14 40 A 18 18 0 0 1 50 40" fill="none" stroke="#243341" stroke-width="6" stroke-linecap="round"/>
-  <path d="M14 40 A 18 18 0 0 1 42 26" fill="none" stroke="#9384D6" stroke-width="6" stroke-linecap="round"/>
-  <circle cx="32" cy="40" r="3.5" fill="#eef2f7"/>
-  <path d="M32 40 L42 30" stroke="#eef2f7" stroke-width="2.5" stroke-linecap="round"/>
-  <rect x="15" y="48" width="9" height="4" rx="2" fill="#7FC49A"/>
-  <rect x="27.5" y="48" width="9" height="4" rx="2" fill="#E4B45F"/>
-  <rect x="40" y="48" width="9" height="4" rx="2" fill="#E58585"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048" viewBox="0 0 2048 2048"><title>AI Usage Monitor | aiusage.atomicmc.pl</title><rect width="2048" height="2048" rx="430" fill="#10121e"/><path fill="#e8ebee" d="M1643 346 A918 918 0 1 0 1702 405 L1592 514 A763 763 0 1 1 1534 456Z M1038 875 L1440 571 1478 609 1173.5 1012 A150 150 0 1 1 1038 875Z"/><path fill="#a191ec" d="M578 1442A611 611 0 0 1 414.3 1064H501Q510 1244 635 1385Z M414.3 984 A611 611 0 0 1 564 622L636 694Q519 820 502 984Z M620 565A611 611 0 0 1 984 414.3V534Q824 544 695 640Z M1064 414.3A611 611 0 0 1 1366 518L1257 600Q1168 552 1064 537Z"/><path fill="#676f7f" d="M1531 683A611 611 0 0 1 1456 1456L1330 1330A433 433 0 0 0 1415 838Z"/></svg>

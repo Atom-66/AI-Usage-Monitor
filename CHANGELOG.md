@@ -2,6 +2,13 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.4.1 — 2026-12-23
+
+- **New brand icon:** app, tray, Plasma 6 applet, desktop entry and package icons use the new gauge mark (new full-colour icon on a dark tile and a recolourable symbolic variant kept legible at 16, 24 and 32 px).
+- **Website branding:** `aiusage.atomicmc.pl` uses the new `favicon.svg`, `favicon.ico`, 16/32/48/180/192/512 px PNG icons and the 1200×630 OpenGraph image with `og:image` / `twitter:image` metadata; header, hero and footer use the updated logo.
+- **Sharper screenshots:** the six website captures were re-rendered from the running app at 2× HiDPI resolution with synthetic sample data only (no API keys or tokens) and keep their natural aspect ratio without upscaling.
+- **Docs:** README screenshot gallery uses the refreshed captures.
+
 ## 0.4.0 — 2026-12-22
 
 - **Official one-command Linux installer (`install.sh`, https://aiusage.atomicmc.pl/install.sh):** detects the distribution/architecture, downloads the latest stable GitHub Release, verifies the Ed25519-signed `SHA256SUMS` and package SHA-256, then installs the native `.pkg.tar.zst` package via `pacman -U` on Arch/Garuda/CachyOS/EndeavourOS/Manjaro, `.rpm` via `dnf` on Fedora or `.deb` via `apt` on Debian/Ubuntu. Re-running is idempotent and preserves user configuration/history; `--uninstall` keeps user data and `--purge` removes config, history and cache. Legacy unmanaged installs are migrated safely.
