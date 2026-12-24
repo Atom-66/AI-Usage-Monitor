@@ -2,6 +2,11 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.4.2 — 2026-12-24
+
+### Fixed
+- The Plasma 6 applet header now shows the last sync time in the system’s local timezone (CET/CEST) instead of displaying the UTC hour with a hardcoded “UTC” suffix; the stored/API timestamp remains ISO 8601 UTC with an explicit `Z`.
+
 ## 0.4.1 — 2026-12-23
 
 - **New brand icon:** app, tray, Plasma 6 applet, desktop entry and package icons use the new gauge mark (new full-colour icon on a dark tile and a recolourable symbolic variant kept legible at 16, 24 and 32 px).

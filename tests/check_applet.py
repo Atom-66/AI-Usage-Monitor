@@ -72,6 +72,10 @@ if "function needsAction(" not in main_qml or "root.openProviderSettings(modelDa
     errors.append("failed/unauthorized providers must expose a direct configure action")
 if "Plasmoid.availableScreenRect" not in main_qml or "Layout.maximumHeight: maxPopupHeight" not in main_qml:
     errors.append("popup height must be capped to the available screen work area")
+if "lastSync.substring(" in main_qml or '" UTC"' in main_qml:
+    errors.append("last sync time must be converted to local time, not sliced/displayed as UTC")
+if 'import "timeformat.js" as TimeFormat' not in main_qml or "TimeFormat.formatLocalTime(root.snapshot.lastSync)" not in main_qml:
+    errors.append("last sync time must use TimeFormat.formatLocalTime")
 for key in ("showPercentInPanel", "showRemaining", "pinned", "providerId", "limitId"):
     if key not in config_qml or key not in main_qml:
         errors.append(f"config key {key} missing from configGeneral.qml or main.qml")

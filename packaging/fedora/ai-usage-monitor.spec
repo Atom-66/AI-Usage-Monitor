@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.4.1
+Version:        0.4.2
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Thu Dec 24 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.4.2-1
+- Show the Plasma applet last-sync time in the system local timezone instead of UTC.
+
 * Wed Dec 23 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.4.1-1
 - Refresh app, tray, Plasma applet and website branding with the new gauge logo and favicon icon set.
 - Re-render website screenshots at HiDPI resolution (sample data only); add favicon PNG/ICO, apple-touch icon and OpenGraph image metadata.

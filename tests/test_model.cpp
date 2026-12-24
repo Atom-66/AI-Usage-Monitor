@@ -57,6 +57,8 @@ private slots:
         QCOMPARE(back.id, s.id);
         QCOMPARE(back.connection, s.connection);
         QCOMPARE(back.updatedAt.toUTC(), s.updatedAt.toUTC());
+        QVERIFY(o.value("updatedAt").toString().endsWith('Z'));
+        QVERIFY(o.value("limits").toArray().first().toObject().value("resetsAt").toString().endsWith('Z'));
         QCOMPARE(back.balanceAmount, 12.34);
         QCOMPARE(back.hasBalance, true);
         QCOMPARE(back.inputTokens, qint64(1000));

@@ -6,6 +6,7 @@ import org.kde.plasma.plasmoid
 import org.kde.plasma.components as PlasmaComponents3
 import org.kde.plasma.plasma5support as P5Support
 import org.kde.kirigami as Kirigami
+import "timeformat.js" as TimeFormat
 
 PlasmoidItem {
     id: root
@@ -436,7 +437,7 @@ PlasmoidItem {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         text: root.snapshot && root.snapshot.lastSync
-                              ? root.t("Last sync: ", "Ostatnia synchronizacja: ") + root.snapshot.lastSync.substring(11, 16) + " UTC"
+                              ? root.t("Last sync: ", "Ostatnia synchronizacja: ") + TimeFormat.formatLocalTime(root.snapshot.lastSync)
                               : root.t("Waiting for data…", "Oczekiwanie na dane…")
                         opacity: 0.65
                         font.pointSize: 8

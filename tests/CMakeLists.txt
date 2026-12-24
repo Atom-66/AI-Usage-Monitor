@@ -17,6 +17,12 @@ aium_add_test(test_history test_history.cpp)
 aium_add_test(test_monitor test_monitor.cpp)
 aium_add_test(test_codexauth test_codexauth.cpp)
 
+add_executable(test_localtime test_localtime.cpp)
+target_link_libraries(test_localtime PRIVATE Qt6::Test Qt6::Qml)
+target_compile_definitions(test_localtime PRIVATE AIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME test_localtime COMMAND test_localtime)
+set_tests_properties(test_localtime PROPERTIES ENVIRONMENT "TZ=Europe/Warsaw")
+
 add_executable(test_loginflow test_loginflow.cpp test_loginflow.h urlcatcher.h ../src/app/appcontroller.cpp)
 target_link_libraries(test_loginflow PRIVATE aium_core Qt6::Test Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg Qt6::Widgets)
 target_include_directories(test_loginflow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/../src/app)
