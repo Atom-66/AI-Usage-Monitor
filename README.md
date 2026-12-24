@@ -4,7 +4,7 @@ Native Linux / KDE Plasma 6 manager for monitoring AI subscriptions, quotas and 
 Instead of brightness sliders, the compact panel shows usage bars for each AI service,
 remaining allowance, reset countdowns and subscription information.
 
-[Polska wersja README](README.pl.md) · [Provider analysis](docs/PROVIDER_INTEGRATION.md) ·
+[Website](https://aiusage.atomicmc.pl) · [Polska wersja README](README.pl.md) · [Provider analysis](docs/PROVIDER_INTEGRATION.md) ·
 [Architecture](docs/ARCHITECTURE.md) · [Installation](docs/INSTALL.md)
 
 ![AI Usage Monitor main panel](docs/screenshots/usage.png)
