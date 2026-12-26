@@ -2,6 +2,15 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.4.3 — 2026-12-26
+
+### Fixed
+- **Plasma applet polling no longer puts provider work in plasmashell’s polling path.** The applet now requests a compact daemon payload via `aium-ctl applet-json`; the CLI only talks to the daemon over D-Bus with a 1.2 s timeout and otherwise reads the cached snapshot file. It never falls back to a direct provider refresh (network requests, KWallet, SQLite and CLI subprocesses like `agy`) while polling from plasmashell.
+- Applet polling now allows only one in-flight request, guards it with a 12 s watchdog timeout, and backs off on failures (60 s → 120 s → 300 s, reset on success). Manual refresh uses `aium-ctl refresh --no-direct` and re-reads the snapshot after the daemon request.
+- The applet skips JSON parsing and provider model/UI rebuilds when the payload is unchanged, and the 30 s countdown timer runs only while the popup is expanded; the panel/tooltip bindings no longer re-evaluate on every countdown tick.
+- **Daemon:** added `appletJson()` (compact, deterministic payload without `providerTypes`/`subscriptions`), persisted the snapshot cache at daemon start so the applet has cached data immediately, and hardened the user unit with `Nice=5`, `CPUQuota=20%`, `MemoryHigh=192M`, `MemoryMax=256M`, `RestartSec=10` and a 5-restarts/300 s start limit (plus `TimeoutStopSec=5`).
+- **CLI:** added `aium-ctl applet-json` and `--no-direct`/`--cached` for `snapshot` and `refresh`; snapshot/applet D-Bus lookups use a 1.2 s timeout.
+
 ## 0.4.2 — 2026-12-24
 
 ### Fixed

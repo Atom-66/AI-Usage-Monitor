@@ -235,6 +235,8 @@ void Monitor::start()
 {
     m_lastTickWall = QDateTime::currentSecsSinceEpoch();
     m_timer.start();
+    // Make the cached snapshot immediately available to CLI/applet callers.
+    persistSnapshot();
     tick();
     emit snapshotChanged();
 }
@@ -650,21 +652,14 @@ QJsonObject Monitor::subscriptionsView() const
     return out;
 }
 
-QJsonObject Monitor::snapshotPayload() const
+QJsonArray Monitor::providersPayload(QDateTime *lastSync) const
 {
-    QJsonObject o;
-    o.insert("app", "AI Usage Monitor");
-    o.insert("version", QStringLiteral(AIUM_VERSION));
-    o.insert("generatedAt", nowIso());
-    o.insert("settings", m_settings.toJson());
-    o.insert("providerTypes", providerTypes());
-    o.insert("providers", QJsonArray{});
     QJsonArray providers;
+    QDateTime latest;
     auto configs = m_settings.providers;
     std::sort(configs.begin(), configs.end(), [](const ProviderConfig &a, const ProviderConfig &b) {
         return a.order < b.order;
     });
-    QDateTime lastSync;
     for (const auto &cfg : configs) {
         if (!cfg.enabled)
             continue;
@@ -687,19 +682,54 @@ QJsonObject Monitor::snapshotPayload() const
             providers.append(placeholder.toJson());
             continue;
         }
-        if (!it->updatedAt.isValid() || it->updatedAt > lastSync)
-            lastSync = it->updatedAt;
+        if (!it->updatedAt.isValid() || it->updatedAt > latest)
+            latest = it->updatedAt;
         providers.append(it->toJson());
     }
-    o.insert("providers", providers);
+    if (lastSync)
+        *lastSync = latest;
+    return providers;
+}
+
+QJsonObject Monitor::snapshotPayload() const
+{
+    QJsonObject o;
+    o.insert("app", "AI Usage Monitor");
+    o.insert("version", QStringLiteral(AIUM_VERSION));
+    o.insert("generatedAt", nowIso());
+    o.insert("settings", m_settings.toJson());
+    o.insert("providerTypes", providerTypes());
+    QDateTime lastSync;
+    o.insert("providers", providersPayload(&lastSync));
     o.insert("lastSync", lastSync.isValid() ? lastSync.toUTC().toString(Qt::ISODate) : QString());
     o.insert("subscriptions", subscriptionsView());
+    return o;
+}
+
+QJsonObject Monitor::appletPayload() const
+{
+    // Minimal deterministic payload for the Plasma applet: the applet only renders
+    // providers plus threshold/remaining settings, and polls over D-Bus/cache.
+    QJsonObject o;
+    QDateTime lastSync;
+    o.insert("providers", providersPayload(&lastSync));
+    const QJsonObject fullSettings = m_settings.toJson();
+    QJsonObject settings;
+    for (const char *key : {"showRemaining", "warnThreshold", "highThreshold", "criticalThreshold"})
+        settings.insert(QLatin1String(key), fullSettings.value(QLatin1String(key)));
+    o.insert("settings", settings);
+    o.insert("lastSync", lastSync.isValid() ? lastSync.toUTC().toString(Qt::ISODate) : QString());
     return o;
 }
 
 QString Monitor::snapshotJsonString() const
 {
     return QString::fromUtf8(QJsonDocument(snapshotPayload()).toJson(QJsonDocument::Indented));
+}
+
+QString Monitor::appletJsonString() const
+{
+    return QString::fromUtf8(QJsonDocument(appletPayload()).toJson(QJsonDocument::Compact));
 }
 
 QString Monitor::persistSnapshot()

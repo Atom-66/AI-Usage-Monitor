@@ -64,6 +64,12 @@ cannot supply is listed in `unavailable` with a reason.
   cache is served immediately on startup (and reused for half the refresh interval to
   respect provider limits).
 - A wall-clock jump > 30 s (suspend/resume) schedules an immediate refresh.
+- The Plasma applet does not re-run providers itself: it polls `aium-ctl applet-json`
+  (daemon D-Bus with 1.2 s timeout, then cache file only), skips parsing/rebuilding
+  UI when the payload is unchanged, and backs off on failures (60 s → 120 s → 300 s).
+  The countdown refresh timer runs only while the popup is expanded.
+- The daemon user unit is run with `Nice=5`, `CPUQuota=20%`, `MemoryHigh=192M`,
+  `MemoryMax=256M`, `RestartSec=10` and a 5-restarts/300 s start limit.
 - Countdowns and “last sync” are computed locally from timestamps; no API calls are
   needed for the countdown.
 - History retention prunes `limit_history` and `daily_usage` older than the configured
@@ -98,6 +104,8 @@ are configurable per provider.
 Service `io.github.atom66.AIUsageMonitor`, object `/io/github/atom66/AIUsageMonitor`:
 
 - `snapshotJson()` — full UI payload (providers, settings, subscriptions, types)
+- `appletJson()` — compact deterministic payload for the Plasma applet
+  (`providers`, applet threshold/remaining settings, `lastSync`)
 - `refreshAll()`, `refreshProvider(id)`
 - `historyJson(days)`, `subscriptionsJson()`, `diagnosticsJson()`
 - `settingsJson()`, `setSettingsJson(json)`
@@ -107,9 +115,11 @@ Service `io.github.atom66.AIUsageMonitor`, object `/io/github/atom66/AIUsageMoni
 - signals `snapshotChanged()`, `notification(title, body, key)`
 
 The standalone app uses D-Bus when the daemon is running and falls back to an
-in-process `Monitor` otherwise. The Plasma applet invokes `aium-ctl snapshot --json`
-via Plasma's executable data engine, which queries the daemon and falls back to the
-cache file. The applet never talks to vendor APIs directly.
+in-process `Monitor` otherwise. The Plasma applet invokes `aium-ctl applet-json`
+via Plasma's executable data engine, which queries the daemon with a short timeout
+and falls back to the cache file; it never starts a direct provider refresh. Polling
+has a single in-flight guard, a watchdog timeout and exponential backoff (60 s →
+120 s → 300 s) on failures. The applet never talks to vendor APIs directly.
 
 ## Security
 

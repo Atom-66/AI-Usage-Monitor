@@ -84,10 +84,10 @@ Polish light theme, remaining-limit mode:
 - **C++20 / Qt 6 / QML / CMake**, static core library shared by daemon, CLI and app.
 - `aium-daemon` owns providers, scheduling, SQLite history (`~/.local/share/ai-usage-monitor/history.db`),
   cache (`~/.cache/ai-usage-monitor/snapshot.json`) and D-Bus API.
-- `aium-ctl` is the CLI helper (`snapshot --json`, `refresh`, `diagnose`, `history`,
+- `aium-ctl` is the CLI helper (`snapshot --json`, `applet-json`, `refresh`, `diagnose`, `history`,
   `export`, `providers`, `settings get`).
 - `aium-app` is the standalone tray/compact panel app; uses D-Bus or in-process fallback.
-- Plasma 6 KPackage applet reads the daemon snapshot via `aium-ctl snapshot --json`.
+- Plasma 6 KPackage applet reads the lightweight `aium-ctl applet-json` payload (daemon/cache only, with backoff).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

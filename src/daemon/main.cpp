@@ -28,6 +28,7 @@ public:
 
 public slots:
     QString snapshotJson() const { return m_monitor->snapshotJsonString(); }
+    QString appletJson() const { return m_monitor->appletJsonString(); }
     QString refreshAll()
     {
         m_monitor->refreshAll(true);

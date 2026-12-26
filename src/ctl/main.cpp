@@ -97,15 +97,30 @@ int main(int argc, char **argv)
     QStringList args = app.arguments();
     args.removeFirst();
     if (args.isEmpty()) {
-        out() << "Usage: aium-ctl <snapshot|refresh|providers|diagnose|history|export|settings|setup-info|version> [options]\n";
+        out() << "Usage: aium-ctl <snapshot|applet-json|refresh|providers|diagnose|history|export|settings|setup-info|version> [options]\n";
         return 0;
     }
     const QString cmd = args.takeFirst();
     const bool direct = args.removeAll("--direct") > 0;
     const bool prettyJson = args.removeAll("--json") > 0;
+    const bool noDirect = args.removeAll("--no-direct") > 0 || args.removeAll("--cached") > 0;
+    Q_UNUSED(prettyJson);
 
     if (cmd == "version") {
         out() << AIUM_VERSION << "\n";
+        return 0;
+    }
+    if (cmd == "applet-json") {
+        // Fast path for the Plasma applet: only a short daemon query or the cache
+        // file, never a blocking direct provider refresh/network fetch.
+        QString json = callDaemon("appletJson", {}, 1200);
+        if (json.isEmpty())
+            json = readCache();
+        if (json.isEmpty()) {
+            out() << "{\"error\":\"no snapshot available\"}\n";
+            return 1;
+        }
+        out() << json << "\n";
         return 0;
     }
     if (cmd == "snapshot") {
@@ -116,10 +131,10 @@ int main(int argc, char **argv)
                 return 1;
             json = m.snapshotJsonString();
         } else {
-            json = callDaemon("snapshotJson");
+            json = callDaemon("snapshotJson", {}, 1200);
             if (json.isEmpty())
                 json = readCache();
-            if (json.isEmpty()) {
+            if (json.isEmpty() && !noDirect) {
                 Monitor m;
                 if (runDirect(m) == 0)
                     json = m.snapshotJsonString();
@@ -141,19 +156,20 @@ int main(int argc, char **argv)
             out() << m.snapshotJsonString() << "\n";
             return 0;
         }
-        const QString res = providerId.isEmpty() ? callDaemon("refreshAll")
+        const QString res = providerId.isEmpty() ? callDaemon("refreshAll", {}, 1500)
                                                  : callDaemon("refreshProvider", {providerId}, 1000);
-        if (res.isEmpty()) {
-            Monitor m;
-            if (!providerId.isEmpty()) {
-                // Fall back to a direct snapshot refresh of all providers.
-            }
-            if (runDirect(m) != 0)
-                return 1;
-            out() << m.snapshotJsonString() << "\n";
+        if (res.isEmpty() && noDirect) {
+            out() << "ERROR: daemon unavailable\n";
+            return 1;
+        }
+        if (!res.isEmpty()) {
+            out() << res << "\n";
             return 0;
         }
-        out() << res << "\n";
+        Monitor m;
+        if (runDirect(m) != 0)
+            return 1;
+        out() << m.snapshotJsonString() << "\n";
         return 0;
     }
     if (cmd == "providers") {

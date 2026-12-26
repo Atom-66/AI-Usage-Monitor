@@ -31,7 +31,7 @@ Re-running the install command performs a safe upgrade to the latest stable rele
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ai-usage-monitor_0.4.2_amd64.deb
+sudo apt install ./ai-usage-monitor_0.4.3_amd64.deb
 ```
 
 Runtime dependencies: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql,
@@ -41,7 +41,7 @@ Svg, Widgets), SQLite Qt driver. Recommended: `kwallet6` (secure key storage) an
 ### Fedora
 
 ```bash
-sudo dnf install ./ai-usage-monitor-0.4.2-1.*.rpm
+sudo dnf install ./ai-usage-monitor-0.4.3-1.*.rpm
 ```
 
 ### Manual build and install
@@ -70,9 +70,11 @@ The CMake install places the KPackage in
    values are shown, and which provider/limit is displayed on the panel.
 4. The pin button marks the popup as pinned (`Plasmoid.status` active); Plasma's own
    popup pin behavior also applies.
-5. The applet reads snapshots via `aium-ctl snapshot --json`, which queries the daemon
-   through session D-Bus and falls back to the cached snapshot file. It does not talk
-   to provider APIs directly.
+5. The applet reads snapshots via `aium-ctl applet-json`, which queries the daemon
+   through session D-Bus (short timeout) and falls back to the cached snapshot file.
+   It never starts a direct provider/network refresh from inside plasmashell, and it
+   backs off when the daemon is unavailable so idle polling stays lightweight.
+   It does not talk to provider APIs directly.
 
 Plasma 6/Kirigami automatically handles light/dark themes and both Wayland and X11
 sessions; the applet uses only standard Plasma Components, Kirigami theme roles and
@@ -116,8 +118,11 @@ Autostart can also be toggled in the app's Settings (`~/.config/autostart/ai-usa
 
 ```bash
 aium-ctl snapshot --json     # current snapshot (daemon, cache, or direct)
+aium-ctl snapshot --json --no-direct  # daemon/cache only, never fetch directly
+aium-ctl applet-json         # lightweight applet payload (daemon/cache only)
 aium-ctl snapshot --direct   # bypass daemon/cache and fetch now
 aium-ctl refresh             # trigger refresh via daemon (or direct fallback)
+aium-ctl refresh --no-direct # trigger daemon refresh only
 aium-ctl diagnose            # diagnostics (never prints secrets)
 aium-ctl history 30          # history/statistics JSON
 aium-ctl export 30 out.json  # export history

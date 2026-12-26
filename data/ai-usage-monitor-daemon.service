@@ -3,12 +3,19 @@ Description=AI Usage Monitor background daemon
 PartOf=graphical-session.target
 After=graphical-session.target
 ConditionEnvironment=DBUS_SESSION_BUS_ADDRESS
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/aium-daemon
 Restart=on-failure
-RestartSec=5
+RestartSec=10
+TimeoutStopSec=5
+Nice=5
+CPUQuota=20%
+MemoryHigh=192M
+MemoryMax=256M
 Slice=background.slice
 
 [Install]

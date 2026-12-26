@@ -43,4 +43,6 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_i18n.py ${CMAKE_SOURCE_DIR})
     add_test(NAME test_versions
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_versions.py ${CMAKE_SOURCE_DIR})
+    add_test(NAME test_ctl
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ctl.py $<TARGET_FILE:aium-ctl>)
 endif()

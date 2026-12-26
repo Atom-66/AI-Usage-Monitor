@@ -31,7 +31,7 @@ Ponowne uruchomienie komendy instalacyjnej wykonuje bezpieczną aktualizację do
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ai-usage-monitor_0.4.2_amd64.deb
+sudo apt install ./ai-usage-monitor_0.4.3_amd64.deb
 ```
 
 Zależności: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql, Svg,
@@ -41,7 +41,7 @@ kluczy) i `plasma-workspace` (aplet Plasma 6).
 ### Fedora
 
 ```bash
-sudo dnf install ./ai-usage-monitor-0.4.2-1.*.rpm
+sudo dnf install ./ai-usage-monitor-0.4.3-1.*.rpm
 ```
 
 ### Ręczne budowanie i instalacja
@@ -68,8 +68,10 @@ CMake instaluje KPackage w `/usr/share/plasma/plasmoids/io.github.atom66.aiusage
    wybranego limitu ma być pokazywany obok ikony, czy pokazywać wartości pozostałe,
    oraz który dostawca/limit ma być widoczny na pasku.
 4. Przycisk przypięcia oznacza panel jako przypięty (`Plasmoid.status` aktywny).
-5. Aplet pobiera migawkę przez `aium-ctl snapshot --json`, który pyta usługę przez D-Bus
-   sesji i korzysta z pliku cache, jeśli usługa nie działa. Aplet nie łączy się
+5. Aplet pobiera migawkę przez `aium-ctl applet-json`, który pyta usługę przez D-Bus
+   sesji (z krótkim limitem czasu) i korzysta z pliku cache, jeśli usługa nie działa.
+   Aplet nie uruchamia bezpośredniego odświeżania przez sieć wewnątrz plasmashell
+   i zwiększa odstępy między próbami, gdy demon jest niedostępny. Aplet nie łączy się
    bezpośrednio z API dostawców.
 
 Plasma 6/Kirigami automatycznie obsługuje jasny/ciemny motyw oraz sesje Wayland i X11.
@@ -107,8 +109,11 @@ Automatyczne uruchamianie można też włączyć w Ustawieniach
 
 ```bash
 aium-ctl snapshot --json
+aium-ctl snapshot --json --no-direct
+aium-ctl applet-json
 aium-ctl snapshot --direct
 aium-ctl refresh
+aium-ctl refresh --no-direct
 aium-ctl diagnose
 aium-ctl history 30
 aium-ctl export 30 out.json

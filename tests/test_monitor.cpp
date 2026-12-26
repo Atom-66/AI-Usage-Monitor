@@ -65,6 +65,32 @@ private slots:
         QVERIFY(!snap.value("settings").toObject().contains("apiKey"));
     }
 
+    void appletPayloadIsMinimalAndDeterministic()
+    {
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        const QJsonObject payload = m.appletPayload();
+        QVERIFY(!payload.contains("providerTypes"));
+        QVERIFY(!payload.contains("subscriptions"));
+        QVERIFY(!payload.contains("generatedAt"));
+        QVERIFY(payload.contains("providers"));
+        QVERIFY(payload.contains("lastSync"));
+        const QJsonObject settings = payload.value("settings").toObject();
+        QVERIFY(settings.contains("showRemaining"));
+        QVERIFY(settings.contains("warnThreshold"));
+        QVERIFY(settings.contains("highThreshold"));
+        QVERIFY(settings.contains("criticalThreshold"));
+        QVERIFY(!settings.contains("providers"));
+        QCOMPARE(payload.value("providers").toArray().size(), 5);
+        const QString compact = m.appletJsonString();
+        QCOMPARE(compact, m.appletJsonString());
+        QVERIFY(!compact.contains("\n"));
+        QVERIFY(compact.size() < m.snapshotJsonString().size());
+        const QJsonObject parsed = QJsonDocument::fromJson(compact.toUtf8()).object();
+        QCOMPARE(parsed.value("providers").toArray().size(), 5);
+    }
+
     void policyAndNotifications()
     {
         Monitor m;

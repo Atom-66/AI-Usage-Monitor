@@ -31,6 +31,8 @@ public:
 
     QJsonObject snapshotPayload() const;
     QString snapshotJsonString() const;
+    QJsonObject appletPayload() const;
+    QString appletJsonString() const;
     QJsonObject providerTypes() const;
     QJsonArray providerTypesArray() const;
     QJsonObject diagnostics() const;
@@ -81,6 +83,7 @@ private:
     void scheduleProvider(const QString &id, bool immediate);
     qint64 nowSecs() const;
     void handleSnapshot(const ProviderSnapshot &snap);
+    QJsonArray providersPayload(QDateTime *lastSync) const;
     void applyPolicy(ProviderSnapshot &snap, const ProviderConfig &cfg) const;
     const ProviderConfig *findConfig(const QString &id) const;
     int effectiveInterval(const ProviderConfig &cfg) const;

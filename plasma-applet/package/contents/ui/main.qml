@@ -16,13 +16,20 @@ PlasmoidItem {
     property string selectedId: ""
     property int countdownTick: 0
     property bool globalShowRemaining: false
-    property string lastCommand: "aium-ctl snapshot --json"
+    property string snapshotCommand: "aium-ctl applet-json"
+    property string refreshCommand: "aium-ctl refresh --no-direct"
+    property bool requestPending: false
+    property bool refreshQueued: false
+    property int failedRequests: 0
+    property int pollIntervalMs: 60000
+    property int maxPollIntervalMs: 300000
+    property string lastPayload: ""
+    property string lastPayloadKey: ""
 
     preferredRepresentation: compactRepresentation
     Plasmoid.status: Plasmoid.configuration.pinned ? PlasmaCore.Types.ActiveStatus : PlasmaCore.Types.PassiveStatus
     toolTipMainText: root.t("AI Usage Monitor", "Monitor AI Usage")
     toolTipSubText: {
-        root.countdownTick;
         var l = root.panelLimit();
         if (!l) return root.t("No configured services", "Brak skonfigurowanych usług");
         return l.limitName + ": " + Math.round(l.percent) + "%";
@@ -114,9 +121,40 @@ PlasmoidItem {
         return root.t("UNAVAILABLE", "NIEDOSTĘPNE");
     }
 
+    function nextBackoffMs() {
+        if (root.failedRequests <= 1) return 120000;
+        return root.maxPollIntervalMs;
+    }
+    function schedulePoll(delayMs) {
+        pollTimer.stop();
+        pollTimer.interval = Math.max(500, delayMs);
+        pollTimer.start();
+    }
     function refreshData() {
-        source.disconnectSource(lastCommand);
-        source.connectSource(lastCommand);
+        if (root.requestPending) {
+            root.refreshQueued = true;
+            return;
+        }
+        root.requestPending = true;
+        source.disconnectSource(root.snapshotCommand);
+        source.connectSource(root.snapshotCommand);
+        requestWatchdog.restart();
+    }
+    function requestFailed() {
+        if (!root.requestPending) return;
+        root.requestPending = false;
+        requestWatchdog.stop();
+        source.disconnectSource(root.snapshotCommand);
+        root.failedRequests += 1;
+        root.schedulePoll(root.nextBackoffMs());
+        if (root.refreshQueued) {
+            root.refreshQueued = false;
+            root.schedulePoll(1000);
+        }
+    }
+    function manualRefresh() {
+        root.runCommand(root.refreshCommand);
+        root.schedulePoll(1500);
     }
     function runCommand(cmd) {
         source.disconnectSource(cmd);
@@ -137,17 +175,32 @@ PlasmoidItem {
     function openWizard() { root.runCommand("aium-app --wizard"); }
 
     function parseSnapshot(text) {
+        if (!text) return false;
+        if (text === root.lastPayload) return true;
         try {
             var obj = JSON.parse(text);
-            if (!obj || !obj.providers) return;
-            root.snapshot = obj;
-            root.providers = obj.providers;
-            root.globalShowRemaining = obj.settings ? (obj.settings.showRemaining === true) : false;
-            var list = root.configuredProviders();
-            if (root.selectedId !== "" && !list.some(function (p) { return p.id === root.selectedId; }))
-                root.selectedId = "";
+            if (!obj || !obj.providers) return false;
+            var settings = obj.settings || {};
+            var key = JSON.stringify(obj.providers)
+                    + "|" + String(obj.lastSync || "")
+                    + "|" + String(settings.showRemaining)
+                    + "|" + String(settings.warnThreshold)
+                    + "|" + String(settings.highThreshold)
+                    + "|" + String(settings.criticalThreshold);
+            if (key !== root.lastPayloadKey) {
+                root.lastPayloadKey = key;
+                root.snapshot = obj;
+                root.providers = obj.providers;
+                root.globalShowRemaining = settings.showRemaining === true;
+                var list = root.configuredProviders();
+                if (root.selectedId !== "" && !list.some(function (p) { return p.id === root.selectedId; }))
+                    root.selectedId = "";
+            }
+            root.lastPayload = text;
+            return true;
         } catch (e) {
             // Keep the previous snapshot on parse errors.
+            return false;
         }
     }
 
@@ -308,29 +361,58 @@ PlasmoidItem {
         return s + (pl ? " s" : "s");
     }
 
+    Component.onCompleted: root.refreshData()
+
     P5Support.DataSource {
         id: source
         engine: "executable"
         connectedSources: []
         onNewData: function (sourceName, data) {
-            if (sourceName === root.lastCommand)
-                root.parseSnapshot(data["stdout"] || "");
+            if (sourceName === root.snapshotCommand) {
+                requestWatchdog.stop();
+                root.requestPending = false;
+                var ok = root.parseSnapshot(data["stdout"] || "");
+                source.disconnectSource(sourceName);
+                if (ok) {
+                    root.failedRequests = 0;
+                    root.schedulePoll(root.pollIntervalMs);
+                } else {
+                    root.failedRequests += 1;
+                    root.schedulePoll(root.nextBackoffMs());
+                }
+                if (root.refreshQueued) {
+                    root.refreshQueued = false;
+                    root.schedulePoll(600);
+                }
+                return;
+            }
             source.disconnectSource(sourceName);
         }
     }
 
     Timer {
-        interval: 60000
-        running: true
-        repeat: true
-        triggeredOnStart: true
+        id: pollTimer
+        interval: root.pollIntervalMs
+        repeat: false
+        running: false
         onTriggered: root.refreshData()
     }
     Timer {
+        id: requestWatchdog
+        interval: 12000
+        repeat: false
+        running: false
+        onTriggered: root.requestFailed()
+    }
+    Timer {
+        id: countdownTimer
         interval: 30000
-        running: true
+        running: root.expanded
         repeat: true
         onTriggered: root.countdownTick += 1
+    }
+    onExpandedChanged: {
+        if (expanded) root.countdownTick += 1;
     }
 
     compactRepresentation: MouseArea {
@@ -355,12 +437,10 @@ PlasmoidItem {
             PlasmaComponents3.Label {
                 visible: Plasmoid.configuration.showPercentInPanel && root.panelLimit() !== null
                 text: {
-                    root.countdownTick;
                     var l = root.panelLimit();
                     return l ? Math.round(l.percent) + "%" : "";
                 }
                 color: {
-                    root.countdownTick;
                     var l = root.panelLimit();
                     return l ? root.colorFor(l.percent) : Kirigami.Theme.textColor;
                 }
@@ -451,10 +531,7 @@ PlasmoidItem {
                     Layout.preferredWidth: 28
                     Layout.preferredHeight: 28
                     PlasmaComponents3.ToolTip { text: parent.text }
-                    onClicked: {
-                        root.runCommand("aium-ctl refresh");
-                        root.refreshData();
-                    }
+                    onClicked: root.manualRefresh()
                 }
                 PlasmaComponents3.ToolButton {
                     icon.name: "configure"

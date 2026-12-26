@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.4.2
+Version:        0.4.3
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,10 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Dec 26 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.4.3-1
+- Plasma applet polls a lightweight daemon/cache payload with timeouts, in-flight guard and backoff; never starts a direct provider refresh inside plasmashell.
+- Daemon appletJson() compact payload, cache written at daemon start, and systemd CPU/memory/restart limits.
+
 * Thu Dec 24 2026 Atom-66 <wojtekkrawiec66@gmail.com> - 0.4.2-1
 - Show the Plasma applet last-sync time in the system local timezone instead of UTC.
 

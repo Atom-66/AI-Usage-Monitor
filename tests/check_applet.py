@@ -76,6 +76,20 @@ if "lastSync.substring(" in main_qml or '" UTC"' in main_qml:
     errors.append("last sync time must be converted to local time, not sliced/displayed as UTC")
 if 'import "timeformat.js" as TimeFormat' not in main_qml or "TimeFormat.formatLocalTime(root.snapshot.lastSync)" not in main_qml:
     errors.append("last sync time must use TimeFormat.formatLocalTime")
+if 'property string snapshotCommand: "aium-ctl applet-json"' not in main_qml:
+    errors.append("applet must poll the lightweight aium-ctl applet-json payload")
+if "aium-ctl snapshot --json" in main_qml:
+    errors.append("applet must not use the full direct-capable snapshot command")
+if 'property string refreshCommand: "aium-ctl refresh --no-direct"' not in main_qml:
+    errors.append("applet manual refresh must not fall back to a direct provider refresh")
+if "requestWatchdog" not in main_qml or "requestPending" not in main_qml or "failedRequests" not in main_qml:
+    errors.append("applet polling must guard against overlapping requests and back off on failures")
+if "text === root.lastPayload" not in main_qml or "root.lastPayloadKey" not in main_qml:
+    errors.append("applet must skip reparsing/rebuilding on unchanged snapshots")
+if "running: root.expanded" not in main_qml:
+    errors.append("applet countdown timer must only run while the popup is expanded")
+if "root.countdownTick;" in main_qml.split("fullRepresentation:", 1)[0]:
+    errors.append("panel/tooltip bindings must not be re-evaluated by the popup countdown timer")
 for key in ("showPercentInPanel", "showRemaining", "pinned", "providerId", "limitId"):
     if key not in config_qml or key not in main_qml:
         errors.append(f"config key {key} missing from configGeneral.qml or main.qml")
