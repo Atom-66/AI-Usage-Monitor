@@ -87,7 +87,7 @@ neutral dashed badge plus text, never colour alone.
 - **FAQ:** two-column layout at desktop (heading left, accordion right; single column
   ≤ 900px). Native `<details>/<summary>` with a mono `+`/`−` marker and a 74ch answer cap.
 - **Footer:** brand, independence disclaimer, text links (GitHub, releases, docs, license,
-  "Part of the Atom-66 ecosystem" → `https://atomicmc.pl`) and a mono meta row.
+  "Part of the Atom-66 ecosystem" → `https://atomcode.pl`) and a mono meta row.
 
 ## Motion & accessibility
 

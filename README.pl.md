@@ -102,11 +102,11 @@ Pakiety: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ` lub
 ### Instalacja jedną komendą (Linux)
 
 ```bash
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash
 ```
 
 Publiczny instalator (do przejrzenia przed uruchomieniem pod adresem
-<https://aiusage.atomicmc.pl/install.sh> oraz w [`install.sh`](install.sh)) wykrywa
+<https://aiusage.atomcode.pl/install.sh> oraz w [`install.sh`](install.sh)) wykrywa
 dystrybucję i architekturę, pobiera najnowsze stabilne wydanie GitHub Releases,
 weryfikuje podpis Ed25519 pliku `SHA256SUMS` oraz sumę SHA-256 pakietu, a następnie
 instaluje natywny pakiet: Arch/Garuda/CachyOS/EndeavourOS/Manjaro otrzymują
@@ -116,9 +116,9 @@ konfigurację, historię oraz sekrety podczas aktualizacji.
 
 ```bash
 # Deinstalacja (zachowuje konfigurację, historię i cache):
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall
 # Deinstalacja z usunięciem konfiguracji, historii i cache:
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
 Ponowne uruchomienie tej samej komendy aktualizuje do najnowszego stabilnego

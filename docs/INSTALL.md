@@ -13,17 +13,17 @@ Release assets include:
 One command on any supported Linux distribution (downloads and verifies the latest stable release, selects the native package, installs dependencies, enables the user service and preserves user data):
 
 ```bash
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash
 ```
 
-The installer is public and readable at <https://aiusage.atomicmc.pl/install.sh> and [`install.sh`](install.sh).
+The installer is public and readable at <https://aiusage.atomcode.pl/install.sh> and [`install.sh`](install.sh).
 
 Uninstall later (keeps config/history/cache by default):
 
 ```bash
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall
 # or also delete config, history and cache:
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
 Re-running the install command performs a safe upgrade to the latest stable release without duplicating files or services; legacy unmanaged installs are migrated automatically. Manual packages remain available and can also be built with `packaging/arch/PKGBUILD`, `packaging/fedora/ai-usage-monitor.spec`, `packaging/debian/` or `scripts/build-packages.sh` (`cpack -G DEB`).

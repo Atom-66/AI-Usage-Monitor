@@ -4,7 +4,7 @@ Native Linux / KDE Plasma 6 manager for monitoring AI subscriptions, quotas and 
 Instead of brightness sliders, the compact panel shows usage bars for each AI service,
 remaining allowance, reset countdowns and subscription information.
 
-[Website](https://aiusage.atomicmc.pl) · [Polska wersja README](README.pl.md) · [Provider analysis](docs/PROVIDER_INTEGRATION.md) ·
+[Website](https://aiusage.atomcode.pl) · [Polska wersja README](README.pl.md) · [Provider analysis](docs/PROVIDER_INTEGRATION.md) ·
 [Architecture](docs/ARCHITECTURE.md) · [Installation](docs/INSTALL.md)
 
 ![AI Usage Monitor main panel](docs/screenshots/usage.png)
@@ -114,11 +114,11 @@ Packages: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ`, or
 ### One-command install (Linux)
 
 ```bash
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash
 ```
 
 The public installer (readable before running at
-<https://aiusage.atomicmc.pl/install.sh> and in [`install.sh`](install.sh)) detects
+<https://aiusage.atomcode.pl/install.sh> and in [`install.sh`](install.sh)) detects
 the distribution and architecture, downloads the latest stable GitHub Release,
 verifies the Ed25519 signature over `SHA256SUMS` and the SHA-256 of the package,
 then installs the native package: Arch/Garuda/CachyOS/EndeavourOS/Manjaro use the
@@ -128,9 +128,9 @@ preserves configuration, history and secrets on upgrades.
 
 ```bash
 # Uninstall (keeps config, history and cache):
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall
 # Uninstall and also delete config, history and cache:
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
 Re-running the same command updates to the newest stable release. See

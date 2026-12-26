@@ -47,9 +47,9 @@ REQUIRED_FILES = [
 
 HTML_PAGES = ["index.html", "pl/index.html", "404.html"]
 EXPECTED_CANONICAL = {
-    "index.html": "https://aiusage.atomicmc.pl/",
-    "pl/index.html": "https://aiusage.atomicmc.pl/pl/",
-    "404.html": "https://aiusage.atomicmc.pl/404.html",
+    "index.html": "https://aiusage.atomcode.pl/",
+    "pl/index.html": "https://aiusage.atomcode.pl/pl/",
+    "404.html": "https://aiusage.atomcode.pl/404.html",
 }
 
 ATTR_RE = re.compile(r"""\b(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.I)
@@ -139,13 +139,13 @@ def main() -> int:
                 errors.append(f"{rel}: missing hreflang alternate for {lang}")
         if rel in ("index.html", "pl/index.html"):
             if not re.search(
-                r"""<meta\s+property=["']og:image["']\s+content=["']https://aiusage\.atomicmc\.pl/og-image\.png["']""",
+                r"""<meta\s+property=["']og:image["']\s+content=["']https://aiusage\.atomcode\.pl/og-image\.png["']""",
                 text,
                 re.I,
             ):
                 errors.append(f"{rel}: missing og:image metadata")
             if not re.search(
-                r"""<meta\s+name=["']twitter:image["']\s+content=["']https://aiusage\.atomicmc\.pl/og-image\.png["']""",
+                r"""<meta\s+name=["']twitter:image["']\s+content=["']https://aiusage\.atomcode\.pl/og-image\.png["']""",
                 text,
                 re.I,
             ):

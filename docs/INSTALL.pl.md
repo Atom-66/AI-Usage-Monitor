@@ -13,17 +13,17 @@ Wydania zawierają:
 Jedna komenda na dowolnej obsługiwanej dystrybucji Linuksa (pobiera i weryfikuje najnowsze stabilne wydanie, wybiera natywny pakiet, doinstalowuje zależności, włącza usługę użytkownika i zachowuje dane użytkownika):
 
 ```bash
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash
 ```
 
-Instalator jest publiczny i czytelny pod adresem <https://aiusage.atomicmc.pl/install.sh> oraz w [`install.sh`](install.sh).
+Instalator jest publiczny i czytelny pod adresem <https://aiusage.atomcode.pl/install.sh> oraz w [`install.sh`](install.sh).
 
 Deinstalacja (domyślnie zachowuje konfigurację, historię i cache):
 
 ```bash
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall
 # lub usuń też konfigurację, historię i cache:
-curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
 Ponowne uruchomienie komendy instalacyjnej wykonuje bezpieczną aktualizację do najnowszego stabilnego wydania bez duplikowania plików ani usług; starsze instalacje spoza menedżera pakietów są migrowane automatycznie. Ręczne pakiety pozostają dostępne i można je budować przez `packaging/arch/PKGBUILD`, `packaging/fedora/ai-usage-monitor.spec`, `packaging/debian/` lub `scripts/build-packages.sh` (`cpack -G DEB`).

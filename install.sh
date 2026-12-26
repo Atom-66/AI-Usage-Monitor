@@ -2,11 +2,11 @@
 # AI Usage Monitor — official one-command Linux installer.
 #
 # Install/update (always latest stable GitHub Release, no clone needed):
-#   curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash
+#   curl -fsSL https://aiusage.atomcode.pl/install.sh | bash
 #
 # Uninstall (keeps user configuration/data):
-#   curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall
-#   curl -fsSL https://aiusage.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+#   curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall
+#   curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 #
 # Options:
 #   --version <vX.Y.Z>   install a specific stable GitHub release tag (default: latest)
@@ -26,7 +26,7 @@ set -euo pipefail
 APP_NAME="${APP_NAME:-AI Usage Monitor}"
 APP_SLUG="${APP_SLUG:-ai-usage-monitor}"
 REPO="Atom-66/AI-Usage-Monitor"
-SITE="https://aiusage.atomicmc.pl"
+SITE="https://aiusage.atomcode.pl"
 APP_CMD="${APP_CMD:-aium-ctl}"
 VERSION_ARG="${VERSION_ARG:-version}"
 ARCH_PKG="ai-usage-monitor"
