@@ -454,6 +454,8 @@ ApplicationWindow {
                 providersData: window.snap.providers || []
                 providerTypes: window.providerTypes
                 setupInfo: window.setupInfo
+                appVersion: controller.appVersion
+                daemonConnected: controller.daemonConnected
                 installMessage: window.componentInstallMessage
                 installing: window.installingComponent
                 cliLoginMessage: window.cliLoginMessage

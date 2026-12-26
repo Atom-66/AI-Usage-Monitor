@@ -19,6 +19,7 @@ class FormHttp;
 class AppController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString snapshotJson READ snapshotJson NOTIFY snapshotChanged)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QString stringsJson READ stringsJson NOTIFY stringsChanged)
     Q_PROPERTY(QString providerTypesJson READ providerTypesJson NOTIFY snapshotChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeChanged)
@@ -37,6 +38,7 @@ public:
     ~AppController() override;
 
     QString snapshotJson() const { return m_snapshotJson; }
+    QString appVersion() const { return QStringLiteral(AIUM_VERSION); }
     QString setupInfoJson() const { return m_setupInfoJson; }
     QString stringsJson() const { return m_stringsJson; }
     QString providerTypesJson() const;

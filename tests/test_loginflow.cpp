@@ -553,6 +553,13 @@ void TestLoginFlow::activationSignals()
     QCOMPARE(sargs2.at(1).toBool(), false);
     QCOMPARE(sargs2.at(2).toString(), QString("codex"));
 
+    controller.activateFromCommandLine({"--settings", "--settings-section", "3"});
+    QCOMPARE(settingsSpy.count(), 1);
+    const QList<QVariant> sargs3 = settingsSpy.takeFirst();
+    QCOMPARE(sargs3.at(0).toInt(), 3);
+    QCOMPARE(controller.appVersion(), QStringLiteral(AIUM_VERSION));
+    QVERIFY(!controller.appVersion().isEmpty());
+
     controller.activateFromCommandLine({"--wizard"});
     QCOMPARE(wizardSpy.count(), 1);
     QCOMPARE(settingsSpy.count(), 0);

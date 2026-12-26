@@ -192,7 +192,7 @@ int AppController::startupSettingsSection() const
     int section = cliOptionValue(args, QStringLiteral("--settings-section")).toInt(&ok);
     if (!ok)
         section = qEnvironmentVariableIntValue("AIUM_SETTINGS_SECTION");
-    return (section >= 0 && section <= 2) ? section : 0;
+    return (section >= 0 && section <= 3) ? section : 0;
 }
 
 bool AppController::startupSettingsAdvanced() const
@@ -222,7 +222,7 @@ void AppController::activateFromCommandLine(const QStringList &args)
                                    || args.contains(QStringLiteral("--settings-advanced"));
     bool ok = false;
     int section = cliOptionValue(args, QStringLiteral("--settings-section")).toInt(&ok);
-    if (!ok || section < 0 || section > 2)
+    if (!ok || section < 0 || section > 3)
         section = 0;
     const bool advanced = args.contains(QStringLiteral("--settings-advanced"))
                            || cliOptionValue(args, QStringLiteral("--settings-advanced")).compare(QLatin1String("1")) == 0;

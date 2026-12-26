@@ -8,11 +8,15 @@ Rectangle {
     function currentScrollItem() {
         if (root.section === 0) return providerEditorScroll.contentItem;
         if (root.section === 1) return generalScroll.contentItem;
+        if (root.section === 3) return aboutScroll.contentItem;
         return diagScrollPage.contentItem;
     }
     color: theme.bg
     property var theme
     property var strings
+    property string appVersion: ""
+    property bool daemonConnected: false
+    property string aboutStatus: ""
     property var settings: ({})
     property var providerTypes: ({})
     property var providersData: []
@@ -179,12 +183,12 @@ Rectangle {
         if (providerId && String(providerId).length > 0) {
             if (root.providerIndex(providerId) >= 0)
                 root.openProvider(providerId);
-            else if (section >= 0 && section <= 2)
+            else if (section >= 0 && section <= 3)
                 root.section = section;
         } else {
             if (root.selectedId === "" || !root.currentProvider())
                 root.selectedId = root.draft.providers.length > 0 ? root.draft.providers[0].id : "";
-            if (section >= 0 && section <= 2)
+            if (section >= 0 && section <= 3)
                 root.section = section;
             root.selectedSnapshot = root.snapshotFor(root.selectedId);
             root.populateProviderEditor();
@@ -444,7 +448,23 @@ Rectangle {
         else if (root.section === 1)
             root.populateGeneral();
     }
+    function aboutInfoText() {
+        var status = root.daemonConnected ? H.t(root.strings, "daemonConnected") : H.t(root.strings, "standaloneMode");
+        return "AI Usage Monitor " + root.appVersion + "\n"
+            + H.t(root.strings, "settingsTabAbout") + ": " + H.t(root.strings, "aboutConnection") + " — " + status + "\n"
+            + "https://aiusage.atomcode.pl\n"
+            + "https://github.com/Atom-66/AI-Usage-Monitor";
+    }
+    function copyAboutInfo() {
+        clipboardHelper.text = root.aboutInfoText();
+        clipboardHelper.selectAll();
+        clipboardHelper.copy();
+        root.aboutStatus = H.t(root.strings, "aboutCopied");
+        aboutStatusTimer.restart();
+    }
     Timer { id: testGuard; interval: 15000; onTriggered: root.testing = false }
+    Timer { id: aboutStatusTimer; interval: 2500; onTriggered: root.aboutStatus = "" }
+    TextEdit { id: clipboardHelper; visible: false; width: 1; height: 1 }
     Component.onCompleted: {
         if (root.initialProvider !== "" && root.providerIndex(root.initialProvider) >= 0)
             root.selectedId = root.initialProvider;
@@ -599,6 +619,7 @@ Rectangle {
                 SubTabButton { text: H.t(root.strings, "settingsTabIntegrations") }
                 SubTabButton { text: H.t(root.strings, "settingsTabGeneral") }
                 SubTabButton { text: H.t(root.strings, "settingsTabDiagnostics") }
+                SubTabButton { text: H.t(root.strings, "settingsTabAbout") }
             }
         }
 
@@ -1563,6 +1584,157 @@ Rectangle {
                                         background: null
                                         wrapMode: TextArea.WrapAnywhere
                                         selectByMouse: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ============================================================ About
+            ScrollView {
+                id: aboutScroll
+                focus: visible
+                activeFocusOnTab: true
+                Keys.onPressed: function(event) {
+                    if (H.handleScrollKeys(event, aboutScroll.contentItem)) event.accepted = true
+                }
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: aboutContent.height
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+                Item {
+                    id: aboutContent
+                    width: aboutScroll.availableWidth
+                    height: aboutInner.implicitHeight + 24
+                    ColumnLayout {
+                        id: aboutInner
+                        x: 12
+                        y: 10
+                        width: parent.width - 24
+                        spacing: 10
+
+                        SectionCard {
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Label {
+                                    text: "AI Usage Monitor"
+                                    color: root.theme.text
+                                    font.bold: true
+                                    font.pixelSize: 15
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    text: H.t(root.strings, "aboutVersion") + " " + root.appVersion
+                                    color: root.theme.accent
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    Layout.fillWidth: true
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: H.t(root.strings, "aboutDescription")
+                                    color: root.theme.muted
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+
+                        SectionCard {
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 7
+                                Label {
+                                    text: H.t(root.strings, "aboutAppInfo")
+                                    color: root.theme.text
+                                    font.bold: true
+                                    font.pixelSize: 12
+                                }
+                                FormRow {
+                                    label: H.t(root.strings, "aboutVersion")
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: root.appVersion
+                                        color: root.theme.text
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                FormRow {
+                                    label: H.t(root.strings, "aboutConnection")
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: root.daemonConnected ? H.t(root.strings, "daemonConnected") : H.t(root.strings, "standaloneMode")
+                                        color: root.daemonConnected ? root.theme.green : root.theme.muted
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    SecondaryButton {
+                                        text: H.t(root.strings, "aboutCopyInfo")
+                                        onClicked: root.copyAboutInfo()
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: root.aboutStatus
+                                        color: root.theme.green
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+
+                        SectionCard {
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 7
+                                Label {
+                                    text: H.t(root.strings, "aboutLinks")
+                                    color: root.theme.text
+                                    font.bold: true
+                                    font.pixelSize: 12
+                                }
+                                FormRow {
+                                    label: H.t(root.strings, "aboutWebsite")
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: "aiusage.atomcode.pl"
+                                        color: root.theme.accent
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: Qt.openUrlExternally("https://aiusage.atomcode.pl")
+                                        }
+                                    }
+                                }
+                                FormRow {
+                                    label: H.t(root.strings, "aboutRepository")
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: "github.com/Atom-66/AI-Usage-Monitor"
+                                        color: root.theme.accent
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: Qt.openUrlExternally("https://github.com/Atom-66/AI-Usage-Monitor")
+                                        }
                                     }
                                 }
                             }

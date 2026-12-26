@@ -2,6 +2,11 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.0 — 2026-12-26
+
+### Added
+- **Settings → About tab** (`O programie` in Polish): shows the current app version read from the build (`AIUM_VERSION`, same source as `aium-ctl version`), a short description, daemon connection status, clickable project website and GitHub links, and a Copy version info button for bug reports. No network calls are made when opening the tab.
+
 ## 0.4.3 — 2026-12-26
 
 ### Fixed
