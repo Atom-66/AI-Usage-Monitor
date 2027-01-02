@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -31,6 +32,10 @@ public:
                   const QByteArray &body, int timeoutMs, Callback cb);
 
     static QJsonDocument parseJson(const QByteArray &body);
+    // Retry-After as delta seconds or HTTP-date; 0 when absent/invalid, capped at 24 h.
+    // nowUtc is injectable so date-based parsing can be tested deterministically.
+    static int parseRetryAfterSeconds(const QByteArray &value,
+                                      const QDateTime &nowUtc = QDateTime::currentDateTimeUtc());
 
 private:
     void finish(class QNetworkReply *reply, Callback cb);

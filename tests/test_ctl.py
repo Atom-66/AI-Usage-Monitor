@@ -454,6 +454,89 @@ with tempfile.TemporaryDirectory(prefix="aium-ctl-usage-") as tmp:
         if elapsed > 2.0:
             errors.append(f"{' '.join(args)}: took {elapsed:.2f}s (expected fast usage error)")
 
+# 10. Read-only direct commands (diagnose/history/settings/setup-info/providers) never
+# create config/history/cache files; export --direct writes only the requested target.
+with tempfile.TemporaryDirectory(prefix="aium-ctl-readonly-") as tmp:
+    root = Path(tmp)
+    env = iso_env(root, root / "config.json")
+    direct_cases = [
+        (["diagnose", "--direct"], "json"),
+        (["history", "--direct", "7"], "json"),
+        (["settings", "get", "--direct"], "json"),
+        (["setup-info", "--direct"], "json"),
+        (["providers", "--json"], "json"),
+        (["version"], "text"),
+    ]
+    for args, kind in direct_cases:
+        proc, elapsed = run(args, env, timeout=12)
+        if proc.returncode != 0:
+            errors.append(
+                f"{' '.join(args)} failed: rc={proc.returncode} stdout={proc.stdout!r} stderr={proc.stderr!r}"
+            )
+        elif kind == "json":
+            try:
+                json.loads(proc.stdout)
+            except json.JSONDecodeError as exc:
+                errors.append(f"{' '.join(args)} output is not JSON: {exc}")
+        if elapsed > 8.0:
+            errors.append(f"{' '.join(args)} took {elapsed:.2f}s (expected fast local read-only path)")
+
+    if (root / "config.json").exists():
+        errors.append("read-only direct commands created config.json")
+    data_dir = root / "data"
+    if data_dir.exists() and any(data_dir.iterdir()):
+        errors.append(f"read-only direct commands created data files: {[p.name for p in data_dir.iterdir()]}")
+    cache_dir = root / "cache"
+    if (cache_dir / "snapshot.json").exists():
+        errors.append("read-only direct commands wrote cache/snapshot.json")
+
+    # history --direct output has the currency-aware history sections and a compact form.
+    hist_proc, _ = run(["history", "--direct", "7", "--json"], env, timeout=12)
+    if hist_proc.returncode != 0:
+        errors.append(f"history --direct --json failed: rc={hist_proc.returncode} stdout={hist_proc.stdout!r}")
+    else:
+        if "\n" in hist_proc.stdout.strip():
+            errors.append("history --direct --json must be compact single-line JSON")
+        try:
+            hist_payload = json.loads(hist_proc.stdout)
+        except json.JSONDecodeError as exc:
+            errors.append(f"history --direct --json output is not JSON: {exc}")
+        else:
+            for key in ("daily", "providers", "models", "limits", "forecast"):
+                if key not in hist_payload:
+                    errors.append(f"history payload missing {key!r}")
+
+    # export --direct writes only the explicit target file and nothing else.
+    export_file = root / "custom-export.json"
+    exp_proc, _ = run(["export", "--direct", "7", str(export_file)], env, timeout=12)
+    if exp_proc.returncode != 0:
+        errors.append(f"export --direct failed: rc={exp_proc.returncode} stdout={exp_proc.stdout!r} stderr={exp_proc.stderr!r}")
+    if not export_file.exists():
+        errors.append("export --direct did not create the requested file")
+    else:
+        try:
+            exported = json.loads(export_file.read_text())
+        except json.JSONDecodeError as exc:
+            errors.append(f"export --direct wrote invalid JSON: {exc}")
+        else:
+            for key in ("daily", "limits", "forecast"):
+                if key not in exported:
+                    errors.append(f"export file missing {key!r}")
+    if not exp_proc.stdout.startswith("OK:"):
+        errors.append(f"export --direct stdout must start with OK: {exp_proc.stdout!r}")
+    if (root / "config.json").exists():
+        errors.append("export --direct created config.json")
+    if data_dir.exists() and any(data_dir.iterdir()):
+        errors.append(f"export --direct created unexpected data files: {[p.name for p in data_dir.iterdir()]}")
+
+    # An unwritable export target is a clear exit-1 error, not a silent success.
+    bad_file = root / "missing-dir" / "export.json"
+    bad_proc, _ = run(["export", "--direct", "7", str(bad_file)], env, timeout=12)
+    if bad_proc.returncode != 1:
+        errors.append(f"export --direct to missing dir must exit 1: rc={bad_proc.returncode} stdout={bad_proc.stdout!r}")
+    if "ERROR:" not in bad_proc.stdout:
+        errors.append(f"export --direct failure must print ERROR:: stdout={bad_proc.stdout!r}")
+
 if errors:
     print("aium-ctl applet fast-path checks failed:")
     for err in errors:

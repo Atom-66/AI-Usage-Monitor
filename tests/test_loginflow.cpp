@@ -2202,5 +2202,75 @@ void TestLoginFlow::trayMenuAndTooltipFollowLanguage()
     QVERIFY(controller.stringsJson().contains(QStringLiteral("\"trayOpen\": \"Open AI Usage Monitor\"")));
 }
 
+void TestLoginFlow::usageEmptyStateAndProviderFiltering()
+{
+    const QVariantMap strings = readJsonMap(QStringLiteral(AIUM_SOURCE_DIR "/i18n/en.json"));
+    QVERIFY(!strings.isEmpty());
+    FakeUiController controller;
+    QQmlEngine engine;
+    QVariantMap initial{
+        {"theme", testThemeMap()}, {"strings", strings}, {"providers", QVariantList{}},
+        {"settings", settingsFixture()}, {"showRemaining", false}, {"countdownTick", 0}
+    };
+    QString qmlError;
+    QScopedPointer<QObject> view(createViewFromQml(engine, controller, QStringLiteral("UsageView.qml"),
+                                                  initial, &qmlError));
+    QVERIFY2(view, qPrintable(qmlError));
+    view->setProperty("width", 800);
+    view->setProperty("height", 600);
+
+    // No providers at all: the localized empty state is shown and no stale rows exist.
+    auto *emptyState = findOneByName(view.data(), QStringLiteral("usageEmptyState"));
+    auto *emptyTitle = findOneByName(view.data(), QStringLiteral("usageEmptyTitle"));
+    auto *emptyText = findOneByName(view.data(), QStringLiteral("usageEmptyText"));
+    auto *list = findOneByName(view.data(), QStringLiteral("usageProviderList"));
+    auto *showingLabel = findOneByName(view.data(), QStringLiteral("usageShowingLabel"));
+    QVERIFY(emptyState && emptyTitle && emptyText && list && showingLabel);
+    QCOMPARE(list->property("count").toInt(), 0);
+    QVERIFY(emptyState->property("visible").toBool());
+    QCOMPARE(emptyTitle->property("text").toString(),
+             strings.value(QStringLiteral("noConfiguredProvidersTitle")).toString());
+    QCOMPARE(emptyText->property("text").toString(),
+             strings.value(QStringLiteral("noConfiguredProvidersText")).toString());
+    QVERIFY(!showingLabel->property("visible").toBool());
+
+    // Unconfigured providers never render a row or take space in the list.
+    const QVariantMap unconfigured{
+        {"id", "p-off"}, {"type", "openai"}, {"name", "Unconfigured"},
+        {"enabled", true}, {"configured", false}, {"limits", QVariantList{}}
+    };
+    view->setProperty("providers", QVariantList{unconfigured});
+    QTRY_COMPARE_WITH_TIMEOUT(list->property("count").toInt(), 0, 1000);
+    QVERIFY(emptyState->property("visible").toBool());
+
+    // One configured provider + one unconfigured: only the configured row is shown and
+    // the used/remaining caption follows showRemaining.
+    const QVariantMap limit{
+        {"id", "l1"}, {"name", "Weekly limit"}, {"percent", 10.0}, {"remaining", 90.0},
+        {"used", 10.0}, {"hasPercent", true}, {"hasUsed", true}, {"hasRemaining", true},
+        {"unit", "percent"}, {"confidence", "live"},
+        {"resetsAt", QDateTime::currentDateTimeUtc().addSecs(3600).toString(Qt::ISODate)}
+    };
+    const QVariantMap configured{
+        {"id", "p1"}, {"type", "openai"}, {"name", "Enabled"}, {"enabled", true},
+        {"configured", true}, {"connection", "online"}, {"authStatus", "authorized"},
+        {"limits", QVariantList{limit}}
+    };
+    view->setProperty("providers", QVariantList{configured, unconfigured});
+    QTRY_COMPARE_WITH_TIMEOUT(list->property("count").toInt(), 1, 1000);
+    QVERIFY(!emptyState->property("visible").toBool());
+    QVERIFY(showingLabel->property("visible").toBool());
+    QCOMPARE(showingLabel->property("text").toString(),
+             strings.value(QStringLiteral("showingUsed")).toString());
+    view->setProperty("showRemaining", true);
+    QTRY_COMPARE_WITH_TIMEOUT(showingLabel->property("text").toString(),
+                              strings.value(QStringLiteral("showingRemaining")).toString(), 1000);
+
+    // Removing all configured providers brings the empty state back.
+    view->setProperty("providers", QVariantList{});
+    QTRY_COMPARE_WITH_TIMEOUT(list->property("count").toInt(), 0, 1000);
+    QVERIFY(emptyState->property("visible").toBool());
+}
+
 QTEST_MAIN(TestLoginFlow)
 #include "test_loginflow.moc"

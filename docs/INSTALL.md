@@ -32,7 +32,7 @@ Re-running the install command performs a safe upgrade to the latest stable rele
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ai-usage-monitor_0.5.20_amd64.deb
+sudo apt install ./ai-usage-monitor_0.5.21_amd64.deb
 ```
 
 Runtime dependencies: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql,
@@ -42,7 +42,7 @@ Svg, Widgets), SQLite Qt driver. Recommended: `kwallet6` (secure key storage) an
 ### Fedora
 
 ```bash
-sudo dnf install ./ai-usage-monitor-0.5.20-1.*.rpm
+sudo dnf install ./ai-usage-monitor-0.5.21-1.*.rpm
 ```
 
 ### Manual build and install

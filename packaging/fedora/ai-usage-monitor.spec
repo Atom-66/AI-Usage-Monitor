@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.20
+Version:        0.5.21
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.21-1
+- Regression test coverage: HttpClient status/timeout/Retry-After tests with a local mock server; notification D-Bus failure keeps dedupe retryable; secret removal clears memory; monthly forecast and reset boundaries; UsageView empty state QML test; read-only direct CLI commands and export; explicit TZ CTest variants; fixed HTTP-date Retry-After parsing with GMT.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.20-1
 - Release integrity: the release workflow refuses to overwrite an existing published release (no --clobber), never creates tags implicitly, verifies the deterministic source tarball against the PKGBUILD SHA-256, builds the Arch package with checksum verification, and build-packages.sh builds every available format while reporting missing tools explicitly.
 

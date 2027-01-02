@@ -58,6 +58,7 @@ Rectangle {
                 anchors.topMargin: 7
                 spacing: 6
                 Label {
+                    objectName: "usageShowingLabel"
                     text: root.shownProviders().length > 0
                           ? (root.width < 470 ? H.t(root.strings, "showingLimitsShort")
                                               : (root.showRemaining ? H.t(root.strings, "showingRemaining") : H.t(root.strings, "showingUsed")))
@@ -119,6 +120,7 @@ Rectangle {
 
                     ListView {
                         id: providerList
+                        objectName: "usageProviderList"
                         Layout.fillWidth: true
                         Layout.preferredHeight: contentHeight
                         interactive: false
@@ -143,6 +145,7 @@ Rectangle {
 
                     // Empty state: no unconfigured provider takes space or shows errors.
                     Rectangle {
+                        objectName: "usageEmptyState"
                         visible: providerModel.count === 0
                         Layout.fillWidth: true
                         Layout.topMargin: 12
@@ -158,6 +161,7 @@ Rectangle {
                             anchors.margins: 16
                             spacing: 8
                             Label {
+                                objectName: "usageEmptyTitle"
                                 text: H.t(root.strings, "noConfiguredProvidersTitle")
                                 color: root.theme.text
                                 font.pixelSize: 15
@@ -167,6 +171,7 @@ Rectangle {
                                 wrapMode: Text.WordWrap
                             }
                             Label {
+                                objectName: "usageEmptyText"
                                 text: H.t(root.strings, "noConfiguredProvidersText")
                                 color: root.theme.muted
                                 font.pixelSize: 11

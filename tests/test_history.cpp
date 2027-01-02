@@ -631,6 +631,57 @@ private slots:
         QCOMPARE(stats.value("limits").toArray().first().toObject().value("points").toArray().size(), 4);
     }
 
+    void monthlyResetProducesForecastFromCurrentPeriodOnly()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/history.db";
+        HistoryStore store(path);
+        QVERIFY(store.open());
+
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const qint64 reset = now + 20 * 86400; // monthly window resets in twenty days
+        QVERIFY(injectLimitRows(path, {
+            {"anthropic", "monthly", now - 600, 10.0, reset, true},
+            {"anthropic", "monthly", now, 30.0, reset, true},
+        }));
+
+        QJsonObject stats = store.historyStats(30);
+        QJsonArray fc = stats.value("forecast").toArray();
+        QCOMPARE(fc.size(), 1);
+        const QJsonObject f0 = fc.first().toObject();
+        QCOMPARE(f0.value("provider").toString(), QString("anthropic"));
+        QCOMPARE(f0.value("limit").toString(), QString("monthly"));
+        QCOMPARE(f0.value("percent").toDouble(), 30.0);
+        QCOMPARE(f0.value("estimated").toBool(), true);
+        // 20% per 600 s -> remaining 70% takes 2100 s from the newest sample.
+        const QString expectedEta = QDateTime::fromSecsSinceEpoch(now + 2100, Qt::UTC).toString(Qt::ISODate);
+        QCOMPARE(f0.value("estimatedExhaustionAt").toString(), expectedEta);
+
+        // Samples from the previous monthly reset period must not affect the projection.
+        const qint64 prevReset = now - 10 * 86400;
+        QVERIFY(injectLimitRows(path, {
+            {"anthropic", "monthly", prevReset - 86400, 80.0, prevReset, true},
+            {"anthropic", "monthly", prevReset - 600, 90.0, prevReset, true},
+        }));
+        stats = store.historyStats(30);
+        fc = stats.value("forecast").toArray();
+        QCOMPARE(fc.size(), 1);
+        QCOMPARE(fc.first().toObject().value("percent").toDouble(), 30.0);
+        QCOMPARE(fc.first().toObject().value("estimatedExhaustionAt").toString(), expectedEta);
+        QCOMPARE(stats.value("limits").toArray().first().toObject().value("points").toArray().size(), 4);
+
+        // A projection that would finish after the current reset boundary is not shown.
+        const qint64 nearReset = now + 3600; // one hour left, but rate needs 53400 s
+        QVERIFY(injectLimitRows(path, {
+            {"slow-provider", "monthly-slow", now - 600, 10.0, nearReset, true},
+            {"slow-provider", "monthly-slow", now, 11.0, nearReset, true},
+        }));
+        stats = store.historyStats(30);
+        fc = stats.value("forecast").toArray();
+        QCOMPARE(fc.size(), 1);
+        QCOMPARE(fc.first().toObject().value("provider").toString(), QString("anthropic"));
+    }
+
     void downsampleKeepsLastPoint()
     {
         QTemporaryDir dir;

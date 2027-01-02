@@ -441,6 +441,72 @@ private slots:
         QCOMPARE(spy.count(), 3);
     }
 
+    void notificationSenderWithoutDaemonKeepsRetryable()
+    {
+        // The real NotificationSender must report failure when no notification daemon is
+        // registered (the suite runs with a private nonexistent session bus).
+        NotificationSender realSender;
+        NotificationEvent event;
+        event.key = QStringLiteral("threshold:p1:l1:0");
+        event.providerId = QStringLiteral("p1");
+        event.kind = QStringLiteral("threshold");
+        event.title = QStringLiteral("title");
+        event.body = QStringLiteral("body");
+        QVERIFY(!realSender.send(event));
+        QVERIFY2(realSender.lastError().contains("not running"), qPrintable(realSender.lastError()));
+
+        // A D-Bus outage must not consume the dedupe entry: the alert is retried on the
+        // next evaluation and is never silently lost.
+        ScopedTestEnv env;
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        QSignalSpy spy(&m, &Monitor::notification);
+
+        ProviderSnapshot snap;
+        snap.id = QStringLiteral("opencode-go");
+        snap.type = QStringLiteral("opencode-go");
+        snap.name = QStringLiteral("OpenCode Go");
+        snap.connection = QStringLiteral("online");
+        snap.authStatus = QStringLiteral("authorized");
+        snap.confidence = QStringLiteral("live");
+        snap.updatedAt = QDateTime::currentDateTimeUtc();
+        snap.limits.append(percentLimit(QStringLiteral("opencode-rolling"), QStringLiteral("5-hour limit"),
+                                        QStringLiteral("subscription"), QStringLiteral("rolling"), 86,
+                                        QDateTime::currentDateTimeUtc().addSecs(3600), QStringLiteral("live")));
+
+        m.handleSnapshotForTest(snap);
+        QCOMPARE(spy.count(), 1);
+        const QString key = spy.at(0).at(2).toString();
+        QVERIFY(!key.isEmpty());
+        QVERIFY(!m.historyStore()->wasNotificationSent(key));
+        QCOMPARE(m.notificationFailureCount(), 1);
+
+        m.handleSnapshotForTest(snap);
+        QCOMPARE(spy.count(), 2);
+        QVERIFY(!m.historyStore()->wasNotificationSent(key));
+        QCOMPARE(m.notificationFailureCount(), 2);
+    }
+
+    void secretStoreRemoveClearsMemoryCache()
+    {
+        ScopedTestEnv env;
+        SecretStore store;
+        QString err;
+        QVERIFY2(store.set(QStringLiteral("refresh-key"), QStringLiteral("token-value"), &err), qPrintable(err));
+        QCOMPARE(store.get(QStringLiteral("refresh-key")), QStringLiteral("token-value"));
+
+        // Removing must drop the in-memory copy too, so a subsequent get cannot
+        // resurrect the cleared secret after the OAuth refresh was revoked.
+        QVERIFY2(store.remove(QStringLiteral("refresh-key"), &err), qPrintable(err));
+        QVERIFY(store.get(QStringLiteral("refresh-key")).isEmpty());
+        QVERIFY2(store.remove(QStringLiteral("refresh-key"), &err), qPrintable(err));
+
+        err.clear();
+        QVERIFY(!store.remove(QString(), &err));
+        QVERIFY(err.contains(QStringLiteral("empty")));
+    }
+
     void subscriptionsTotalsStayPerCurrency()
     {
         Monitor m;

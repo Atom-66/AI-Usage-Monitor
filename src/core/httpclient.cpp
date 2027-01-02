@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QTimer>
 
 namespace aium {
@@ -20,6 +21,35 @@ QJsonDocument HttpClient::parseJson(const QByteArray &body)
     return QJsonDocument::fromJson(body);
 }
 
+int HttpClient::parseRetryAfterSeconds(const QByteArray &value, const QDateTime &nowUtc)
+{
+    const QByteArray trimmed = value.trimmed();
+    if (trimmed.isEmpty())
+        return 0;
+    bool ok = false;
+    const int secs = trimmed.toInt(&ok);
+    if (ok)
+        return secs > 0 ? static_cast<int>(qMin<qint64>(secs, 86400)) : 0;
+    QDateTime when = QDateTime::fromString(QString::fromLatin1(trimmed), Qt::RFC2822Date);
+    if (!when.isValid()) {
+        // Standard HTTP-dates end with "GMT" (IMF-fixdate), which Qt's RFC 2822 parser
+        // rejects; rewrite the zone to a numeric offset and parse again.
+        QString numeric = QString::fromLatin1(trimmed);
+        static const QRegularExpression zoneSuffix(QStringLiteral("\\s+(?:GMT|UTC)$"),
+                                                   QRegularExpression::CaseInsensitiveOption);
+        if (numeric.contains(zoneSuffix)) {
+            numeric.replace(zoneSuffix, QStringLiteral(" +0000"));
+            when = QDateTime::fromString(numeric, Qt::RFC2822Date);
+        }
+    }
+    if (when.isValid()) {
+        const qint64 diff = nowUtc.toUTC().secsTo(when.toUTC());
+        if (diff > 0)
+            return static_cast<int>(qMin<qint64>(diff, 86400));
+    }
+    return 0;
+}
+
 void HttpClient::finish(QNetworkReply *reply, Callback cb)
 {
     HttpResponse resp;
@@ -28,21 +58,7 @@ void HttpClient::finish(QNetworkReply *reply, Callback cb)
     resp.body = reply->readAll();
     if (reply->error() != QNetworkReply::NoError && resp.status == 0)
         resp.error = reply->errorString();
-    const QByteArray retryAfter = reply->rawHeader("Retry-After").trimmed();
-    if (!retryAfter.isEmpty()) {
-        bool ok = false;
-        const int secs = retryAfter.toInt(&ok);
-        if (ok && secs > 0) {
-            resp.retryAfterSeconds = static_cast<int>(qMin<qint64>(secs, 86400));
-        } else {
-            const QDateTime when = QDateTime::fromString(QString::fromLatin1(retryAfter), Qt::RFC2822Date);
-            if (when.isValid()) {
-                const qint64 diff = QDateTime::currentDateTimeUtc().secsTo(when.toUTC());
-                if (diff > 0)
-                    resp.retryAfterSeconds = static_cast<int>(qMin<qint64>(diff, 86400));
-            }
-        }
-    }
+    resp.retryAfterSeconds = parseRetryAfterSeconds(reply->rawHeader("Retry-After"));
     resp.json = QJsonDocument::fromJson(resp.body);
     reply->deleteLater();
     if (cb)

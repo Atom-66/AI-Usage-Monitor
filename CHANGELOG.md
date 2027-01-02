@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.21 — 2027-01-02
+
+### Fixed
+- **`Retry-After` HTTP-dates ending in `GMT` are parsed.** Standard HTTP-date values (IMF-fixdate, e.g. `Sun, 10 Jan 2027 12:05:00 GMT`) were rejected by Qt's RFC 2822 parser, so a server asking clients to back off via a date received no backoff; `HttpClient::parseRetryAfterSeconds()` rewrites the `GMT`/`UTC` suffix to `+0000` and keeps the 24 h cap.
+
+### Added
+- **Deterministic `HttpClient` tests** (`tests/test_httpclient.cpp`, ctest `test_httpclient`): local `QTcpServer` mock covers 200 JSON + headers, 429/503/404 status mapping with `Retry-After`, injected-clock parsing of numeric/date/relative values (fixed `now`, no wall clock), timeout and connection-refused errors, and `postJson`/`postForm` request bodies/content types.
+- **Regression gaps closed:** `test_monitor::notificationSenderWithoutDaemonKeepsRetryable` (real sender failure on a missing notification daemon leaves dedupe empty and retries), `test_monitor::secretStoreRemoveClearsMemoryCache` (clearing a secret also drops the in-memory copy), `test_history::monthlyResetProducesForecastFromCurrentPeriodOnly` (monthly forecasts, previous-period samples ignored, projections past the reset boundary dropped), `test_loginflow::usageEmptyStateAndProviderFiltering` (UsageView empty state, unconfigured providers hidden, used/remaining caption), `test_ctl.py` section 10 (read-only direct `diagnose`/`history`/`settings`/`setup-info`/`providers`, `export --direct` target-only writes, unwritable export exit 1).
+- **Timezone/date matrix in CTest:** `test_history_tz_warsaw`, `test_history_tz_new_york`, `test_providers_tz_warsaw`, `test_providers_tz_new_york` run the boundary-sensitive tests under explicit `TZ=Europe/Warsaw` and `TZ=America/New_York`. Full suite verified at 2027-01-01 and 2027-01-10 (injected clock) in both zones; existing countdown/forecast tests use relative offsets only.
+- `docs/ARCHITECTURE.md` test list updated with `test_httpclient`, the timezone variants and `test_packaging`.
+
 ## 0.5.20 — 2027-01-02
 
 ### Fixed

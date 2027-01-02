@@ -16,6 +16,26 @@ aium_add_test(test_providers test_providers.cpp)
 aium_add_test(test_history test_history.cpp)
 aium_add_test(test_monitor test_monitor.cpp)
 aium_add_test(test_codexauth test_codexauth.cpp)
+aium_add_test(test_httpclient test_httpclient.cpp)
+
+# Date/timezone independence: run the boundary-sensitive suites in two fixed zones so a
+# UTC-only or local-time assumption cannot hide behind the host clock.
+add_test(NAME test_history_tz_warsaw COMMAND test_history
+    limitRangeStartsAtLocalMidnight weeklyResetProducesForecastFromCurrentPeriodOnly
+    monthlyResetProducesForecastFromCurrentPeriodOnly downsampleKeepsLastPoint)
+set_tests_properties(test_history_tz_warsaw PROPERTIES ENVIRONMENT "${AIUM_TEST_ENV};TZ=Europe/Warsaw")
+add_test(NAME test_history_tz_new_york COMMAND test_history
+    limitRangeStartsAtLocalMidnight weeklyResetProducesForecastFromCurrentPeriodOnly
+    monthlyResetProducesForecastFromCurrentPeriodOnly downsampleKeepsLastPoint)
+set_tests_properties(test_history_tz_new_york PROPERTIES ENVIRONMENT "${AIUM_TEST_ENV};TZ=America/New_York")
+add_test(NAME test_providers_tz_warsaw COMMAND test_providers
+    openAiCosts openAiCostsMonthBoundaries openAiCostsEarlyMonthRegression openAiCostsWeekBoundary
+    parseIsoNaiveTimestampUsesLocalZone)
+set_tests_properties(test_providers_tz_warsaw PROPERTIES ENVIRONMENT "${AIUM_TEST_ENV};TZ=Europe/Warsaw")
+add_test(NAME test_providers_tz_new_york COMMAND test_providers
+    openAiCosts openAiCostsMonthBoundaries openAiCostsEarlyMonthRegression openAiCostsWeekBoundary
+    parseIsoNaiveTimestampUsesLocalZone)
+set_tests_properties(test_providers_tz_new_york PROPERTIES ENVIRONMENT "${AIUM_TEST_ENV};TZ=America/New_York")
 
 add_executable(test_localtime test_localtime.cpp)
 target_link_libraries(test_localtime PRIVATE Qt6::Test Qt6::Qml)

@@ -21,4 +21,5 @@ private slots:
     void subscriptionsEditorValidationAndProviderSync();
     void settingsManualSubscriptionSharesDateLogic();
     void trayMenuAndTooltipFollowLanguage();
+    void usageEmptyStateAndProviderFiltering();
 };

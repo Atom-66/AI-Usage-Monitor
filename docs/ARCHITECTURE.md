@@ -225,7 +225,11 @@ build/test conventions but has no runtime dependency on LumiHome.
   behaviour), `test_history` (SQLite aggregation by currency, local ranges, forecasts,
   notification delivery confirmation), `test_monitor` (defaults, policies, schedules,
   backoff, secret redaction, applet payload, read-only mode), `test_codexauth` (locks,
-  atomic writes, PKCE/refresh), `test_localtime` (local/calendar dates, limit names,
-  applet helpers), `test_loginflow` (async D-Bus UI, QML harness, tray, browser flows);
-  plus Python checks `test_applet_qml`, `test_i18n`, `test_versions`, `test_ctl`.
+  atomic writes, PKCE/refresh), `test_httpclient` (local mock HTTP server: status/error
+  mapping, Retry-After seconds/dates with injected clock, timeout, POST bodies),
+  `test_localtime` (local/calendar dates, limit names, applet helpers), `test_loginflow`
+  (async D-Bus UI, QML harness, tray, browser flows); plus explicit timezone CTest
+  variants (`test_history_tz_{warsaw,new_york}`, `test_providers_tz_{warsaw,new_york}`)
+  and Python checks `test_applet_qml`, `test_i18n`, `test_versions`, `test_packaging`,
+  `test_ctl`.
   Run with `ctest --test-dir build --output-on-failure`.

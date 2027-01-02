@@ -1,6 +1,6 @@
 # Maintainer: Atom-66 <wojtekkrawiec66@gmail.com>
 pkgname=ai-usage-monitor
-pkgver=0.5.20
+pkgver=0.5.21
 pkgrel=1
 pkgdesc="Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage"
 # Only x86_64 packages are built and published by the release workflow
@@ -17,7 +17,7 @@ optdepends=('kwallet: secure storage of API keys' 'plasma-workspace: Plasma 6 ap
 # checked by makepkg and by the release workflow; refresh it before tagging a
 # release with scripts/update-pkgbuild-checksum.sh.
 source=("$pkgname-$pkgver-src.tar::$url/releases/download/v$pkgver/$pkgname-$pkgver-src.tar")
-sha256sums=('a48d2b6c0745a340aa791c4a55d2a86e46ffefd1117f2397b6eeb4bb16735390')
+sha256sums=('f146dae388e0afeaf61a224ca153bdb5329f0751109a6d06ffd88375f9500867')
 _pkgdir="AI-Usage-Monitor-$pkgver"
 
 build() {
