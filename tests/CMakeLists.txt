@@ -29,7 +29,7 @@ target_link_libraries(aium_slow_daemon PRIVATE Qt6::Core Qt6::DBus)
 add_executable(test_loginflow test_loginflow.cpp test_loginflow.h urlcatcher.h ../src/app/appcontroller.cpp)
 target_link_libraries(test_loginflow PRIVATE aium_core Qt6::Test Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg Qt6::Widgets)
 target_include_directories(test_loginflow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/../src/app)
-target_compile_definitions(test_loginflow PRIVATE QT_WIDGETS_LIB AIUM_SLOW_DAEMON_PATH="$<TARGET_FILE:aium_slow_daemon>")
+target_compile_definitions(test_loginflow PRIVATE QT_WIDGETS_LIB AIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}" AIUM_SLOW_DAEMON_PATH="$<TARGET_FILE:aium_slow_daemon>")
 add_dependencies(test_loginflow aium_slow_daemon)
 qt_add_resources(test_loginflow "test_loginflow_resources"
     PREFIX "/"

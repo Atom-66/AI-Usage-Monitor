@@ -31,6 +31,20 @@ Rectangle {
         return c;
     }
     property var subRows: []
+    property string saveError: ""
+    property bool finishPending: false
+    property bool pendingConnect: false
+    property string pendingConnectProviderId: ""
+    property bool pendingConnectNeedsSecret: false
+    property bool pendingConnectThenTest: true
+    property bool pendingConnectSaveDone: false
+    property bool pendingConnectSaveOk: false
+    property string pendingConnectSaveMessage: ""
+    property bool pendingConnectSecretDone: false
+    property bool pendingConnectSecretOk: true
+    property string pendingConnectSecretMessage: ""
+    property var wizardMessages: ({})
+    property var wizardErrors: ({})
 
     signal saveSettings(var obj)
     signal setSecret(string providerId, string secret)
@@ -175,6 +189,11 @@ Rectangle {
         root.selectedMap = sel;
         root.step = 0;
         root.subRows = [];
+        root.saveError = "";
+        root.finishPending = false;
+        root.pendingConnect = false;
+        root.wizardMessages = {};
+        root.wizardErrors = {};
     }
     function toggleType(type, on) {
         var m = {};
@@ -229,16 +248,86 @@ Rectangle {
         }
         root.applySubRows();
         root.draft.onboardingComplete = true;
+        root.finishPending = true;
+        root.saveError = "";
         root.saveSettings(root.draft);
+    }
+    function skipSetup() {
+        root.finishPending = true;
+        root.saveError = "";
+        root.applySubRows();
+        root.draft.onboardingComplete = true;
+        root.saveSettings(root.draft);
+    }
+    function messageFor(providerId) {
+        return (root.wizardMessages || {})[providerId] || "";
+    }
+    function messageIsError(providerId) {
+        return (root.wizardErrors || {})[providerId] === true;
+    }
+    function setProviderMessage(providerId, text, isError) {
+        var msgs = {};
+        for (var k in root.wizardMessages) msgs[k] = root.wizardMessages[k];
+        var errs = {};
+        for (var e in root.wizardErrors) errs[e] = root.wizardErrors[e];
+        if (text && text.length > 0) {
+            msgs[providerId] = text;
+            errs[providerId] = isError === true;
+        } else {
+            delete msgs[providerId];
+            delete errs[providerId];
+        }
+        root.wizardMessages = msgs;
+        root.wizardErrors = errs;
+    }
+    function validHttpUrl(url) {
+        return /^https?:\/\/[^\s]+$/i.test(String(url || "").trim());
+    }
+    function beginConnect(providerId, secret, thenTest) {
+        root.pendingConnect = true;
+        root.pendingConnectProviderId = providerId;
+        root.pendingConnectNeedsSecret = secret.length > 0;
+        root.pendingConnectThenTest = thenTest !== false;
+        root.pendingConnectSaveDone = false;
+        root.pendingConnectSaveOk = false;
+        root.pendingConnectSaveMessage = "";
+        root.pendingConnectSecretDone = secret.length === 0;
+        root.pendingConnectSecretOk = true;
+        root.pendingConnectSecretMessage = "";
+        root.setProviderMessage(providerId, H.t(root.strings, "savingKey"), false);
+        root.saveSettings(root.draft);
+        if (secret.length > 0)
+            root.setSecret(providerId, secret);
     }
     function connectWithKey(providerId, secret, thenTest) {
         var p = providerForTypeForId(providerId);
-        if (p) p.enabled = true;
-        root.saveSettings(root.draft);
-        if (secret && secret.length > 0)
-            root.setSecret(providerId, secret);
-        if (thenTest !== false)
-            root.testProvider(providerId);
+        if (!p) return;
+        var key = String(secret || "").trim();
+        if (key.length === 0) {
+            root.setProviderMessage(providerId, H.t(root.strings, "errApiKeyRequired"), true);
+            return;
+        }
+        p.enabled = true;
+        root.beginConnect(providerId, key, thenTest);
+    }
+    function reconcileConnect() {
+        if (!root.pendingConnect) return;
+        if (!root.pendingConnectSaveDone) return;
+        if (root.pendingConnectNeedsSecret && !root.pendingConnectSecretDone) return;
+        var providerId = root.pendingConnectProviderId;
+        var saveOk = root.pendingConnectSaveOk;
+        var secretOk = !root.pendingConnectNeedsSecret || root.pendingConnectSecretOk;
+        var thenTest = root.pendingConnectThenTest;
+        var msg = !secretOk ? root.pendingConnectSecretMessage : root.pendingConnectSaveMessage;
+        root.pendingConnect = false;
+        if (!saveOk || !secretOk) {
+            if (!msg || msg.length === 0)
+                msg = H.t(root.strings, "wizardConnectFailed").replace("%1", "");
+            root.setProviderMessage(providerId, msg, true);
+            return;
+        }
+        root.setProviderMessage(providerId, H.t(root.strings, "testingConnection"), false);
+        if (thenTest) root.testProvider(providerId);
     }
     function providerForTypeForId(providerId) {
         var arr = root.draft.providers || [];
@@ -262,12 +351,70 @@ Rectangle {
         var p = providerForType("hermes");
         if (!p) p = ensureProvider("hermes");
         if (!p.options) p.options = {};
-        p.options.baseUrl = (url || "").trim();
+        var u = String(url || "").trim();
+        var tok = String(token || "").trim();
+        if (u.length > 0 && !root.validHttpUrl(u)) {
+            root.setProviderMessage(p.id, H.t(root.strings, "errUrl"), true);
+            return;
+        }
+        if (tok.length > 0 && u.length === 0) {
+            root.setProviderMessage(p.id, H.t(root.strings, "errUrlRequired"), true);
+            return;
+        }
+        p.options.baseUrl = u;
         p.enabled = true;
-        root.saveSettings(root.draft);
-        if (token && token.length > 0)
-            root.setSecret(p.id, token);
-        root.testProvider(p.id);
+        root.beginConnect(p.id, tok, true);
+    }
+
+    Connections {
+        target: controller
+        function onSettingsSaveFinished(success, message) {
+            if (root.pendingConnect) {
+                root.pendingConnectSaveDone = true;
+                root.pendingConnectSaveOk = success;
+                root.pendingConnectSaveMessage = success ? ""
+                    : H.t(root.strings, "wizardConnectFailed").replace("%1", message);
+                root.reconcileConnect();
+                return;
+            }
+            if (root.finishPending) {
+                root.finishPending = false;
+                if (success) {
+                    root.saveError = "";
+                    root.finishedSetup();
+                } else {
+                    root.saveError = H.t(root.strings, "saveSettingsFailed").replace("%1", message);
+                }
+                return;
+            }
+            root.saveError = success ? ""
+                : H.t(root.strings, "saveSettingsFailed").replace("%1", message);
+        }
+        function onSecretOperationFinished(operation, providerId, success, message) {
+            if (operation === "setSecret") {
+                if (!root.pendingConnect || !root.pendingConnectNeedsSecret) return;
+                if (providerId !== root.pendingConnectProviderId) return;
+                if (root.pendingConnectSecretDone) return;
+                root.pendingConnectSecretDone = true;
+                root.pendingConnectSecretOk = success;
+                root.pendingConnectSecretMessage = success ? "" : message;
+                root.reconcileConnect();
+                return;
+            }
+            if (operation === "useExistingAuth") {
+                if (!root.providerForTypeForId(providerId)) return;
+                root.setProviderMessage(providerId,
+                    success ? H.t(root.strings, "existingAuthUsed") : message, !success);
+            }
+        }
+        function onProviderOperationFinished(operation, providerId, success, message) {
+            if (operation !== "refreshProvider") return;
+            if (!root.providerForTypeForId(providerId)) return;
+            var msg = success
+                    ? (message.indexOf("rate limited") >= 0 ? message : H.t(root.strings, "connectionTestStarted"))
+                    : message;
+            root.setProviderMessage(providerId, msg, !success);
+        }
     }
     function statusLine(type) {
         var s = snapForType(type);
@@ -770,6 +917,14 @@ Rectangle {
                                     text: H.t(root.strings, "unavailable") + " — " + H.t(root.strings, "authGeminiHint")
                                     color: root.theme.muted; font.pixelSize: 10
                                 }
+                                Label {
+                                    objectName: "wizardProviderMessage"
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    visible: root.messageFor(accountCard.provId).length > 0
+                                    text: root.messageFor(accountCard.provId)
+                                    color: root.messageIsError(accountCard.provId) ? root.theme.red : root.theme.muted
+                                    font.pixelSize: 10
+                                }
                             }
                         }
                     }
@@ -892,17 +1047,23 @@ Rectangle {
                     flat: true
                     onClicked: root.step = Math.max(0, root.step - 1)
                 }
+                Label {
+                    objectName: "wizardSaveError"
+                    Layout.fillWidth: true
+                    visible: root.saveError.length > 0
+                    text: root.saveError
+                    color: root.theme.red
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideRight
+                }
                 Item { Layout.fillWidth: true }
                 Button {
                     visible: root.step < 3
                     text: H.t(root.strings, "wizardSkip")
                     flat: true
                     font.pixelSize: 10
-                    onClicked: {
-                        root.draft.onboardingComplete = true;
-                        root.saveSettings(root.draft);
-                        root.finishedSetup();
-                    }
+                    onClicked: root.skipSetup()
                 }
                 PrimaryButton {
                     theme: root.theme
@@ -925,10 +1086,7 @@ Rectangle {
                     theme: root.theme
                     visible: root.step === 3
                     text: H.t(root.strings, "wizardFinish")
-                    onClicked: {
-                        root.applySelectionAndSave();
-                        root.finishedSetup();
-                    }
+                    onClicked: root.applySelectionAndSave()
                 }
             }
         }

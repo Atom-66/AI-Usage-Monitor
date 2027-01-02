@@ -241,6 +241,65 @@ private slots:
         err.clear();
         QVERIFY(!badRate.validate(&err));
         QVERIFY(err.contains("exchangeRates"));
+
+        // Per-provider notification thresholds and manual subscription fields are validated too.
+        AppSettings badNotif;
+        ProviderConfig np;
+        np.id = "p3";
+        np.notifications.insert("warnPercent", 95);
+        np.notifications.insert("criticalPercent", 80);
+        badNotif.providers.append(np);
+        err.clear();
+        QVERIFY(!badNotif.validate(&err));
+        QVERIFY(err.contains("notifications"));
+
+        AppSettings badNotifRange;
+        ProviderConfig nr;
+        nr.id = "p4";
+        nr.notifications.insert("budgetPercent", 150);
+        badNotifRange.providers.append(nr);
+        err.clear();
+        QVERIFY(!badNotifRange.validate(&err));
+        QVERIFY(err.contains("budgetPercent"));
+
+        AppSettings badManual;
+        ProviderConfig mp;
+        mp.id = "p5";
+        mp.manualSubscription.insert("price", -3.0);
+        mp.manualSubscription.insert("renewsAt", "2026-12-01T00:00:00Z");
+        mp.manualSubscription.insert("expiresAt", "2026-11-01T00:00:00Z");
+        badManual.providers.append(mp);
+        err.clear();
+        QVERIFY(!badManual.validate(&err));
+        QVERIFY(err.contains("price"));
+        mp.manualSubscription.remove("price");
+        badManual.providers[0] = mp;
+        err.clear();
+        QVERIFY(!badManual.validate(&err));
+        QVERIFY(err.contains("expiresAt"));
+
+        AppSettings badDate;
+        ProviderConfig pd;
+        pd.id = "p6";
+        pd.manualSubscription.insert("renewsAt", "not-a-date");
+        badDate.providers.append(pd);
+        err.clear();
+        QVERIFY(!badDate.validate(&err));
+        QVERIFY(err.contains("renewsAt"));
+
+        AppSettings goodManual;
+        ProviderConfig gm;
+        gm.id = "p7";
+        gm.budgetCurrency = "usd";
+        gm.notifications.insert("warnPercent", 70);
+        gm.notifications.insert("criticalPercent", 90);
+        gm.notifications.insert("budgetPercent", 80);
+        gm.manualSubscription.insert("price", 12.5);
+        gm.manualSubscription.insert("currency", "EUR");
+        gm.manualSubscription.insert("renewsAt", "2026-12-01T00:00:00Z");
+        gm.manualSubscription.insert("expiresAt", "2027-01-01T00:00:00Z");
+        goodManual.providers.append(gm);
+        QVERIFY(goodManual.validate(&err));
     }
 
     void settingsStoreMissingFileReturnsDefaults()

@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.14 — 2027-01-02
+
+### Fixed
+- **Settings and Wizard report the real result of saves and secret storage.** `saveGeneral`/`doSave`/`doSaveAndTest` in `SettingsView` and `connectWithKey`/`connectHermes` in `WizardView` wait for `settingsSaveFinished`/`secretOperationFinished` signals and show the actual success or error in the local status message; a secret-storage failure (for example missing KWallet/Secret Service) is shown in red in place of the provider status and is never overwritten by "Testing connection…" or "Connection test started…", and the connection test is skipped. `WizardView` finish/skip also wait for the save result and display save errors in the footer. Local `setSecret` errors now carry the underlying storage reason instead of a generic "failed".
+- **Settings and Wizard validate input before saving.** Invalid thresholds (`0 < yellow < orange < red ≤ 100`), refresh intervals, retention days, budgets, low-balance thresholds, notification percentages and ordering, manual subscription price/currency/dates (including expiry before renewal), exchange-rate entries, provider name and required API keys/Hermes URL show localized error messages and are not sent to the backend; the backend `AppSettings::validate` now also rejects invalid per-provider notification percentages and manual subscription price/currency/date ranges.
+- **Diagnostics states and refresh.** Entering the Diagnostics tab or changing the snapshot refreshes diagnostics asynchronously; `BusyIndicator` and loading label render while waiting, data errors appear in red, and empty responses show an explicit "No diagnostics data available" state.
+- **Theme follows asynchronously loaded snapshot.** `AppController` emits `themeChanged` when a daemon/local snapshot arrives, so dark/light themes load correctly after a delayed daemon connection.
+
+### Added
+- QML harness regression tests in `tests/test_loginflow.cpp`: invalid threshold/amount/date/exchange-rate input is rejected with visible UI messages, valid values save through the controller, save errors replace the fake success, secret storage failure is shown and not overwritten while blocking the test, diagnostics loading spinner/data/error/empty states refresh on entry and snapshot change, Wizard rejects empty keys and shows secret/storage and Hermes URL errors, and `test_model` covers provider notification/manual subscription validation.
+
 ## 0.5.13 — 2027-01-02
 
 ### Fixed

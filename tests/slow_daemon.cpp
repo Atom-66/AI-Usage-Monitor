@@ -13,8 +13,10 @@ class SlowDaemon : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "io.github.atom66.AIUsageMonitor")
 public:
-    explicit SlowDaemon(int delayMs, bool errorMethods, QObject *parent = nullptr)
-        : QObject(parent), m_delayMs(delayMs), m_errorMethods(errorMethods)
+    explicit SlowDaemon(int delayMs, bool errorMethods, const QString &language = QStringLiteral("en"),
+                        const QString &theme = QStringLiteral("dark"), QObject *parent = nullptr)
+        : QObject(parent), m_delayMs(delayMs), m_errorMethods(errorMethods),
+          m_language(language), m_theme(theme)
     {
     }
 
@@ -22,7 +24,8 @@ public slots:
     QString snapshotJson() const
     {
         wait();
-        return QStringLiteral("{\"settings\":{\"language\":\"en\"},\"providers\":[],\"slowDaemon\":true}");
+        return QStringLiteral("{\"settings\":{\"language\":\"%1\",\"theme\":\"%2\"},\"providers\":[],\"slowDaemon\":true}")
+            .arg(m_language, m_theme);
     }
     QString appletJson() const
     {
@@ -127,6 +130,8 @@ private:
     }
     int m_delayMs = 0;
     bool m_errorMethods = false;
+    QString m_language = QStringLiteral("en");
+    QString m_theme = QStringLiteral("dark");
 };
 
 int main(int argc, char **argv)
@@ -134,11 +139,17 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     int delayMs = 300;
     bool errorMethods = false;
+    QString language = QStringLiteral("en");
+    QString theme = QStringLiteral("dark");
     for (int i = 1; i < argc; ++i) {
         if (QString::fromLocal8Bit(argv[i]) == QLatin1String("--error-methods"))
             errorMethods = true;
         else if (i + 1 < argc && QString::fromLocal8Bit(argv[i]) == QLatin1String("--delay-ms"))
             delayMs = QString::fromLocal8Bit(argv[++i]).toInt();
+        else if (i + 1 < argc && QString::fromLocal8Bit(argv[i]) == QLatin1String("--language"))
+            language = QString::fromLocal8Bit(argv[++i]);
+        else if (i + 1 < argc && QString::fromLocal8Bit(argv[i]) == QLatin1String("--theme"))
+            theme = QString::fromLocal8Bit(argv[++i]);
     }
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
@@ -149,7 +160,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "slow-daemon: cannot register service: %s\n", qPrintable(bus.lastError().message()));
         return 1;
     }
-    SlowDaemon service(delayMs, errorMethods);
+    SlowDaemon service(delayMs, errorMethods, language, theme);
     if (!bus.registerObject(QStringLiteral("/io/github/atom66/AIUsageMonitor"), &service,
                             QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals)) {
         std::fprintf(stderr, "slow-daemon: cannot register object\n");

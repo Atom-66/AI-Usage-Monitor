@@ -224,11 +224,15 @@ ApplicationWindow {
         function onSecretOperationFinished(operation, providerId, success, message) {
             if (operation === "setSecret") {
                 var msg = success ? window.t("keyStored") : message;
-                settingsView.secretStatus = msg;
+                if (!settingsView.pendingSaveAndTest) {
+                    settingsView.secretStatus = msg;
+                    settingsView.secretStatusIsError = !success;
+                }
                 statusMessage.text = msg;
             } else if (operation === "clearSecret") {
                 var msg = success ? window.t("keyCleared") : message;
                 settingsView.secretStatus = msg;
+                settingsView.secretStatusIsError = !success;
                 statusMessage.text = success ? "" : msg;
                 if (window.pendingDisconnectId === providerId) {
                     var id = window.pendingDisconnectId;
@@ -238,11 +242,13 @@ ApplicationWindow {
             } else if (operation === "useExistingAuth") {
                 var msg = success ? window.t("existingAuthUsed") : window.t("existingAuthFailed");
                 settingsView.secretStatus = msg;
-                statusMessage.text = msg;
+                settingsView.secretStatusIsError = !success;
+                statusMessage.text = success ? "" : msg;
                 if (success) controller.refreshSetupInfo();
             } else if (operation === "disconnectProvider") {
                 var msg = success ? window.t("keyCleared") : message;
                 settingsView.secretStatus = msg;
+                settingsView.secretStatusIsError = !success;
                 statusMessage.text = success ? "" : msg;
             }
         }
@@ -253,7 +259,8 @@ ApplicationWindow {
                         ? (message.indexOf("rate limited") >= 0 ? message : window.t("connectionTestStarted"))
                         : message;
                 settingsView.secretStatus = msg;
-                statusMessage.text = msg;
+                settingsView.secretStatusIsError = !success;
+                statusMessage.text = success ? "" : msg;
             } else {
                 statusMessage.text = success ? "" : message;
             }

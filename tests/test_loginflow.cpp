@@ -19,6 +19,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QJSValue>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -1042,6 +1046,368 @@ void TestLoginFlow::noDaemonCallsAreAsyncAndUseLocalBackend()
     QCOMPARE(secretSpy.count(), 0);
     QTRY_COMPARE_WITH_TIMEOUT(secretSpy.count(), 1, 2000);
     QVERIFY(secretSpy.takeFirst().at(2).toBool());
+}
+
+
+class FakeUiController : public QObject {
+    Q_OBJECT
+public:
+    int saveCalls = 0;
+    int secretCalls = 0;
+    int clearCalls = 0;
+    int testCalls = 0;
+    int diagCalls = 0;
+    int useExistingCalls = 0;
+    QString lastSettingsJson;
+    QString lastSecretId;
+    QString lastSecretValue;
+    QString lastTestId;
+
+    Q_INVOKABLE void diagnostics() { ++diagCalls; }
+    Q_INVOKABLE void clearSecret(const QString &) { ++clearCalls; }
+    Q_INVOKABLE void useExistingAuth(const QString &) { ++useExistingCalls; }
+    Q_INVOKABLE void disconnectProvider(const QString &) {}
+    Q_INVOKABLE void addProvider(const QString &) {}
+    Q_INVOKABLE void removeProvider(const QString &) {}
+    Q_INVOKABLE void installComponent(const QString &) {}
+    Q_INVOKABLE void startCliLogin(const QString &) {}
+    Q_INVOKABLE void startHermesLogin(const QString &, const QString &) {}
+    Q_INVOKABLE void startBrowserLogin(const QString &, const QString &) {}
+    Q_INVOKABLE void cancelBrowserLogin() {}
+    Q_INVOKABLE void saveSettings(const QString &json) { ++saveCalls; lastSettingsJson = json; }
+    Q_INVOKABLE void setSecret(const QString &id, const QString &secret)
+    {
+        ++secretCalls;
+        lastSecretId = id;
+        lastSecretValue = secret;
+    }
+    Q_INVOKABLE void refreshProvider(const QString &id) { ++testCalls; lastTestId = id; }
+
+public slots:
+    void handleSaveSettings(const QVariant &obj)
+    {
+        ++saveCalls;
+        QVariant plain = obj;
+        if (obj.canConvert<QJSValue>())
+            plain = obj.value<QJSValue>().toVariant();
+        lastSettingsJson = QString::fromUtf8(QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact));
+    }
+    void handleSetSecret(const QString &id, const QString &secret)
+    {
+        ++secretCalls;
+        lastSecretId = id;
+        lastSecretValue = secret;
+    }
+    void handleTestProvider(const QString &id) { ++testCalls; lastTestId = id; }
+    void handleClearSecret(const QString &) { ++clearCalls; }
+    void handleUseExistingAuth(const QString &) { ++useExistingCalls; }
+
+signals:
+    void diagnosticsReady(const QString &json, const QString &error);
+    void settingsSaveFinished(bool success, const QString &message);
+    void secretOperationFinished(const QString &operation, const QString &providerId,
+                                 bool success, const QString &message);
+    void providerOperationFinished(const QString &operation, const QString &providerId,
+                                   bool success, const QString &message);
+};
+
+static QVariantMap readJsonMap(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(f.readAll()).toVariant().toMap();
+}
+
+static QVariantMap testThemeMap()
+{
+    return {
+        {"bg", "#101419"}, {"card", "#1a2029"}, {"cardAlt", "#202733"},
+        {"border", "#2c3644"}, {"text", "#eef2f7"}, {"muted", "#93a0b1"},
+        {"accent", "#2f9e8f"}, {"green", "#27ae60"}, {"yellow", "#f1c40f"},
+        {"orange", "#e67e22"}, {"red", "#e74c3c"}, {"track", "#2b3543"}
+    };
+}
+
+static QObject *createViewFromQml(QQmlEngine &engine, FakeUiController &controller,
+                                  const QString &qmlFile, const QVariantMap &initial,
+                                  QString *error)
+{
+    engine.rootContext()->setContextProperty(QStringLiteral("controller"), &controller);
+    const QString path = QStringLiteral(AIUM_SOURCE_DIR "/src/app/qml/") + qmlFile;
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    if (component.status() != QQmlComponent::Ready) {
+        *error = component.errorString();
+        return nullptr;
+    }
+    QObject *obj = component.createWithInitialProperties(initial);
+    if (!obj)
+        *error = component.errorString();
+    return obj;
+}
+
+static QVariantMap settingsFixture()
+{
+    const QString json = QStringLiteral(
+        "{\"language\":\"en\",\"theme\":\"dark\",\"refreshSeconds\":300,"
+        "\"historyRetentionDays\":90,\"warnThreshold\":60,\"highThreshold\":80,"
+        "\"criticalThreshold\":95,\"notificationsEnabled\":true,"
+        "\"exchangeRates\":{},\"onboardingComplete\":true,\"providers\":[{"
+        "\"id\":\"p1\",\"type\":\"openai\",\"name\":\"Test Keys\",\"enabled\":true,"
+        "\"refreshSeconds\":0,\"monthlyBudget\":0,\"budgetCurrency\":\"USD\","
+        "\"lowBalanceThreshold\":0,\"notifications\":{},\"manualSubscription\":{},"
+        "\"options\":{}}]}");
+    return QJsonDocument::fromJson(json.toUtf8()).toVariant().toMap();
+}
+
+void TestLoginFlow::settingsValidationErrorSurfacesInQml()
+{
+    const QVariantMap strings = readJsonMap(QStringLiteral(AIUM_SOURCE_DIR "/i18n/en.json"));
+    QVERIFY(!strings.isEmpty());
+    FakeUiController controller;
+    QQmlEngine engine;
+    QVariantMap initial{
+        {"theme", testThemeMap()}, {"strings", strings},
+        {"settings", settingsFixture()},
+        {"providerTypes", QVariantMap{{"openai", QVariantMap{{"name", "OpenAI"}}}}},
+        {"providersData", QVariantList{}},
+        {"setupInfo", QVariantMap{}}
+    };
+    QString qmlError;
+    QScopedPointer<QObject> view(createViewFromQml(engine, controller, QStringLiteral("SettingsView.qml"),
+                                                  initial, &qmlError));
+    QVERIFY2(view, qPrintable(qmlError));
+    QVERIFY(QObject::connect(view.data(), SIGNAL(saveSettings(QVariant)),
+                             &controller, SLOT(handleSaveSettings(QVariant))));
+    QVERIFY(QObject::connect(view.data(), SIGNAL(setSecret(QString, QString)),
+                             &controller, SLOT(handleSetSecret(QString, QString))));
+    QVERIFY(QObject::connect(view.data(), SIGNAL(testProvider(QString)),
+                             &controller, SLOT(handleTestProvider(QString))));
+    QVERIFY(QObject::connect(view.data(), SIGNAL(clearSecret(QString)),
+                             &controller, SLOT(handleClearSecret(QString))));
+
+    auto *warn = view->findChild<QObject *>(QStringLiteral("warnField"));
+    auto *high = view->findChild<QObject *>(QStringLiteral("highField"));
+    auto *crit = view->findChild<QObject *>(QStringLiteral("critField"));
+    auto *budget = view->findChild<QObject *>(QStringLiteral("provBudgetField"));
+    auto *secret = view->findChild<QObject *>(QStringLiteral("secretField"));
+    auto *generalStatus = view->findChild<QObject *>(QStringLiteral("generalStatusLabel"));
+    auto *secretStatus = view->findChild<QObject *>(QStringLiteral("secretStatusLabel"));
+    QVERIFY(warn && high && crit && budget && secret && generalStatus && secretStatus);
+
+    // Invalid threshold order must be rejected in the UI and never sent to the controller.
+    warn->setProperty("text", "80");
+    high->setProperty("text", "60");
+    crit->setProperty("text", "95");
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "saveGeneral"));
+    QCOMPARE(controller.saveCalls, 0);
+    QVERIFY(generalStatus->property("text").toString().contains(QStringLiteral("Thresholds")));
+    QVERIFY(generalStatus->property("text").toString() != QStringLiteral("Settings saved."));
+    QVERIFY(view->property("generalStatusIsError").toBool());
+
+    // Valid values are saved and the real controller result is displayed.
+    warn->setProperty("text", "60");
+    high->setProperty("text", "80");
+    crit->setProperty("text", "95");
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "saveGeneral"));
+    QCOMPARE(controller.saveCalls, 1);
+    const QJsonObject saved = QJsonDocument::fromJson(controller.lastSettingsJson.toUtf8()).object();
+    QCOMPARE(saved.value("warnThreshold").toInt(), 60);
+    QCOMPARE(saved.value("highThreshold").toInt(), 80);
+    QCOMPARE(saved.value("criticalThreshold").toInt(), 95);
+    emit controller.settingsSaveFinished(true, QStringLiteral("OK"));
+    QCOMPARE(generalStatus->property("text").toString(), QStringLiteral("Settings saved."));
+    QVERIFY(!view->property("generalStatusIsError").toBool());
+
+    // Save errors are reported honestly instead of a fake success.
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "saveGeneral"));
+    emit controller.settingsSaveFinished(false, QStringLiteral("ERROR: disk full"));
+    QVERIFY(generalStatus->property("text").toString().contains(QStringLiteral("disk full")));
+    QVERIFY(generalStatus->property("text").toString() != QStringLiteral("Settings saved."));
+    QVERIFY(view->property("generalStatusIsError").toBool());
+
+    // Provider validation blocks invalid amounts; dates are validated as well.
+    budget->setProperty("text", "-5");
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "doSaveAndTest"));
+    QCOMPARE(controller.saveCalls, 2);
+    QCOMPARE(controller.secretCalls, 0);
+    QVERIFY(secretStatus->property("text").toString().contains(QStringLiteral("Monthly budget")));
+    QVERIFY(view->property("secretStatusIsError").toBool());
+    budget->setProperty("text", "10");
+    auto *renews = view->findChild<QObject *>(QStringLiteral("msRenewsField"));
+    QVERIFY(renews);
+    renews->setProperty("text", "2026-13-40");
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "doSaveAndTest"));
+    QCOMPARE(controller.saveCalls, 2);
+    QVERIFY(secretStatus->property("text").toString().contains(QStringLiteral("valid date")));
+    renews->setProperty("text", "");
+    auto *rates = view->findChild<QObject *>(QStringLiteral("ratesField"));
+    QVERIFY(rates);
+    rates->setProperty("text", "EUR=abc");
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "saveGeneral"));
+    QCOMPARE(controller.saveCalls, 2);
+    QVERIFY(generalStatus->property("text").toString().contains(QStringLiteral("Invalid exchange rate")));
+    rates->setProperty("text", "");
+
+    // A secret storage failure must stay visible and must not be replaced by testing/saved messages.
+    secret->setProperty("text", "sk-test");
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "doSaveAndTest"));
+    QCOMPARE(controller.saveCalls, 3);
+    QCOMPARE(controller.secretCalls, 1);
+    QCOMPARE(controller.lastSecretValue, QStringLiteral("sk-test"));
+    QCOMPARE(secret->property("text").toString(), QString());
+    emit controller.secretOperationFinished(QStringLiteral("setSecret"), QStringLiteral("p1"), false,
+                                            QStringLiteral("ERROR: wallet refused"));
+    emit controller.settingsSaveFinished(true, QStringLiteral("OK"));
+    QCOMPARE(controller.testCalls, 0);
+    QVERIFY(secretStatus->property("text").toString().contains(QStringLiteral("wallet refused")));
+    QVERIFY(secretStatus->property("text").toString() != QStringLiteral("Testing connection…"));
+    QVERIFY(view->property("secretStatusIsError").toBool());
+    QVERIFY(!view->property("testing").toBool());
+
+    // With a stored key the test starts only after both save and secret succeeded.
+    secret->setProperty("text", "sk-good");
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "doSaveAndTest"));
+    QCOMPARE(controller.secretCalls, 2);
+    emit controller.settingsSaveFinished(true, QStringLiteral("OK"));
+    QCOMPARE(controller.testCalls, 0);
+    emit controller.secretOperationFinished(QStringLiteral("setSecret"), QStringLiteral("p1"), true,
+                                            QStringLiteral("OK"));
+    QCOMPARE(controller.testCalls, 1);
+    QCOMPARE(controller.lastTestId, QStringLiteral("p1"));
+    QCOMPARE(secretStatus->property("text").toString(), QStringLiteral("Testing connection…"));
+
+    // Diagnostics: loading state / spinner, data, error and empty states, refresh on snapshot change.
+    auto *diagBusy = view->findChild<QObject *>(QStringLiteral("diagBusy"));
+    auto *diagError = view->findChild<QObject *>(QStringLiteral("diagErrorLabel"));
+    auto *diagEmpty = view->findChild<QObject *>(QStringLiteral("diagEmptyLabel"));
+    auto *diagLoadingLabel = view->findChild<QObject *>(QStringLiteral("diagLoadingLabel"));
+    QVERIFY(diagBusy && diagError && diagEmpty && diagLoadingLabel);
+    view->setProperty("section", 2);
+    QCOMPARE(controller.diagCalls, 1);
+    QVERIFY(view->property("diagLoading").toBool());
+    QVERIFY(diagBusy->property("visible").toBool());
+    QVERIFY(diagBusy->property("running").toBool());
+    QVERIFY(diagLoadingLabel->property("visible").toBool());
+    emit controller.diagnosticsReady(QStringLiteral("{\"version\":\"1.0\"}"), QString());
+    QVERIFY(!view->property("diagLoading").toBool());
+    QVERIFY(view->property("diagHasData").toBool());
+    QVERIFY(view->property("diagText").toString().contains(QStringLiteral("version")));
+    QVERIFY(!diagBusy->property("visible").toBool());
+    QVERIFY(!diagEmpty->property("visible").toBool());
+
+    // Re-entering diagnostics always refreshes; errors surface separately from data.
+    view->setProperty("section", 0);
+    view->setProperty("section", 2);
+    QCOMPARE(controller.diagCalls, 2);
+    QVERIFY(view->property("diagLoading").toBool());
+    emit controller.diagnosticsReady(QString(), QStringLiteral("daemon timeout"));
+    QVERIFY(!view->property("diagLoading").toBool());
+    QVERIFY(!view->property("diagHasData").toBool());
+    QVERIFY(diagError->property("text").toString().contains(QStringLiteral("daemon timeout")));
+    QVERIFY(diagError->property("visible").toBool());
+
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "runDiagnostics"));
+    QCOMPARE(controller.diagCalls, 3);
+    emit controller.diagnosticsReady(QStringLiteral("{}"), QString());
+    QVERIFY(!view->property("diagHasData").toBool());
+    QVERIFY(diagEmpty->property("visible").toBool());
+    QVERIFY(diagEmpty->property("text").toString().contains(QStringLiteral("No diagnostics data")));
+
+    // Snapshot changes refresh diagnostics while the diagnostics tab is open (non-blocking request).
+    view->setProperty("providersData", QVariantList{QVariantMap{{"id", "p2"}}});
+    QCOMPARE(controller.diagCalls, 4);
+}
+
+void TestLoginFlow::wizardSecretErrorIsShownAndBlocksTest()
+{
+    const QVariantMap strings = readJsonMap(QStringLiteral(AIUM_SOURCE_DIR "/i18n/en.json"));
+    QVERIFY(!strings.isEmpty());
+    FakeUiController controller;
+    QQmlEngine engine;
+    QVariantMap initial{
+        {"theme", testThemeMap()}, {"strings", strings},
+        {"settings", settingsFixture()},
+        {"providerTypes", QVariantMap{{"openai", QVariantMap{{"name", "OpenAI"}}}}},
+        {"providersData", QVariantList{}},
+        {"setupInfo", QVariantMap{}},
+        {"visible", true}
+    };
+    QString qmlError;
+    QScopedPointer<QObject> view(createViewFromQml(engine, controller, QStringLiteral("WizardView.qml"),
+                                                  initial, &qmlError));
+    QVERIFY2(view, qPrintable(qmlError));
+    QVERIFY(QObject::connect(view.data(), SIGNAL(saveSettings(QVariant)),
+                             &controller, SLOT(handleSaveSettings(QVariant))));
+    QVERIFY(QObject::connect(view.data(), SIGNAL(setSecret(QString, QString)),
+                             &controller, SLOT(handleSetSecret(QString, QString))));
+    QVERIFY(QObject::connect(view.data(), SIGNAL(testProvider(QString)),
+                             &controller, SLOT(handleTestProvider(QString))));
+
+    auto messageFor = [&](const QString &id) {
+        QVariant ret;
+        QMetaObject::invokeMethod(view.data(), "messageFor", Q_RETURN_ARG(QVariant, ret),
+                                  Q_ARG(QVariant, QVariant(id)));
+        return ret.toString();
+    };
+    auto messageIsError = [&](const QString &id) {
+        QVariant ret;
+        QMetaObject::invokeMethod(view.data(), "messageIsError", Q_RETURN_ARG(QVariant, ret),
+                                  Q_ARG(QVariant, QVariant(id)));
+        return ret.toBool();
+    };
+
+    // Empty key is rejected with a localized validation message and no controller calls.
+    QMetaObject::invokeMethod(view.data(), "connectWithKey",
+                              Q_ARG(QVariant, QVariant(QStringLiteral("p1"))),
+                              Q_ARG(QVariant, QVariant(QString())),
+                              Q_ARG(QVariant, QVariant(true)));
+    QCOMPARE(controller.saveCalls, 0);
+    QCOMPARE(controller.secretCalls, 0);
+    QCOMPARE(controller.testCalls, 0);
+    QVERIFY(messageFor(QStringLiteral("p1")).contains(QStringLiteral("Enter an API key")));
+    QVERIFY(messageIsError(QStringLiteral("p1")));
+
+    // Secret storage failure is shown in the wizard and prevents the connection test.
+    QMetaObject::invokeMethod(view.data(), "connectWithKey",
+                              Q_ARG(QVariant, QVariant(QStringLiteral("p1"))),
+                              Q_ARG(QVariant, QVariant(QStringLiteral("sk-wizard"))),
+                              Q_ARG(QVariant, QVariant(true)));
+    QCOMPARE(controller.saveCalls, 1);
+    QCOMPARE(controller.secretCalls, 1);
+    QCOMPARE(controller.lastSecretValue, QStringLiteral("sk-wizard"));
+    emit controller.secretOperationFinished(QStringLiteral("setSecret"), QStringLiteral("p1"), false,
+                                            QStringLiteral("ERROR: secret service unavailable"));
+    emit controller.settingsSaveFinished(true, QStringLiteral("OK"));
+    QCOMPARE(controller.testCalls, 0);
+    QVERIFY(messageFor(QStringLiteral("p1")).contains(QStringLiteral("secret service unavailable")));
+    QVERIFY(messageIsError(QStringLiteral("p1")));
+    QVERIFY(!view->property("pendingConnect").toBool());
+
+    // Successful save + secret starts the test and shows its result.
+    QMetaObject::invokeMethod(view.data(), "connectWithKey",
+                              Q_ARG(QVariant, QVariant(QStringLiteral("p1"))),
+                              Q_ARG(QVariant, QVariant(QStringLiteral("sk-wizard"))),
+                              Q_ARG(QVariant, QVariant(true)));
+    QCOMPARE(controller.saveCalls, 2);
+    QCOMPARE(controller.secretCalls, 2);
+    emit controller.settingsSaveFinished(true, QStringLiteral("OK"));
+    QCOMPARE(controller.testCalls, 0);
+    emit controller.secretOperationFinished(QStringLiteral("setSecret"), QStringLiteral("p1"), true,
+                                            QStringLiteral("OK"));
+    QCOMPARE(controller.testCalls, 1);
+    QVERIFY(!messageIsError(QStringLiteral("p1")));
+    emit controller.providerOperationFinished(QStringLiteral("refreshProvider"), QStringLiteral("p1"), false,
+                                              QStringLiteral("ERROR: refused"));
+    QVERIFY(messageFor(QStringLiteral("p1")).contains(QStringLiteral("refused")));
+    QVERIFY(messageIsError(QStringLiteral("p1")));
+
+    // Hermes validation: token without server URL is rejected in the wizard.
+    QMetaObject::invokeMethod(view.data(), "connectHermes",
+                              Q_ARG(QVariant, QVariant(QString())),
+                              Q_ARG(QVariant, QVariant(QStringLiteral("tok"))));
+    QVERIFY(messageFor(QStringLiteral("hermes")).contains(QStringLiteral("Server URL is required")));
+    QVERIFY(messageIsError(QStringLiteral("hermes")));
 }
 
 QTEST_MAIN(TestLoginFlow)

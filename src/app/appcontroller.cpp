@@ -108,6 +108,7 @@ void AppController::connectToBackend()
                     loadStrings(currentSettingsLanguage());
                     updateTray();
                     emit snapshotChanged();
+                    emit themeChanged();
                     refreshSetupInfo();
                     return;
                 }
@@ -1175,9 +1176,9 @@ void AppController::storeSecretAsync(const QString &providerId, const QString &s
         const bool ok = res == QLatin1String("stored") || res == QLatin1String("OK")
                         || res.startsWith(QLatin1String("stored"));
         const QString msg = ok ? QStringLiteral("OK")
-                               : (res.isEmpty()
-                                      ? (error.isEmpty() ? QStringLiteral("could not store key") : error)
-                                      : res);
+                               : (!error.isEmpty()
+                                      ? error
+                                      : (res.isEmpty() ? QStringLiteral("could not store key") : res));
         QTimer::singleShot(0, this, [callback, ok, msg]() { callback(ok, msg); });
         return;
     }
@@ -1212,6 +1213,7 @@ void AppController::reload()
                             loadStrings(lang);
                         updateTray();
                         emit snapshotChanged();
+                        emit themeChanged();
                     });
 }
 
@@ -1225,6 +1227,7 @@ void AppController::onSnapshotChanged()
         loadStrings(lang);
     updateTray();
     emit snapshotChanged();
+    emit themeChanged();
 }
 
 void AppController::onDaemonSnapshotSignal()

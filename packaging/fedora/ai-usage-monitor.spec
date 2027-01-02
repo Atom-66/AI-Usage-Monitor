@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.13
+Version:        0.5.14
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.14-1
+- Settings/Wizard UI: show real save and secret-storage results (errors no longer masked by testing/saved messages), validate thresholds/amounts/percentages/currencies/dates/URLs before saving, refresh diagnostics on entry and snapshot changes with loading/error/empty states, and keep the theme in sync after asynchronous daemon connection.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.13-1
 - UI stability: all daemon calls from the app run asynchronously over D-Bus (QDBusPendingCallWatcher) and report results/errors via signals, startup no longer waits synchronously for a slow daemon, history/diagnostics/export/settings show loading and error states in QML, and diagnostics no longer creates a writable Monitor fallback.
 

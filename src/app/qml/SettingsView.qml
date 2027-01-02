@@ -33,8 +33,21 @@ Rectangle {
     property bool initialAdvanced: false
     property string initialProvider: ""
     property string diagError: ""
+    property bool diagLoaded: false
+    property bool diagHasData: false
     property bool saveBusy: false
     property string pendingSaveTarget: ""
+    property bool generalStatusIsError: false
+    property bool secretStatusIsError: false
+    property bool pendingSaveAndTest: false
+    property bool pendingSaveResultReceived: false
+    property bool pendingSaveOk: false
+    property string pendingSaveMessage: ""
+    property bool pendingSecretNeeded: false
+    property bool pendingSecretResultReceived: false
+    property bool pendingSecretOk: true
+    property string pendingSecretMessage: ""
+    property string pendingConnectProviderId: ""
 
     signal saveSettings(var obj)
     signal addProvider(string type)
@@ -52,6 +65,7 @@ Rectangle {
 
     property var draft: ({ providers: [] })
     property string selectedId: ""
+    property string populatedProviderId: ""
     property var selectedSnapshot: ({})
     property string statusText: ""
     property string diagText: ""
@@ -179,7 +193,10 @@ Rectangle {
         msEnabledCheck.checked = ms.enabled !== undefined ? ms.enabled === true : (!!ms.name);
         hiddenLimitsLabel.text = (p.hiddenLimits && p.hiddenLimits.length > 0) ? p.hiddenLimits.join(", ") : H.t(root.strings, "none");
         secretField.text = "";
-        secretStatus = "";
+        if (root.populatedProviderId !== root.selectedId) {
+            root.populatedProviderId = root.selectedId;
+            root.setSecretStatus("", false);
+        }
     }
     function activateSettings(section, advanced, providerId) {
         if (providerId && String(providerId).length > 0) {
@@ -219,7 +236,7 @@ Rectangle {
     function selectedBusy() {
         // Browser sign-in is long-running and cancellable; it must not disable saving/testing
         // an API token for the same provider.
-        return root.testing || root.installing || root.hermesLoginBusy;
+        return root.testing || root.installing || root.hermesLoginBusy || root.saveBusy || root.pendingSaveAndTest;
     }
     function transientMessage() {
         var p = root.currentProvider();
@@ -261,11 +278,16 @@ Rectangle {
         var d = root.draft;
         d.language = langCombo.currentIndex === 1 ? "pl" : "en";
         d.theme = ["system", "light", "dark"][themeCombo.currentIndex] || "system";
-        d.refreshSeconds = parseInt(refreshField.text) || 300;
-        d.historyRetentionDays = parseInt(retentionField.text) || 90;
-        d.warnThreshold = parseInt(warnField.text) || 60;
-        d.highThreshold = parseInt(highField.text) || 80;
-        d.criticalThreshold = parseInt(critField.text) || 95;
+        var gRefresh = root.parseIntStrict(refreshField.text);
+        var gRetention = root.parseIntStrict(retentionField.text);
+        var gWarn = root.parseIntStrict(warnField.text);
+        var gHigh = root.parseIntStrict(highField.text);
+        var gCrit = root.parseIntStrict(critField.text);
+        d.refreshSeconds = isNaN(gRefresh) ? 300 : gRefresh;
+        d.historyRetentionDays = isNaN(gRetention) ? 90 : gRetention;
+        d.warnThreshold = isNaN(gWarn) ? 60 : gWarn;
+        d.highThreshold = isNaN(gHigh) ? 80 : gHigh;
+        d.criticalThreshold = isNaN(gCrit) ? 95 : gCrit;
         d.showRemaining = showRemainingCheck.checked;
         d.showPercentInPanel = showPanelPercentCheck.checked;
         d.autostart = autostartCheck.checked;
@@ -289,10 +311,13 @@ Rectangle {
         p.accountLabel = provAccountField.text;
         p.envVar = provEnvField.text;
         p.enabled = provEnabledCheck.checked;
-        p.refreshSeconds = parseInt(provRefreshField.text) || 0;
-        p.monthlyBudget = parseFloat(provBudgetField.text) || 0;
+        var pRefresh = root.parseIntStrict(provRefreshField.text);
+        p.refreshSeconds = isNaN(pRefresh) ? 0 : pRefresh;
+        var pBudget = root.parseNumberStrict(provBudgetField.text);
+        p.monthlyBudget = isNaN(pBudget) ? 0 : pBudget;
         p.budgetCurrency = (provBudgetCurrencyField.text || "USD").toUpperCase();
-        p.lowBalanceThreshold = parseFloat(provLowBalanceField.text) || 0;
+        var pLow = root.parseNumberStrict(provLowBalanceField.text);
+        p.lowBalanceThreshold = isNaN(pLow) ? 0 : pLow;
         if (!p.options) p.options = {};
         if (p.type === "hermes")
             p.options.baseUrl = provBaseUrlField.text.trim();
@@ -303,9 +328,12 @@ Rectangle {
         p.notifications.renewals = notifRenewalsCheck.checked;
         p.notifications.lowBalance = notifLowBalanceCheck.checked;
         p.notifications.auth = notifAuthCheck.checked;
-        p.notifications.warnPercent = parseFloat(notifWarnField.text) || 80;
-        p.notifications.criticalPercent = parseFloat(notifCritField.text) || 95;
-        p.notifications.budgetPercent = parseFloat(notifBudgetField.text) || 80;
+        var nWarn = root.parseNumberStrict(notifWarnField.text);
+        var nCrit = root.parseNumberStrict(notifCritField.text);
+        var nBudget = root.parseNumberStrict(notifBudgetField.text);
+        p.notifications.warnPercent = isNaN(nWarn) ? 80 : nWarn;
+        p.notifications.criticalPercent = isNaN(nCrit) ? 95 : nCrit;
+        p.notifications.budgetPercent = isNaN(nBudget) ? 80 : nBudget;
         if (!p.manualSubscription) p.manualSubscription = {};
         p.manualSubscription.name = msNameField.text;
         p.manualSubscription.currency = (msCurrencyField.text || "USD").toUpperCase();
@@ -319,52 +347,205 @@ Rectangle {
         else
             delete p.manualSubscription.price;
     }
+    function setSecretStatus(text, isError) {
+        root.secretStatus = text;
+        root.secretStatusIsError = isError === true;
+    }
+    function parseIntStrict(text) {
+        var s = String(text).trim();
+        if (!/^-?[0-9]+$/.test(s)) return NaN;
+        return parseInt(s, 10);
+    }
+    function parseNumberStrict(text) {
+        var s = String(text).trim();
+        if (s.length === 0 || !/^-?[0-9]+(\.[0-9]+)?$/.test(s)) return NaN;
+        var n = Number(s);
+        return isFinite(n) ? n : NaN;
+    }
+    function isCurrencyCode(text) {
+        return /^[A-Za-z]{3}$/.test(String(text).trim());
+    }
+    function isValidDateText(text) {
+        var s = String(text).trim();
+        if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s)) return false;
+        var y = parseInt(s.substring(0, 4), 10);
+        var m = parseInt(s.substring(5, 7), 10);
+        var d = parseInt(s.substring(8, 10), 10);
+        if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+        var dt = new Date(Date.UTC(y, m - 1, d));
+        return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+    }
+    function validateGeneral() {
+        var refresh = root.parseIntStrict(refreshField.text);
+        if (isNaN(refresh) || refresh < 30 || refresh > 86400)
+            return H.t(root.strings, "errRefreshRange");
+        var retention = root.parseIntStrict(retentionField.text);
+        if (isNaN(retention) || retention < 1 || retention > 3650)
+            return H.t(root.strings, "errRetentionRange");
+        var warn = root.parseIntStrict(warnField.text);
+        var high = root.parseIntStrict(highField.text);
+        var crit = root.parseIntStrict(critField.text);
+        if (isNaN(warn) || isNaN(high) || isNaN(crit)
+                || !(warn > 0 && warn < high && high < crit && crit <= 100))
+            return H.t(root.strings, "errThresholdOrder");
+        var text = String(ratesField.text || "").trim();
+        if (text.length > 0) {
+            var parts = text.split(",");
+            for (var i = 0; i < parts.length; ++i) {
+                var part = parts[i].trim();
+                if (part.length === 0) continue;
+                var kv = part.split("=");
+                var rate = kv.length === 2 ? root.parseNumberStrict(kv[1]) : NaN;
+                if (kv.length !== 2 || !root.isCurrencyCode(kv[0]) || isNaN(rate) || rate <= 0)
+                    return H.t(root.strings, "errExchangeRates").replace("%1", part);
+            }
+        }
+        return "";
+    }
+    function validateProvider() {
+        var p = root.currentProvider();
+        if (!p) return "";
+        if (String(provNameField.text || "").trim().length === 0)
+            return H.t(root.strings, "errNameRequired");
+        var provRefresh = root.parseIntStrict(provRefreshField.text);
+        if (isNaN(provRefresh) || (provRefresh !== 0 && (provRefresh < 30 || provRefresh > 86400)))
+            return H.t(root.strings, "errProviderRefresh");
+        var budget = root.parseNumberStrict(provBudgetField.text);
+        if (isNaN(budget) || budget < 0)
+            return H.t(root.strings, "errBudget");
+        var low = root.parseNumberStrict(provLowBalanceField.text);
+        if (isNaN(low) || low < 0)
+            return H.t(root.strings, "errLowBalance");
+        if (!root.isCurrencyCode(provBudgetCurrencyField.text))
+            return H.t(root.strings, "errCurrency");
+        var nw = root.parseNumberStrict(notifWarnField.text);
+        var nc = root.parseNumberStrict(notifCritField.text);
+        var nb = root.parseNumberStrict(notifBudgetField.text);
+        if (isNaN(nw) || isNaN(nc) || isNaN(nb)
+                || nw < 0 || nw > 100 || nc < 0 || nc > 100 || nb < 0 || nb > 100)
+            return H.t(root.strings, "errNotifPercent");
+        if (!(nw < nc))
+            return H.t(root.strings, "errNotifOrder");
+        if (p.type === "hermes") {
+            var url = String(provBaseUrlField.text || "").trim();
+            if (url.length > 0 && !/^https?:\/\/[^\s]+$/i.test(url))
+                return H.t(root.strings, "errUrl");
+        }
+        var priceText = String(msPriceField.text || "").trim();
+        if (priceText.length > 0) {
+            var price = root.parseNumberStrict(priceText);
+            if (isNaN(price) || price < 0)
+                return H.t(root.strings, "errManualPrice");
+        }
+        if (!root.isCurrencyCode(msCurrencyField.text))
+            return H.t(root.strings, "errCurrency");
+        var renew = String(msRenewsField.text || "").trim();
+        var expires = String(msExpiresField.text || "").trim();
+        if (renew.length > 0 && !root.isValidDateText(renew))
+            return H.t(root.strings, "errDate");
+        if (expires.length > 0 && !root.isValidDateText(expires))
+            return H.t(root.strings, "errDate");
+        if (renew.length > 0 && expires.length > 0 && expires < renew)
+            return H.t(root.strings, "errDateOrder");
+        return "";
+    }
     function doSave() {
-        syncGeneral();
-        syncProvider();
+        var err = root.validateGeneral();
+        if (err.length === 0) err = root.validateProvider();
+        if (err.length > 0) {
+            root.setSecretStatus(err, true);
+            return;
+        }
+        root.syncGeneral();
+        root.syncProvider();
         root.saveBusy = true;
         root.pendingSaveTarget = "provider";
-        root.secretStatus = H.t(root.strings, "savingSettings");
+        root.setSecretStatus(H.t(root.strings, "savingSettings"), false);
         root.saveSettings(root.draft);
     }
     function saveGeneral() {
-        syncGeneral();
+        var err = root.validateGeneral();
+        if (err.length > 0) {
+            root.generalStatus = err;
+            root.generalStatusIsError = true;
+            return;
+        }
+        root.syncGeneral();
         root.saveBusy = true;
         root.pendingSaveTarget = "general";
         root.generalStatus = H.t(root.strings, "savingSettings");
+        root.generalStatusIsError = false;
         root.saveSettings(root.draft);
     }
     function doSaveAndTest() {
+        if (root.selectedId === "") return;
+        if (root.pendingSaveAndTest) return;
         if (root.loginBusy && root.loginProviderId === root.selectedId)
             root.cancelLoginRequested();
-        syncGeneral();
-        syncProvider();
-        root.saveSettings(root.draft);
-        var key = secretField.text.trim();
-        if (key.length > 0) {
-            root.setSecret(root.selectedId, key);
-            secretField.text = "";
+        var err = root.validateGeneral();
+        if (err.length === 0) err = root.validateProvider();
+        if (err.length > 0) {
+            root.setSecretStatus(err, true);
+            return;
         }
+        root.syncGeneral();
+        root.syncProvider();
+        var key = String(secretField.text || "").trim();
+        root.pendingSaveAndTest = true;
+        root.pendingSaveTarget = "saveAndTest";
+        root.pendingSaveResultReceived = false;
+        root.pendingSaveOk = false;
+        root.pendingSaveMessage = "";
+        root.pendingSecretNeeded = key.length > 0;
+        root.pendingSecretResultReceived = !root.pendingSecretNeeded;
+        root.pendingSecretOk = true;
+        root.pendingSecretMessage = "";
+        root.pendingConnectProviderId = root.selectedId;
+        root.saveBusy = true;
+        root.setSecretStatus(H.t(root.strings, "savingSettings"), false);
         root.statusText = "";
-        root.secretStatus = H.t(root.strings, "testingConnection");
+        root.saveSettings(root.draft);
+        if (key.length > 0) {
+            secretField.text = "";
+            root.setSecret(root.selectedId, key);
+        }
+    }
+    function reconcileSaveAndTest() {
+        if (!root.pendingSaveAndTest) return;
+        if (!root.pendingSaveResultReceived) return;
+        if (root.pendingSecretNeeded && !root.pendingSecretResultReceived) return;
+        var saveOk = root.pendingSaveOk;
+        var secretOk = !root.pendingSecretNeeded || root.pendingSecretOk;
+        var providerId = root.pendingConnectProviderId;
+        var msg = !secretOk ? root.pendingSecretMessage : root.pendingSaveMessage;
+        root.pendingSaveAndTest = false;
+        root.pendingSaveTarget = "";
+        root.saveBusy = false;
+        if (!saveOk || !secretOk) {
+            root.testing = false;
+            if (msg.length === 0) msg = H.t(root.strings, "saveSettingsFailed").replace("%1", "");
+            root.setSecretStatus(msg, true);
+            return;
+        }
+        root.setSecretStatus(H.t(root.strings, "testingConnection"), false);
         root.testing = true;
         testGuard.restart();
-        root.testProvider(root.selectedId);
+        root.testProvider(providerId);
     }
     function triggerTest() {
         if (root.selectedId === "") return;
-        root.secretStatus = H.t(root.strings, "testingConnection");
+        root.setSecretStatus(H.t(root.strings, "testingConnection"), false);
         root.testing = true;
         testGuard.restart();
         root.testProvider(root.selectedId);
     }
     function clearSelectedKey() {
         // The Main view reports success or the storage error through secretStatus.
-        root.secretStatus = H.t(root.strings, "testingConnection");
+        root.setSecretStatus(H.t(root.strings, "testingConnection"), false);
         root.clearSecret(root.selectedId);
     }
     function disconnectSelected() {
-        root.secretStatus = H.t(root.strings, "testingConnection");
+        root.setSecretStatus(H.t(root.strings, "testingConnection"), false);
         root.disconnectProvider(root.selectedId);
     }
     function removeSelected() {
@@ -403,21 +584,51 @@ Rectangle {
         target: controller
         function onDiagnosticsReady(json, error) {
             root.diagLoading = false;
+            root.diagLoaded = true;
             if (error && error.length > 0) {
                 root.diagError = H.t(root.strings, "diagnosticsLoadFailed") + error;
+                root.diagHasData = false;
                 return;
             }
             root.diagError = "";
-            root.diagText = String(json || "{}");
+            var text = String(json || "").trim();
+            root.diagText = text.length > 0 ? text : "{}";
+            var parsed = null;
+            try { parsed = JSON.parse(root.diagText); } catch (e) { parsed = null; }
+            root.diagHasData = parsed !== null && typeof parsed === "object"
+                    && Object.keys(parsed).length > 0;
         }
         function onSettingsSaveFinished(success, message) {
+            if (root.pendingSaveTarget === "saveAndTest" && root.pendingSaveAndTest) {
+                root.pendingSaveResultReceived = true;
+                root.pendingSaveOk = success;
+                root.pendingSaveMessage = message;
+                root.reconcileSaveAndTest();
+                return;
+            }
             root.saveBusy = false;
-            var text = success ? H.t(root.strings, "settingsSaved") : message;
-            if (root.pendingSaveTarget === "general")
+            var text = success ? H.t(root.strings, "settingsSaved")
+                               : H.t(root.strings, "saveSettingsFailed").replace("%1", message);
+            var isError = !success;
+            if (root.pendingSaveTarget === "general") {
                 root.generalStatus = text;
-            else if (root.pendingSaveTarget === "provider")
-                root.secretStatus = text;
+                root.generalStatusIsError = isError;
+            } else if (root.pendingSaveTarget === "provider") {
+                root.setSecretStatus(text, isError);
+            }
             root.pendingSaveTarget = "";
+        }
+        function onSecretOperationFinished(operation, providerId, success, message) {
+            if (operation !== "setSecret") return;
+            if (!root.pendingSaveAndTest || !root.pendingSecretNeeded) return;
+            if (providerId !== root.pendingConnectProviderId) return;
+            if (root.pendingSecretResultReceived) return;
+            root.pendingSecretResultReceived = true;
+            root.pendingSecretOk = success;
+            root.pendingSecretMessage = success ? ""
+                : (message && message.length > 0 ? message
+                                                 : H.t(root.strings, "wizardConnectFailed").replace("%1", ""));
+            root.reconcileSaveAndTest();
         }
     }
     function providerIssues() {
@@ -471,9 +682,11 @@ Rectangle {
     onProvidersDataChanged: {
         root.selectedSnapshot = root.snapshotFor(root.selectedId);
         root.testing = false;
+        if (root.section === 2 && !root.diagLoading)
+            root.runDiagnostics();
     }
     onSectionChanged: {
-        if (root.section === 2 && root.diagText.length === 0)
+        if (root.section === 2)
             root.runDiagnostics();
         else if (root.section === 1)
             root.populateGeneral();
@@ -871,11 +1084,13 @@ Rectangle {
                                     }
                                     Label {
                                         id: statusLabel
+                                        objectName: "secretStatusLabel"
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
                                         text: root.editorMessage()
-                                        color: root.transientMessage().length === 0 && root.selectedProblematic()
-                                               ? root.theme.orange : root.theme.muted
+                                        color: root.secretStatusIsError ? root.theme.red
+                                               : (root.transientMessage().length === 0 && root.selectedProblematic()
+                                                  ? root.theme.orange : root.theme.muted)
                                         font.pixelSize: 10
                                     }
                                 }
@@ -885,6 +1100,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     spacing: 6
                                     AccentButton {
+                                        objectName: "saveAndTestButton"
                                         text: H.t(root.strings, "saveAndTest")
                                         enabled: !root.selectedBusy()
                                         onClicked: root.doSaveAndTest()
@@ -899,7 +1115,7 @@ Rectangle {
                                         enabled: !root.selectedBusy()
                                                  && !(root.loginBusy && root.loginProviderId === root.selectedId)
                                         onClicked: {
-                                            root.secretStatus = "";
+                                            root.setSecretStatus("", false);
                                             root.browserLoginRequested(root.selectedId, root.currentProvider().type);
                                         }
                                     }
@@ -914,7 +1130,7 @@ Rectangle {
                                         text: H.t(root.strings, "useExistingAuth")
                                         enabled: !root.selectedBusy()
                                         onClicked: {
-                                            root.secretStatus = H.t(root.strings, "testingConnection");
+                                            root.setSecretStatus(H.t(root.strings, "testingConnection"), false);
                                             root.testing = true;
                                             testGuard.restart();
                                             root.useExistingAuth(root.selectedId);
@@ -977,6 +1193,7 @@ Rectangle {
                                     label: H.t(root.strings, "name")
                                     TextField {
                                         id: provNameField
+                                        objectName: "provNameField"
                                         Layout.fillWidth: true
                                         implicitHeight: 30
                                     }
@@ -1003,6 +1220,7 @@ Rectangle {
                                     label: H.t(root.strings, "apiKey")
                                     TextField {
                                         id: secretField
+                                        objectName: "secretField"
                                         Layout.fillWidth: true
                                         implicitHeight: 30
                                         echoMode: root.secretVisible ? TextInput.Normal : TextInput.Password
@@ -1093,12 +1311,12 @@ Rectangle {
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "monthlyBudget")
-                                        TextField { id: provBudgetField; Layout.fillWidth: true; implicitHeight: 30 }
+                                        TextField { id: provBudgetField; objectName: "provBudgetField"; Layout.fillWidth: true; implicitHeight: 30 }
                                         TextField { id: provBudgetCurrencyField; Layout.preferredWidth: 62; implicitHeight: 30; placeholderText: "USD" }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "lowBalanceThreshold")
-                                        TextField { id: provLowBalanceField; Layout.fillWidth: true; implicitHeight: 30 }
+                                        TextField { id: provLowBalanceField; objectName: "provLowBalanceField"; Layout.fillWidth: true; implicitHeight: 30 }
                                     }
 
                                     Label {
@@ -1120,15 +1338,15 @@ Rectangle {
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "notifyWarnPercent")
-                                        TextField { id: notifWarnField; Layout.fillWidth: true; implicitHeight: 30 }
+                                        TextField { id: notifWarnField; objectName: "notifWarnField"; Layout.fillWidth: true; implicitHeight: 30 }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "notifyCritPercent")
-                                        TextField { id: notifCritField; Layout.fillWidth: true; implicitHeight: 30 }
+                                        TextField { id: notifCritField; objectName: "notifCritField"; Layout.fillWidth: true; implicitHeight: 30 }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "notifyBudgetPercent")
-                                        TextField { id: notifBudgetField; Layout.fillWidth: true; implicitHeight: 30 }
+                                        TextField { id: notifBudgetField; objectName: "notifBudgetField"; Layout.fillWidth: true; implicitHeight: 30 }
                                     }
 
                                     Label {
@@ -1144,7 +1362,7 @@ Rectangle {
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "price")
-                                        TextField { id: msPriceField; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "10.00" }
+                                        TextField { id: msPriceField; objectName: "msPriceField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "10.00" }
                                         TextField { id: msCurrencyField; Layout.preferredWidth: 62; implicitHeight: 30; placeholderText: "USD" }
                                     }
                                     FormRow {
@@ -1153,11 +1371,11 @@ Rectangle {
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "renewalDate")
-                                        TextField { id: msRenewsField; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "YYYY-MM-DD" }
+                                        TextField { id: msRenewsField; objectName: "msRenewsField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "YYYY-MM-DD" }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "expiryDate")
-                                        TextField { id: msExpiresField; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "YYYY-MM-DD" }
+                                        TextField { id: msExpiresField; objectName: "msExpiresField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "YYYY-MM-DD" }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "status")
@@ -1376,15 +1594,15 @@ Rectangle {
                                     CheckBox { id: notificationsCheck; text: H.t(root.strings, "enableNotifications"); font.pixelSize: 11 }
                                     FormRow {
                                         label: H.t(root.strings, "warnThreshold")
-                                        TextField { id: warnField; Layout.fillWidth: true; implicitHeight: 30; validator: IntValidator { bottom: 1; top: 95 } }
+                                        TextField { id: warnField; objectName: "warnField"; Layout.fillWidth: true; implicitHeight: 30; validator: IntValidator { bottom: 1; top: 95 } }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "highThreshold")
-                                        TextField { id: highField; Layout.fillWidth: true; implicitHeight: 30; validator: IntValidator { bottom: 1; top: 99 } }
+                                        TextField { id: highField; objectName: "highField"; Layout.fillWidth: true; implicitHeight: 30; validator: IntValidator { bottom: 1; top: 99 } }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "criticalThreshold")
-                                        TextField { id: critField; Layout.fillWidth: true; implicitHeight: 30; validator: IntValidator { bottom: 1; top: 100 } }
+                                        TextField { id: critField; objectName: "critField"; Layout.fillWidth: true; implicitHeight: 30; validator: IntValidator { bottom: 1; top: 100 } }
                                     }
                                 }
                             }
@@ -1426,7 +1644,7 @@ Rectangle {
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "exchangeRates")
-                                        TextField { id: ratesField; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "EUR=1.08, GBP=1.27" }
+                                        TextField { id: ratesField; objectName: "ratesField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "EUR=1.08, GBP=1.27" }
                                     }
                                 }
                             }
@@ -1445,6 +1663,7 @@ Rectangle {
                         anchors.rightMargin: 12
                         spacing: 8
                         AccentButton {
+                            objectName: "saveGeneralButton"
                             text: H.t(root.strings, "saveSettings")
                             enabled: !root.saveBusy
                             onClicked: root.saveGeneral()
@@ -1457,10 +1676,13 @@ Rectangle {
                             padding: 0
                         }
                         Label {
+                            objectName: "generalStatusLabel"
                             Layout.fillWidth: true
                             text: root.generalStatus
-                            color: root.generalStatus.indexOf("ERROR") === 0 ? root.theme.red : root.theme.green
-                            font.pixelSize: 11
+                            color: root.generalStatusIsError ? root.theme.red : root.theme.green
+                            font.pixelSize: 10
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 3
                             elide: Text.ElideRight
                         }
                     }
@@ -1512,6 +1734,7 @@ Rectangle {
                                         flat: true
                                         implicitHeight: 26
                                         font.pixelSize: 10
+                                        enabled: !root.diagLoading
                                         onClicked: root.runDiagnostics()
                                     }
                                 }
@@ -1594,6 +1817,7 @@ Rectangle {
                                         Layout.fillWidth: true
                                     }
                                     BusyIndicator {
+                                        objectName: "diagBusy"
                                         visible: root.diagLoading
                                         running: root.diagLoading
                                         Layout.preferredWidth: 18
@@ -1610,11 +1834,31 @@ Rectangle {
                                     }
                                 }
                                 Label {
+                                    objectName: "diagErrorLabel"
                                     Layout.fillWidth: true
                                     visible: root.diagError.length > 0
                                     wrapMode: Text.WordWrap
                                     text: root.diagError
                                     color: root.theme.red
+                                    font.pixelSize: 10
+                                }
+                                Label {
+                                    objectName: "diagLoadingLabel"
+                                    Layout.fillWidth: true
+                                    visible: root.diagLoading && root.diagText.length === 0
+                                    wrapMode: Text.WordWrap
+                                    text: H.t(root.strings, "loadingDiagnostics")
+                                    color: root.theme.muted
+                                    font.pixelSize: 10
+                                }
+                                Label {
+                                    objectName: "diagEmptyLabel"
+                                    Layout.fillWidth: true
+                                    visible: root.diagLoaded && !root.diagLoading
+                                             && root.diagError.length === 0 && !root.diagHasData
+                                    wrapMode: Text.WordWrap
+                                    text: H.t(root.strings, "noDiagnosticsData")
+                                    color: root.theme.muted
                                     font.pixelSize: 10
                                 }
                                 Rectangle {

@@ -457,6 +457,72 @@ bool AppSettings::validate(QString *error) const
             && (!std::isfinite(p.refreshSeconds) || p.refreshSeconds < 30 || p.refreshSeconds > 86400))
             return fail(QStringLiteral("provider %1 refreshSeconds must be 0 or between 30 and 86400 (got %2)")
                             .arg(id).arg(p.refreshSeconds));
+        const auto percent = [](const QJsonValue &v, double fallback, bool *ok) {
+            if (v.isUndefined() || v.isNull()) {
+                *ok = true;
+                return fallback;
+            }
+            if (!v.isDouble()) {
+                *ok = false;
+                return fallback;
+            }
+            const double d = v.toDouble();
+            if (!std::isfinite(d) || d < 0 || d > 100) {
+                *ok = false;
+                return fallback;
+            }
+            *ok = true;
+            return d;
+        };
+        bool notifOk = true;
+        const QJsonObject n = p.notifications;
+        const double nw = percent(n.value("warnPercent"), 80.0, &notifOk);
+        if (!notifOk)
+            return fail(QStringLiteral("provider %1 notifications warnPercent must be between 0 and 100").arg(id));
+        const double nc = percent(n.value("criticalPercent"), 95.0, &notifOk);
+        if (!notifOk)
+            return fail(QStringLiteral("provider %1 notifications criticalPercent must be between 0 and 100").arg(id));
+        percent(n.value("budgetPercent"), 80.0, &notifOk);
+        if (!notifOk)
+            return fail(QStringLiteral("provider %1 notifications budgetPercent must be between 0 and 100").arg(id));
+        if (!(nw < nc))
+            return fail(QStringLiteral("provider %1 notifications require warnPercent < criticalPercent (got %2/%3)")
+                            .arg(id).arg(nw).arg(nc));
+        if (p.budgetCurrency.size() != 3)
+            return fail(QStringLiteral("provider %1 budgetCurrency must be a 3-letter code (got %2)")
+                            .arg(id).arg(p.budgetCurrency));
+        const QJsonObject ms = p.manualSubscription;
+        if (ms.contains("price") && !ms.value("price").isNull()) {
+            const QJsonValue pv = ms.value("price");
+            if (!pv.isDouble() || !std::isfinite(pv.toDouble()) || pv.toDouble() < 0)
+                return fail(QStringLiteral("provider %1 manualSubscription price must be a non-negative number").arg(id));
+        }
+        if (ms.contains("currency") && ms.value("currency").toString("USD").size() != 3)
+            return fail(QStringLiteral("provider %1 manualSubscription currency must be a 3-letter code").arg(id));
+        QString dateError;
+        QDateTime renews;
+        QDateTime expires;
+        for (const QString &key : {QStringLiteral("renewsAt"), QStringLiteral("expiresAt")}) {
+            if (!ms.contains(key))
+                continue;
+            const QString raw = ms.value(key).toString().trimmed();
+            if (raw.isEmpty())
+                continue;
+            const QDateTime dt = parseIso(raw);
+            if (!dt.isValid()) {
+                dateError = QStringLiteral("provider %1 manualSubscription %2 must be a valid date (got %3)")
+                                .arg(id, key, raw);
+                break;
+            }
+            if (key == QLatin1String("renewsAt"))
+                renews = dt;
+            else
+                expires = dt;
+        }
+        if (!dateError.isEmpty())
+            return fail(dateError);
+        if (renews.isValid() && expires.isValid() && expires < renews)
+            return fail(QStringLiteral("provider %1 manualSubscription expiresAt cannot be before renewsAt").arg(id));
     }
     return true;
 }

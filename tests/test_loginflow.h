@@ -12,4 +12,6 @@ private slots:
     void openCodeBrowserLoginRejectsForeignVerificationUri();
     void codexBrowserLoginPKCEStoresAppSessionAndRefreshes();
     void activationSignals();
+    void settingsValidationErrorSurfacesInQml();
+    void wizardSecretErrorIsShownAndBlocksTest();
 };
