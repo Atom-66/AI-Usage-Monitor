@@ -786,6 +786,7 @@ QJsonObject Monitor::appletPayload() const
     for (const char *key : {"showRemaining", "warnThreshold", "highThreshold", "criticalThreshold"})
         settings.insert(QLatin1String(key), fullSettings.value(QLatin1String(key)));
     o.insert("settings", settings);
+    o.insert("language", m_settings.language);
     o.insert("lastSync", lastSync.isValid() ? lastSync.toUTC().toString(Qt::ISODate) : QString());
     return o;
 }

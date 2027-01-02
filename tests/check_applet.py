@@ -76,6 +76,28 @@ if "lastSync.substring(" in main_qml or '" UTC"' in main_qml:
     errors.append("last sync time must be converted to local time, not sliced/displayed as UTC")
 if 'import "timeformat.js" as TimeFormat' not in main_qml or "TimeFormat.formatLocalTime(root.snapshot.lastSync)" not in main_qml:
     errors.append("last sync time must use TimeFormat.formatLocalTime")
+if 'import "appletutil.js" as AppletUtil' not in main_qml or 'import "limitnames.js" as LimitNames' not in main_qml:
+    errors.append("applet must use the shared appletutil.js helpers and generated limitnames.js map")
+if "function t(en, pl)" not in main_qml or "root.isPolish()" not in main_qml:
+    errors.append("applet t() must use the application language with Qt.locale fallback")
+if 'Qt.locale().name.toLowerCase().indexOf("pl")' in main_qml:
+    errors.append("applet must not decide its language directly from Qt.locale()")
+if 'root.appLanguage = String(obj.language || "").toLowerCase()' not in main_qml:
+    errors.append("applet must take its language from the applet payload")
+if "AppletUtil.panelPercent(" not in main_qml or "AppletUtil.panelLabel(" not in main_qml:
+    errors.append("panel/tooltip percentage must follow the used/remaining mode through AppletUtil.panelPercent/panelLabel")
+if "return l ? l.text : \"\"" not in main_qml or "root.colorFor(l.usedPercent)" not in main_qml:
+    errors.append("panel compact representation must show the mode-aware percent and color by used percent")
+if "return l.limitName + \": \" + l.label;" not in main_qml:
+    errors.append("panel tooltip must include the readable used/remaining label")
+if "substring(0, 10)" in main_qml or "String(s.renewsAt).substring(" in main_qml:
+    errors.append("subscription renewal date must be formatted locally, not sliced from UTC")
+if "TimeFormat.formatLocalDate(s.renewsAt)" not in main_qml:
+    errors.append("subscription renewal date must use TimeFormat.formatLocalDate")
+if not (pkg / "contents/ui/appletutil.js").exists() or not (pkg / "contents/ui/limitnames.js").exists():
+    errors.append("applet helper modules appletutil.js/limitnames.js must exist")
+if "function subscriptionLine(" not in main_qml:
+    errors.append("subscriptionLine helper must remain defined in main.qml")
 if 'property string snapshotCommand: "aium-ctl applet-json"' not in main_qml:
     errors.append("applet must poll the lightweight aium-ctl applet-json payload")
 if "aium-ctl snapshot --json" in main_qml:

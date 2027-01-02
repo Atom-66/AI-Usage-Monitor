@@ -158,6 +158,7 @@ private slots:
         QVERIFY(settings.contains("highThreshold"));
         QVERIFY(settings.contains("criticalThreshold"));
         QVERIFY(!settings.contains("providers"));
+        QCOMPARE(payload.value("language").toString(), QStringLiteral("en"));
         QCOMPARE(payload.value("providers").toArray().size(), 5);
         const QString compact = m.appletJsonString();
         QCOMPARE(compact, m.appletJsonString());
@@ -165,6 +166,15 @@ private slots:
         QVERIFY(compact.size() < m.snapshotJsonString().size());
         const QJsonObject parsed = QJsonDocument::fromJson(compact.toUtf8()).object();
         QCOMPARE(parsed.value("providers").toArray().size(), 5);
+
+        // The applet follows the application language setting, not Qt.locale().
+        QJsonObject settingsJson = m.settings().toJson();
+        settingsJson.insert("language", "pl");
+        QVERIFY2(m.updateSettings(settingsJson, &err), qPrintable(err));
+        const QJsonObject polish = m.appletPayload();
+        QCOMPARE(polish.value("language").toString(), QStringLiteral("pl"));
+        const QJsonObject parsedPolish = QJsonDocument::fromJson(m.appletJsonString().toUtf8()).object();
+        QCOMPARE(parsedPolish.value("language").toString(), QStringLiteral("pl"));
     }
 
     void policyAndNotifications()

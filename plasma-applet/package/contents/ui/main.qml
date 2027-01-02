@@ -7,6 +7,8 @@ import org.kde.plasma.components as PlasmaComponents3
 import org.kde.plasma.plasma5support as P5Support
 import org.kde.kirigami as Kirigami
 import "timeformat.js" as TimeFormat
+import "appletutil.js" as AppletUtil
+import "limitnames.js" as LimitNames
 
 PlasmoidItem {
     id: root
@@ -14,6 +16,7 @@ PlasmoidItem {
     property var snapshot: ({})
     property var providers: []
     property string selectedId: ""
+    property string appLanguage: ""
     property int countdownTick: 0
     property bool globalShowRemaining: false
     property string snapshotCommand: "aium-ctl applet-json"
@@ -32,32 +35,17 @@ PlasmoidItem {
     toolTipSubText: {
         var l = root.panelLimit();
         if (!l) return root.t("No configured services", "Brak skonfigurowanych usług");
-        return l.limitName + ": " + Math.round(l.percent) + "%";
+        return l.limitName + ": " + l.label;
     }
 
-    function t(en, pl) { return Qt.locale().name.toLowerCase().indexOf("pl") >= 0 ? pl : en }
+    function language() {
+        return AppletUtil.effectiveLanguage(root.appLanguage, Qt.locale().name);
+    }
+    function isPolish() { return root.language() === "pl"; }
+    function t(en, pl) { return root.isPolish() ? pl : en }
 
     function limitName(name) {
-        if (Qt.locale().name.toLowerCase().indexOf("pl") < 0) return name;
-        var map = {
-            "5-hour limit": "Limit 5-godzinny",
-            "Weekly limit": "Limit tygodniowy",
-            "Monthly allowance": "Miesięczny limit",
-            "Daily limit": "Limit dzienny",
-            "Monthly limit": "Limit miesięczny",
-            "API key spending limit": "Limit wydatków klucza API",
-            "Monthly budget": "Miesięczny budżet",
-            "AI credits this month": "Kredyty AI w tym miesiącu",
-            "Premium requests this month": "Żądania premium w tym miesiącu",
-            "Opus weekly limit": "Limit tygodniowy Opus",
-            "Sonnet weekly limit": "Limit tygodniowy Sonnet",
-            "Extra usage this month": "Dodatkowe użycie w tym miesiącu",
-            "Gemini Models — Weekly limit": "Modele Gemini — limit tygodniowy",
-            "Gemini Models — 5-hour limit": "Modele Gemini — limit 5-godzinny",
-            "Claude and GPT models — Weekly limit": "Modele Claude i GPT — limit tygodniowy",
-            "Claude and GPT models — 5-hour limit": "Modele Claude i GPT — limit 5-godzinny"
-        };
-        return map[name] || name;
+        return LimitNames.translate(name, root.language());
     }
 
     function configuredProviders() {
@@ -183,6 +171,7 @@ PlasmoidItem {
             var settings = obj.settings || {};
             var key = JSON.stringify(obj.providers)
                     + "|" + String(obj.lastSync || "")
+                    + "|" + String(obj.language || "")
                     + "|" + String(settings.showRemaining)
                     + "|" + String(settings.warnThreshold)
                     + "|" + String(settings.highThreshold)
@@ -191,6 +180,7 @@ PlasmoidItem {
                 root.lastPayloadKey = key;
                 root.snapshot = obj;
                 root.providers = obj.providers;
+                root.appLanguage = String(obj.language || "").toLowerCase();
                 root.globalShowRemaining = settings.showRemaining === true;
                 var list = root.configuredProviders();
                 if (root.selectedId !== "" && !list.some(function (p) { return p.id === root.selectedId; }))
@@ -220,25 +210,18 @@ PlasmoidItem {
     }
 
     function usedPercent(limit) {
-        if (!limit || limit.hasPercent !== true) return null;
-        var p = Number(limit.percent);
-        if (!isFinite(p)) return null;
-        return Math.max(0, Math.min(100, p));
+        return AppletUtil.usedPercent(limit);
     }
 
     // limit.remaining is a raw amount (or percentage points for percent limits);
     // remaining percent is always derived from the used percent so non-100 maxima
     // and currency limits render correctly.
     function remainingPercent(limit) {
-        var used = root.usedPercent(limit);
-        return used === null ? 0 : Math.max(0, Math.min(100, 100 - used));
+        return AppletUtil.remainingPercent(limit);
     }
 
     function displayPercent(limit) {
-        var used = root.usedPercent(limit);
-        if (used === null) return 0;
-        if (root.showRemainingEffective()) return root.remainingPercent(limit);
-        return used;
+        return AppletUtil.displayPercent(limit, root.showRemainingEffective());
     }
 
     function displayPercentLabel(limit) {
@@ -324,7 +307,7 @@ PlasmoidItem {
             bits.push(root.formatMoney(s.price, s.currency)
                 + (s.billingPeriod === "yearly" ? root.t("/yr", "/rok") : root.t("/mo", "/mies.")));
         }
-        if (s.renewsAt) bits.push(root.t("renews ", "odnowienie ") + String(s.renewsAt).substring(0, 10));
+        if (s.renewsAt) bits.push(root.t("renews ", "odnowienie ") + TimeFormat.formatLocalDate(s.renewsAt));
         return bits.join(" · ");
     }
 
@@ -339,7 +322,17 @@ PlasmoidItem {
             for (var j = 0; j < ls.length; ++j) {
                 if (ls[j].hidden || !ls[j].hasPercent) continue;
                 if (lid && ls[j].id !== lid) continue;
-                return { provider: p.name, limitName: root.limitName(ls[j].name), percent: ls[j].percent };
+                var showRemaining = root.showRemainingEffective();
+                var info = AppletUtil.panelPercent(ls[j], showRemaining);
+                if (!info) continue;
+                return {
+                    provider: p.name,
+                    limitName: root.limitName(ls[j].name),
+                    percent: info.percent,
+                    text: info.text,
+                    label: AppletUtil.panelLabel(ls[j], showRemaining, root.language()),
+                    usedPercent: ls[j].percent
+                };
             }
         }
         return null;
@@ -354,7 +347,7 @@ PlasmoidItem {
         var d = Math.floor(s / 86400);
         var h = Math.floor((s % 86400) / 3600);
         var m = Math.floor((s % 3600) / 60);
-        var pl = Qt.locale().name.toLowerCase().indexOf("pl") >= 0;
+        var pl = root.isPolish();
         if (d > 0) return d + (pl ? "d " : "d ") + h + (pl ? " godz." : "h");
         if (h > 0) return h + (pl ? " godz. " : "h ") + m + (pl ? " min" : "m");
         if (m > 0) return m + (pl ? " min" : "m");
@@ -438,11 +431,11 @@ PlasmoidItem {
                 visible: Plasmoid.configuration.showPercentInPanel && root.panelLimit() !== null
                 text: {
                     var l = root.panelLimit();
-                    return l ? Math.round(l.percent) + "%" : "";
+                    return l ? l.text : "";
                 }
                 color: {
                     var l = root.panelLimit();
-                    return l ? root.colorFor(l.percent) : Kirigami.Theme.textColor;
+                    return l ? root.colorFor(l.usedPercent) : Kirigami.Theme.textColor;
                 }
                 font.bold: true
             }

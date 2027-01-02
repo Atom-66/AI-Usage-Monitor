@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.18 — 2027-01-02
+
+### Fixed
+- **Plasma applet panel and tooltip respect the "remaining" mode.** `panelLimit()` now derives the displayed percent from the same used/remaining setting as the popup: the compact panel shows the mode-aware percent (used or remaining), the tooltip includes a readable suffix (`28% remaining` / `28% pozostało`), and the color still follows the used percent thresholds so severity never flips. Shared helper `plasma-applet/package/contents/ui/appletutil.js` (`panelPercent`, `panelLabel`, `displayPercent`, `effectiveLanguage`) keeps panel, tooltip and popup consistent.
+- **Applet language follows the application setting.** `Monitor::appletPayload()` includes a `language` field from `AppSettings`; the applet reads it from the payload and uses `effectiveLanguage()` with `Qt.locale()` only as a fallback, so a PL app gives a PL applet even on an EN desktop (and vice versa).
+- **Limit name translations come from i18n.** Limit names moved into `i18n/{en,pl}.json` (`limit*` keys); `helpers.js` resolves them via `limitNameKeys`, and the applet map `limitnames.js` is generated from the same i18n source by `scripts/gen_applet_limitnames.py` (verified by `check_i18n.py`). No duplicated translation maps.
+- **Subscription renewal date uses the local calendar date.** `subscriptionLine()` formats `renewsAt` through `TimeFormat.formatLocalDate()` instead of slicing the UTC string, so midnight-crossing timestamps display the correct local day.
+
+### Added
+- Tests: `test_monitor::appletPayloadIsMinimalAndDeterministic` asserts the payload language (en default, pl after settings update) and stays minimal/deterministic; `test_localtime::appletPanelPercentFollowsRemainingModeAndLanguage` and `test_localtime::appletRenewalDateUsesLocalCalendarDate` (TZ Europe/Warsaw) exercise panel percent/label/language fallback and local date formatting; `check_applet.py` covers panelPercent/label wiring, payload language usage and local renewal dates; `check_i18n.py` validates the generated limit-name map.
+
 ## 0.5.17 — 2027-01-02
 
 ### Fixed

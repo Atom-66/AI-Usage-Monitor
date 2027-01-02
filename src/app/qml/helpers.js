@@ -184,27 +184,32 @@ function badgeLabel(confidence, source, strings) {
     return t(strings, "badge_unavailable");
 }
 
+// Limit names are translated in i18n/{en,pl}.json; the applet map is generated
+// from the same keys by scripts/gen_applet_limitnames.py.
+var limitNameKeys = {
+    "5-hour limit": "limit5HourLimit",
+    "Weekly limit": "limitWeeklyLimit",
+    "Monthly allowance": "limitMonthlyAllowance",
+    "Daily limit": "limitDailyLimit",
+    "Monthly limit": "limitMonthlyLimit",
+    "API key spending limit": "limitApiKeySpendingLimit",
+    "Monthly budget": "limitMonthlyBudget",
+    "AI credits this month": "limitAiCreditsThisMonth",
+    "Premium requests this month": "limitPremiumRequestsThisMonth",
+    "Opus weekly limit": "limitOpusWeeklyLimit",
+    "Sonnet weekly limit": "limitSonnetWeeklyLimit",
+    "Extra usage this month": "limitExtraUsageThisMonth",
+    "Gemini Models — Weekly limit": "limitGeminiModelsWeekly",
+    "Gemini Models — 5-hour limit": "limitGeminiModels5Hour",
+    "Claude and GPT models — Weekly limit": "limitClaudeGptWeekly",
+    "Claude and GPT models — 5-hour limit": "limitClaudeGpt5Hour"
+};
+
 function limitName(name, strings) {
-    if (!strings || strings._lang !== "pl") return name;
-    var map = {
-        "5-hour limit": "Limit 5-godzinny",
-        "Weekly limit": "Limit tygodniowy",
-        "Monthly allowance": "Miesięczny limit",
-        "Daily limit": "Limit dzienny",
-        "Monthly limit": "Limit miesięczny",
-        "API key spending limit": "Limit wydatków klucza API",
-        "Monthly budget": "Miesięczny budżet",
-        "AI credits this month": "Kredyty AI w tym miesiącu",
-        "Premium requests this month": "Żądania premium w tym miesiącu",
-        "Opus weekly limit": "Limit tygodniowy Opus",
-        "Sonnet weekly limit": "Limit tygodniowy Sonnet",
-        "Extra usage this month": "Dodatkowe użycie w tym miesiącu",
-        "Gemini Models — Weekly limit": "Modele Gemini — limit tygodniowy",
-        "Gemini Models — 5-hour limit": "Modele Gemini — limit 5-godzinny",
-        "Claude and GPT models — Weekly limit": "Modele Claude i GPT — limit tygodniowy",
-        "Claude and GPT models — 5-hour limit": "Modele Claude i GPT — limit 5-godzinny"
-    };
-    return map[name] || name;
+    var key = limitNameKeys[name];
+    if (!key || !strings) return name;
+    var value = strings[key];
+    return (typeof value === "string" && value.length > 0) ? value : name;
 }
 
 function isConfigured(provider) {

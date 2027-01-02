@@ -134,6 +134,101 @@ private slots:
         QVERIFY(!empty.property(QStringLiteral("value")).property(QStringLiteral("enabled")).toBool());
         QCOMPARE(empty.property(QStringLiteral("value")).property(QStringLiteral("renewsAt")).toString(), QString());
     }
+
+    void appletPanelPercentFollowsRemainingModeAndLanguage()
+    {
+        auto loadJs = [](QJSEngine &engine, const QString &path) {
+            QFile f(path);
+            QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(path));
+            QString src = QString::fromUtf8(f.readAll());
+            if (src.startsWith(QStringLiteral(".pragma library")))
+                src = src.mid(src.indexOf(QLatin1Char('\n')) + 1);
+            const QJSValue evaluated = engine.evaluate(src, path);
+            QVERIFY2(!evaluated.isError(), qPrintable(evaluated.toString()));
+        };
+        QJSEngine engine;
+        loadJs(engine, QStringLiteral(AIUM_SOURCE_DIR "/plasma-applet/package/contents/ui/appletutil.js"));
+        loadJs(engine, QStringLiteral(AIUM_SOURCE_DIR "/plasma-applet/package/contents/ui/limitnames.js"));
+        const QJSValue global = engine.globalObject();
+        auto limit = [&](double percent) {
+            QVariantMap m;
+            m.insert(QStringLiteral("hasPercent"), true);
+            m.insert(QStringLiteral("percent"), percent);
+            return engine.toScriptValue(m);
+        };
+        auto panelPercent = [&](const QJSValue &l, bool showRemaining) {
+            return global.property(QStringLiteral("panelPercent"))
+                .call(QJSValueList{l, QJSValue(showRemaining)});
+        };
+        auto panelLabel = [&](const QJSValue &l, bool showRemaining, const QString &lang) {
+            return global.property(QStringLiteral("panelLabel"))
+                .call(QJSValueList{l, QJSValue(showRemaining), QJSValue(lang)}).toString();
+        };
+        auto effectiveLanguage = [&](const QString &appLang, const QString &locale) {
+            return global.property(QStringLiteral("effectiveLanguage"))
+                .call(QJSValueList{QJSValue(appLang), QJSValue(locale)}).toString();
+        };
+        auto limitTranslate = [&](const QString &name, const QString &lang) {
+            return global.property(QStringLiteral("translate"))
+                .call(QJSValueList{QJSValue(name), QJSValue(lang)}).toString();
+        };
+
+        // Used mode: 72% used. Remaining mode: 28% remaining, matching the popup.
+        QVERIFY(!panelPercent(limit(72.4), false).isNull());
+        QCOMPARE(panelPercent(limit(72.4), false).property(QStringLiteral("percent")).toNumber(), 72.4);
+        QCOMPARE(panelPercent(limit(72.4), false).property(QStringLiteral("text")).toString(), QStringLiteral("72%"));
+        QCOMPARE(panelPercent(limit(72.4), true).property(QStringLiteral("percent")).toNumber(), 27.6);
+        QCOMPARE(panelPercent(limit(72.4), true).property(QStringLiteral("text")).toString(), QStringLiteral("28%"));
+        QCOMPARE(panelPercent(limit(72.4), true).property(QStringLiteral("mode")).toString(), QStringLiteral("remaining"));
+        // Non-percent limits never render a percent in the panel.
+        QVariantMap amount;
+        amount.insert(QStringLiteral("hasPercent"), false);
+        QVERIFY(panelPercent(engine.toScriptValue(amount), true).isNull());
+
+        // Labels carry a readable used/remaining suffix in the applet language.
+        QCOMPARE(panelLabel(limit(72.4), false, QStringLiteral("en")), QStringLiteral("72% used"));
+        QCOMPARE(panelLabel(limit(72.4), true, QStringLiteral("en")), QStringLiteral("28% remaining"));
+        QCOMPARE(panelLabel(limit(72.4), false, QStringLiteral("pl")), QStringLiteral("72% wykorzystano"));
+        QCOMPARE(panelLabel(limit(72.4), true, QStringLiteral("pl")), QStringLiteral("28% pozostało"));
+        QCOMPARE(panelLabel(limit(0), true, QStringLiteral("pl")), QStringLiteral("100% pozostało"));
+        QCOMPARE(panelLabel(limit(100), true, QStringLiteral("en")), QStringLiteral("0% remaining"));
+
+        // The app language from the payload wins over Qt.locale(); locale is fallback.
+        QCOMPARE(effectiveLanguage(QStringLiteral("pl"), QStringLiteral("en_US")), QStringLiteral("pl"));
+        QCOMPARE(effectiveLanguage(QStringLiteral("en"), QStringLiteral("pl_PL")), QStringLiteral("en"));
+        QCOMPARE(effectiveLanguage(QString(), QStringLiteral("pl_PL")), QStringLiteral("pl"));
+        QCOMPARE(effectiveLanguage(QString(), QStringLiteral("en_US")), QStringLiteral("en"));
+
+        // Limit name map generated from i18n matches the application strings.
+        QCOMPARE(limitTranslate(QStringLiteral("Weekly limit"), QStringLiteral("pl")), QStringLiteral("Limit tygodniowy"));
+        QCOMPARE(limitTranslate(QStringLiteral("Claude and GPT models — 5-hour limit"), QStringLiteral("pl")),
+                 QStringLiteral("Modele Claude i GPT — limit 5-godzinny"));
+        QCOMPARE(limitTranslate(QStringLiteral("Weekly limit"), QStringLiteral("en")), QStringLiteral("Weekly limit"));
+        QCOMPARE(limitTranslate(QStringLiteral("unknown limit"), QStringLiteral("pl")), QStringLiteral("unknown limit"));
+    }
+
+    void appletRenewalDateUsesLocalCalendarDate()
+    {
+        QFile f(QStringLiteral(AIUM_SOURCE_DIR "/plasma-applet/package/contents/ui/timeformat.js"));
+        QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(f.fileName()));
+        QJSEngine engine;
+        const QJSValue evaluated = engine.evaluate(QString::fromUtf8(f.readAll()));
+        QVERIFY2(!evaluated.isError(), qPrintable(evaluated.toString()));
+        auto formatLocalDate = [&engine](const QString &iso) {
+            return engine.globalObject().property(QStringLiteral("formatLocalDate"))
+                .call(QJSValueList{QJSValue(iso)}).toString();
+        };
+
+        // TZ=Europe/Warsaw: 23:30 UTC is already the next local day (00:30 CET).
+        QCOMPARE(formatLocalDate(QStringLiteral("2027-01-15T23:30:00Z")), QStringLiteral("2027-01-16"));
+        // Noon UTC calendar dates (stored by subscription editors) keep their day everywhere.
+        QCOMPARE(formatLocalDate(QStringLiteral("2027-01-15T12:00:00Z")), QStringLiteral("2027-01-15"));
+        QCOMPARE(formatLocalDate(QStringLiteral("2027-01-15")), QStringLiteral("2027-01-15"));
+        // Summer time (CEST, UTC+2) still uses the local calendar day.
+        QCOMPARE(formatLocalDate(QStringLiteral("2027-07-15T22:30:00Z")), QStringLiteral("2027-07-16"));
+        QCOMPARE(formatLocalDate(QString()), QStringLiteral("—"));
+        QCOMPARE(formatLocalDate(QStringLiteral("not-a-date")), QStringLiteral("—"));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestLocalTime)
