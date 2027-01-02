@@ -2,6 +2,7 @@
 #include "core/codexauth.h"
 #include "providers/helpers.h"
 
+#include <QDBusConnection>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -113,6 +114,11 @@ private slots:
         qputenv("AIUM_DATA_DIR", (m_dir.path() + "/data").toUtf8());
         qputenv("AIUM_CACHE_DIR", (m_dir.path() + "/cache").toUtf8());
         qputenv("AIUM_ALLOW_MEMORY_SECRETS", "1");
+        // Keep tests independent of any host KWallet / secret-tool installation.
+        QTemporaryDir emptyBin;
+        qputenv("PATH", emptyBin.path().toUtf8());
+        qputenv("DBUS_SESSION_BUS_ADDRESS", ("unix:path=" + emptyBin.filePath("no-bus")).toUtf8());
+        QDBusConnection::disconnectFromBus("session");
     }
 
     void defaultsAndSnapshot()

@@ -205,6 +205,20 @@ struct EnvVar {
     }
 };
 
+// Hide any host KWallet / secret-tool installation so tests exercise the
+// in-memory fallback or an explicitly provided fake backend only.
+struct IsolatedSecrets {
+    EnvVar pathEnv{"PATH"};
+    EnvVar busEnv{"DBUS_SESSION_BUS_ADDRESS"};
+    QTemporaryDir emptyBin;
+    IsolatedSecrets()
+    {
+        qputenv("PATH", emptyBin.path().toUtf8());
+        qputenv("DBUS_SESSION_BUS_ADDRESS", ("unix:path=" + emptyBin.filePath("no-bus")).toUtf8());
+        QDBusConnection::disconnectFromBus("session");
+    }
+};
+
 class MockHttp : public QObject {
 public:
     struct Request {
@@ -483,6 +497,76 @@ struct PrivateBus {
 class TestProviders : public QObject {
     Q_OBJECT
 private slots:
+    void secretStoreRemoveKWalletBackends()
+    {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        PrivateBus bus;
+        QVERIFY2(bus.start(), qPrintable(QString::fromUtf8(bus.daemon.readAllStandardError())));
+        const QString emptyBin = files.filePath("emptybin");
+        QVERIFY(QDir().mkpath(emptyBin));
+        EnvVar pathEnv("PATH");
+        qputenv("PATH", emptyBin.toUtf8());
+
+        EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+        qputenv("DBUS_SESSION_BUS_ADDRESS", bus.address.toUtf8());
+        QDBusConnection::disconnectFromBus("session");
+        QVERIFY2(QDBusConnection::sessionBus().isConnected(), "private test bus not reachable");
+
+        MockKWallet wallet6;
+        QDBusConnection session = QDBusConnection::sessionBus();
+        QVERIFY(session.registerService("org.kde.kwalletd6"));
+        QVERIFY(session.registerObject("/modules/kwalletd6", &wallet6, QDBusConnection::ExportAllSlots));
+        SecretStore store;
+        QString err;
+
+        // KWallet 6: confirmed removal.
+        QVERIFY2(store.remove("k6-key", &err), qPrintable(err));
+        QVERIFY2(wallet6.calls.contains("removeEntry:ai-usage-monitor:aium:k6-key:ai-usage-monitor"),
+                 qPrintable(wallet6.calls.join("|")));
+        QVERIFY(!wallet6.present);
+
+        // Removing a missing entry is an idempotent success and does not call removeEntry.
+        QVERIFY2(store.remove("k6-key", &err), qPrintable(err));
+        QCOMPARE(wallet6.calls.count("removeEntry:ai-usage-monitor:aium:k6-key:ai-usage-monitor"), 1);
+
+        // removeEntry returning false while the entry remains is reported as an error.
+        wallet6.present = true;
+        wallet6.removeSucceeds = false;
+        err.clear();
+        QVERIFY(!store.remove("k6-key", &err));
+        QVERIFY2(err.contains("removeEntry"), qPrintable(err));
+
+        // KWallet refusing to open the wallet is reported as an error.
+        wallet6.openResult = -1;
+        wallet6.removeSucceeds = true;
+        err.clear();
+        QVERIFY(!store.remove("k6-key", &err));
+        QVERIFY2(err.contains("org.kde.kwalletd6"), qPrintable(err));
+
+        session.unregisterObject("/modules/kwalletd6");
+        session.unregisterService("org.kde.kwalletd6");
+
+        // KWallet 5 is handled the same way.
+        MockKWallet wallet5;
+        QVERIFY(session.registerService("org.kde.kwalletd5"));
+        QVERIFY(session.registerObject("/modules/kwalletd5", &wallet5, QDBusConnection::ExportAllSlots));
+        err.clear();
+        QVERIFY2(store.remove("k5-key", &err), qPrintable(err));
+        QVERIFY(wallet5.calls.contains("removeEntry:ai-usage-monitor:aium:k5-key:ai-usage-monitor"));
+        QVERIFY(!wallet5.present);
+
+        wallet5.present = true;
+        wallet5.removeSucceeds = false;
+        err.clear();
+        QVERIFY(!store.remove("k5-key", &err));
+        QVERIFY2(err.contains("org.kde.kwalletd5"), qPrintable(err));
+
+        session.unregisterObject("/modules/kwalletd5");
+        session.unregisterService("org.kde.kwalletd5");
+        QDBusConnection::disconnectFromBus("session");
+    }
+
     void openCodeGoUsage()
     {
         const QJsonDocument doc = jd(R"({"usage":{
@@ -1457,6 +1541,7 @@ private slots:
         QVERIFY(files.isValid());
         EnvVar dataDirEnv("AIUM_DATA_DIR");
         qputenv("AIUM_DATA_DIR", files.filePath("data").toUtf8());
+        IsolatedSecrets isolated;
 
         SecretStore secrets;
         const QString key = QStringLiteral("aium-test-oc-oauth-refresh");
@@ -1532,6 +1617,7 @@ private slots:
         QVERIFY(files.isValid());
         EnvVar dataDirEnv("AIUM_DATA_DIR");
         qputenv("AIUM_DATA_DIR", files.filePath("data").toUtf8());
+        IsolatedSecrets isolated;
 
         SecretStore secrets;
         const QString key = QStringLiteral("aium-test-oc-oauth-proactive");
@@ -1596,6 +1682,7 @@ private slots:
         QVERIFY(files.isValid());
         EnvVar dataDir("AIUM_DATA_DIR");
         qputenv("AIUM_DATA_DIR", files.filePath("data").toUtf8());
+        IsolatedSecrets isolated;
 
         SecretStore secrets;
         const QString key = QStringLiteral("aium-test-oc-oauth-concurrent");
@@ -1687,76 +1774,6 @@ private slots:
         // The advisory lock file is removed once the refresh completes.
         QVERIFY(!QFile::exists(files.filePath("data/opencode-auth.lock")));
         QVERIFY(secrets.remove(key));
-    }
-
-    void secretStoreRemoveKWalletBackends()
-    {
-        QTemporaryDir files;
-        QVERIFY(files.isValid());
-        PrivateBus bus;
-        QVERIFY2(bus.start(), qPrintable(QString::fromUtf8(bus.daemon.readAllStandardError())));
-        const QString emptyBin = files.filePath("emptybin");
-        QVERIFY(QDir().mkpath(emptyBin));
-        EnvVar pathEnv("PATH");
-        qputenv("PATH", emptyBin.toUtf8());
-
-        EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
-        qputenv("DBUS_SESSION_BUS_ADDRESS", bus.address.toUtf8());
-        QDBusConnection::disconnectFromBus("session");
-        QVERIFY2(QDBusConnection::sessionBus().isConnected(), "private test bus not reachable");
-
-        MockKWallet wallet6;
-        QDBusConnection session = QDBusConnection::sessionBus();
-        QVERIFY(session.registerService("org.kde.kwalletd6"));
-        QVERIFY(session.registerObject("/modules/kwalletd6", &wallet6, QDBusConnection::ExportAllSlots));
-        SecretStore store;
-        QString err;
-
-        // KWallet 6: confirmed removal.
-        QVERIFY2(store.remove("k6-key", &err), qPrintable(err));
-        QVERIFY2(wallet6.calls.contains("removeEntry:ai-usage-monitor:aium:k6-key:ai-usage-monitor"),
-                 qPrintable(wallet6.calls.join("|")));
-        QVERIFY(!wallet6.present);
-
-        // Removing a missing entry is an idempotent success and does not call removeEntry.
-        QVERIFY2(store.remove("k6-key", &err), qPrintable(err));
-        QCOMPARE(wallet6.calls.count("removeEntry:ai-usage-monitor:aium:k6-key:ai-usage-monitor"), 1);
-
-        // removeEntry returning false while the entry remains is reported as an error.
-        wallet6.present = true;
-        wallet6.removeSucceeds = false;
-        err.clear();
-        QVERIFY(!store.remove("k6-key", &err));
-        QVERIFY2(err.contains("removeEntry"), qPrintable(err));
-
-        // KWallet refusing to open the wallet is reported as an error.
-        wallet6.openResult = -1;
-        wallet6.removeSucceeds = true;
-        err.clear();
-        QVERIFY(!store.remove("k6-key", &err));
-        QVERIFY2(err.contains("org.kde.kwalletd6"), qPrintable(err));
-
-        session.unregisterObject("/modules/kwalletd6");
-        session.unregisterService("org.kde.kwalletd6");
-
-        // KWallet 5 is handled the same way.
-        MockKWallet wallet5;
-        QVERIFY(session.registerService("org.kde.kwalletd5"));
-        QVERIFY(session.registerObject("/modules/kwalletd5", &wallet5, QDBusConnection::ExportAllSlots));
-        err.clear();
-        QVERIFY2(store.remove("k5-key", &err), qPrintable(err));
-        QVERIFY(wallet5.calls.contains("removeEntry:ai-usage-monitor:aium:k5-key:ai-usage-monitor"));
-        QVERIFY(!wallet5.present);
-
-        wallet5.present = true;
-        wallet5.removeSucceeds = false;
-        err.clear();
-        QVERIFY(!store.remove("k5-key", &err));
-        QVERIFY2(err.contains("org.kde.kwalletd5"), qPrintable(err));
-
-        session.unregisterObject("/modules/kwalletd5");
-        session.unregisterService("org.kde.kwalletd5");
-        QDBusConnection::disconnectFromBus("session");
     }
 
     void secretStoreRemoveSecretToolReportsResult()
