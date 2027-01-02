@@ -12,6 +12,7 @@ Rectangle {
     property var provider: ({})
     property var settings: ({})
     property bool showRemaining: false
+    property int countdownTick: 0
     property bool loginBusy: false
     property string loginProviderId: ""
     property string loginMessage: ""
@@ -286,11 +287,12 @@ Rectangle {
                                 color: root.theme.text; font.pixelSize: 12
                             }
                             Label {
+                                objectName: "subscriptionRenewsLabel"
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                                 visible: !!(root.provider.subscription && root.provider.subscription.renewsAt)
                                 text: H.t(root.strings, "renews") + ": " + H.formatDate(root.provider.subscription ? root.provider.subscription.renewsAt : "")
-                                      + " (" + H.t(root.strings, "in") + " " + H.countdown(root.provider.subscription ? root.provider.subscription.renewsAt : "", root.strings) + ")"
+                                      + " (" + H.t(root.strings, "in") + " " + H.countdown(root.provider.subscription ? root.provider.subscription.renewsAt : "", root.strings, root.countdownTick) + ")"
                                 color: root.theme.muted; font.pixelSize: 11
                             }
                             Label {
@@ -403,7 +405,7 @@ Rectangle {
                                                           + (modelData.hasMax ? " / " + H.formatAmount(modelData, modelData.max) : ""));
                                         }
                                         if (modelData.resetsAt)
-                                            bits.push(H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt, root.strings)
+                                            bits.push(H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt, root.strings, root.countdownTick)
                                                       + " (" + H.formatDateTime(modelData.resetsAt) + ")");
                                         return bits.join(" • ");
                                     }
@@ -447,7 +449,7 @@ Rectangle {
                                     Layout.fillWidth: true; wrapMode: Text.WordWrap
                                     visible: !!modelData.resetsAt
                                     font.pixelSize: 10; color: root.theme.muted
-                                    text: H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt, root.strings)
+                                    text: H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt, root.strings, root.countdownTick)
                                           + " (" + H.formatDateTime(modelData.resetsAt) + ")"
                                 }
                                 Label {

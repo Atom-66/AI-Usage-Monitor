@@ -92,8 +92,20 @@ ApplicationWindow {
     property string loginProviderId: ""
     property bool settingsSaving: false
     property string pendingDisconnectId: ""
+    property bool statusIsError: false
+    property bool statusIsProgress: false
+    property bool snapshotError: false
+    property int countdownTick: 0
+    property int countdownIntervalMs: 30000
+    property bool stringsError: false
 
     function t(key) { return H.t(window.tr, key) }
+    function setStatus(text, isError, isProgress) {
+        var msg = text || "";
+        statusMessage.text = msg;
+        window.statusIsError = !!isError && msg.length > 0;
+        window.statusIsProgress = !!isProgress && msg.length > 0;
+    }
     function startBrowserLogin(providerId, providerType) {
         if (window.loginBusy && window.loginProviderId === providerId) return;
         window.loginProviderId = providerId;
@@ -110,7 +122,7 @@ ApplicationWindow {
         window.loginBusy = false;
         window.loginProviderId = "";
         window.loginMessage = "";
-        statusMessage.text = "";
+        window.setStatus("", false);
     }
     function bringToFront() {
         if (!window.visible) window.show();
@@ -119,10 +131,32 @@ ApplicationWindow {
         window.requestActivate();
     }
     function reloadSnapshot() {
-        var parsed = JSON.parse(controller.snapshotJson || "{}");
+        var parsed = null;
+        try {
+            parsed = JSON.parse(controller.snapshotJson || "{}");
+        } catch (e) {
+            parsed = null;
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            // Keep the previous snapshot so a corrupt cache cannot blank the whole view.
+            window.snapshotError = true;
+            window.setStatus(window.t("snapshotInvalid"), true);
+            return;
+        }
+        if (window.snapshotError) {
+            window.snapshotError = false;
+            if (statusMessage.text === window.t("snapshotInvalid"))
+                window.setStatus("", false);
+        }
         window.snap = parsed;
         window.settings = parsed.settings || {};
-        window.providerTypes = JSON.parse(controller.providerTypesJson || "{}");
+        try {
+            var types = JSON.parse(controller.providerTypesJson || "{}");
+            if (types && typeof types === "object" && !Array.isArray(types))
+                window.providerTypes = types;
+        } catch (e2) {
+            // Keep the previous provider types on a malformed payload.
+        }
         window.showRemaining = window.settings.showRemaining === true;
         if (!window.startupHandled) {
             window.startupHandled = true;
@@ -144,7 +178,19 @@ ApplicationWindow {
         }
     }
     function reloadStrings() {
-        window.tr = JSON.parse(controller.stringsJson || "{}");
+        var parsed = null;
+        try {
+            parsed = JSON.parse(controller.stringsJson || "{}");
+        } catch (e) {
+            parsed = null;
+        }
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.keys(parsed).length > 0) {
+            window.tr = parsed;
+            window.stringsError = false;
+        } else {
+            // Keep the previous translation table; never throw into the event loop.
+            window.stringsError = true;
+        }
     }
     function reloadSetupInfo() {
         try {
@@ -160,7 +206,7 @@ ApplicationWindow {
         var s = JSON.parse(JSON.stringify(window.settings || {}));
         mutator(s);
         window.settingsSaving = true;
-        statusMessage.text = window.t("savingSettings");
+        window.setStatus(window.t("savingSettings"), false, true);
         controller.saveSettings(JSON.stringify(s));
     }
     Timer {
@@ -219,7 +265,7 @@ ApplicationWindow {
         function onSetupInfoChanged() { window.reloadSetupInfo(); }
         function onSettingsSaveFinished(success, message) {
             window.settingsSaving = false;
-            statusMessage.text = success ? "" : message;
+            window.setStatus(success ? window.t("settingsSaved") : message, !success);
         }
         function onSecretOperationFinished(operation, providerId, success, message) {
             if (operation === "setSecret") {
@@ -228,12 +274,12 @@ ApplicationWindow {
                     settingsView.secretStatus = msg;
                     settingsView.secretStatusIsError = !success;
                 }
-                statusMessage.text = msg;
+                window.setStatus(msg, !success);
             } else if (operation === "clearSecret") {
                 var msg = success ? window.t("keyCleared") : message;
                 settingsView.secretStatus = msg;
                 settingsView.secretStatusIsError = !success;
-                statusMessage.text = success ? "" : msg;
+                window.setStatus(msg, !success);
                 if (window.pendingDisconnectId === providerId) {
                     var id = window.pendingDisconnectId;
                     window.pendingDisconnectId = "";
@@ -243,13 +289,13 @@ ApplicationWindow {
                 var msg = success ? window.t("existingAuthUsed") : window.t("existingAuthFailed");
                 settingsView.secretStatus = msg;
                 settingsView.secretStatusIsError = !success;
-                statusMessage.text = success ? "" : msg;
+                window.setStatus(msg, !success);
                 if (success) controller.refreshSetupInfo();
             } else if (operation === "disconnectProvider") {
                 var msg = success ? window.t("keyCleared") : message;
                 settingsView.secretStatus = msg;
                 settingsView.secretStatusIsError = !success;
-                statusMessage.text = success ? "" : msg;
+                window.setStatus(msg, !success);
             }
         }
         function onProviderOperationFinished(operation, providerId, success, message) {
@@ -260,13 +306,13 @@ ApplicationWindow {
                         : message;
                 settingsView.secretStatus = msg;
                 settingsView.secretStatusIsError = !success;
-                statusMessage.text = success ? "" : msg;
+                window.setStatus(msg, !success, false);
             } else {
-                statusMessage.text = success ? "" : message;
+                window.setStatus(message, !success);
             }
         }
         function onDaemonError(operation, message) {
-            statusMessage.text = message;
+            window.setStatus(message, true);
         }
         function onComponentInstallFinished(success, message) {
             window.installingComponent = false;
@@ -276,7 +322,7 @@ ApplicationWindow {
         function onHermesLoginFinished(success, message) {
             window.hermesLoginBusy = false;
             window.hermesLoginMessage = success ? H.t(window.tr, "hermesLoginSuccess") : (H.t(window.tr, "hermesLoginFailed") + (message ? ": " + message : ""));
-            statusMessage.text = window.hermesLoginMessage;
+            window.setStatus(window.hermesLoginMessage, !success);
         }
         function onLoginFinished(success, providerId, message) {
             window.loginBusy = false;
@@ -307,21 +353,20 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        reloadSnapshot();
         reloadStrings();
+        reloadSnapshot();
         reloadSetupInfo();
     }
 
     Timer {
-        interval: 30000
+        interval: window.countdownIntervalMs
         running: true
         repeat: true
         onTriggered: {
             // Repaint countdown labels without contacting any API.
-            countdownTick += 1;
+            window.countdownTick += 1;
         }
     }
-    property int countdownTick: 0
 
     header: Rectangle {
         color: theme.card
@@ -425,8 +470,11 @@ ApplicationWindow {
             Item { Layout.fillWidth: true }
             Label {
                 id: statusMessage
+                objectName: "statusMessageLabel"
                 text: ""
-                color: text === t("browserLoginSuccess") ? theme.green : theme.orange
+                color: text.length === 0 ? theme.muted
+                       : window.statusIsError ? theme.red
+                       : window.statusIsProgress ? theme.muted : theme.green
                 font.pixelSize: 11
                 elide: Text.ElideMiddle
                 Layout.maximumWidth: Math.min(230, window.width * 0.45)
@@ -473,6 +521,7 @@ ApplicationWindow {
                 providers: window.snap.providers || []
                 settings: window.settings
                 showRemaining: window.showRemaining
+                countdownTick: window.countdownTick
                 onToggleRemaining: window.toggleRemaining()
                 onProviderSelected: function (id) { window.selectedProvider = id; }
                 onAddProviderRequested: { window.wizardFirstRun = false; window.showWizard = true; }
@@ -521,7 +570,7 @@ ApplicationWindow {
                 onCancelLoginRequested: { window.cancelBrowserLogin() }
                 onSaveSettings: function (obj) {
                     window.settingsSaving = true;
-                    statusMessage.text = t("savingSettings");
+                    window.setStatus(t("savingSettings"), false, true);
                     controller.saveSettings(JSON.stringify(obj));
                 }
                 onAddProvider: function (type) {
@@ -532,7 +581,7 @@ ApplicationWindow {
                 }
                 onSetSecret: function (id, secret) {
                     settingsView.secretStatus = t("savingKey");
-                    statusMessage.text = t("savingKey");
+                    window.setStatus(t("savingKey"), false, true);
                     controller.setSecret(id, secret);
                 }
                 onClearSecret: function (id) {
@@ -555,14 +604,15 @@ ApplicationWindow {
                     var res = controller.installComponent(component);
                     if (res.indexOf("ERROR") === 0) {
                         window.installingComponent = false;
-                        statusMessage.text = res;
+                        window.setStatus(res, true);
                         settingsView.secretStatus = res;
                     }
                 }
                 onLoginProvider: function (type) {
                     window.cliLoginMessage = t("waitingAuth");
                     var res = controller.startCliLogin(type);
-                    statusMessage.text = res.indexOf("ERROR") === 0 ? res : t("waitingAuth");
+                    var error = res.indexOf("ERROR") === 0;
+                    window.setStatus(error ? res : t("waitingAuth"), error, !error);
                     settingsView.secretStatus = statusMessage.text;
                 }
                 onHermesBrowserLogin: function (id, url) {
@@ -572,7 +622,7 @@ ApplicationWindow {
                     if (res.indexOf("ERROR") === 0) {
                         window.hermesLoginBusy = false;
                         window.hermesLoginMessage = res;
-                        statusMessage.text = res;
+                        window.setStatus(res, true);
                     }
                 }
                 onDisconnectProvider: function (id) {
@@ -601,6 +651,7 @@ ApplicationWindow {
                     return ({});
                 }
                 showRemaining: window.showRemaining
+                countdownTick: window.countdownTick
                 loginBusy: window.loginBusy
                 loginProviderId: window.loginProviderId
                 loginMessage: window.loginMessage
@@ -643,11 +694,11 @@ ApplicationWindow {
         onBrowserLoginRequested: function (id, type) { window.startBrowserLogin(id, type) }
         firstRun: window.wizardFirstRun
         onSaveSettings: function (obj) {
-            statusMessage.text = t("savingSettings");
+            window.setStatus(t("savingSettings"), false, true);
             controller.saveSettings(JSON.stringify(obj));
         }
         onSetSecret: function (id, secret) {
-            statusMessage.text = t("savingKey");
+            window.setStatus(t("savingKey"), false, true);
             controller.setSecret(id, secret);
         }
         onTestProvider: function (id) { controller.refreshProvider(id); }

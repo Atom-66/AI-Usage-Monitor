@@ -10,6 +10,7 @@ Rectangle {
     property var provider: ({})
     property var settings: ({})
     property bool showRemaining: false
+    property int countdownTick: 0
     signal clicked()
 
     color: theme.card
@@ -32,7 +33,7 @@ Rectangle {
         if (s.hasPrice) parts.push(H.formatMoney(s.price, s.currency) + " " +
             (s.billingPeriod === "yearly" ? H.t(root.strings, "perYear") : H.t(root.strings, "perMonth")));
         if (s.renewsAt) parts.push(H.t(root.strings, "renews") + " " + H.formatDate(s.renewsAt)
-            + " (" + H.countdown(s.renewsAt, root.strings) + ")");
+            + " (" + H.countdown(s.renewsAt, root.strings, root.countdownTick) + ")");
         return parts.join(" • ");
     }
 
@@ -114,6 +115,7 @@ Rectangle {
         }
 
         Label {
+            objectName: "subscriptionSummaryLabel"
             Layout.fillWidth: true
             visible: text.length > 0
             text: root.subscriptionSummary()
@@ -194,8 +196,9 @@ Rectangle {
                         wrapMode: Text.WordWrap
                     }
                     Label {
+                        objectName: "limitCountdown"
                         visible: !!modelData.resetsAt
-                        text: H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt, root.strings)
+                        text: H.t(root.strings, "resetsIn") + " " + H.countdown(modelData.resetsAt, root.strings, root.countdownTick)
                         color: root.theme.muted
                         font.pixelSize: 10
                     }

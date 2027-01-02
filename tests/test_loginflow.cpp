@@ -8,6 +8,8 @@
 #include <QDBusConnectionInterface>
 #include <QDBusError>
 #include <QDesktopServices>
+#include <QColor>
+#include <QDateTime>
 #include <QDir>
 #include <QProcess>
 #include <QElapsedTimer>
@@ -1051,6 +1053,20 @@ void TestLoginFlow::noDaemonCallsAreAsyncAndUseLocalBackend()
 
 class FakeUiController : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString snapshotJson READ snapshotJson NOTIFY snapshotChanged)
+    Q_PROPERTY(QString stringsJson READ stringsJson NOTIFY stringsChanged)
+    Q_PROPERTY(QString providerTypesJson READ providerTypesJson NOTIFY snapshotChanged)
+    Q_PROPERTY(QString setupInfoJson READ setupInfoJson NOTIFY setupInfoChanged)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeChanged)
+    Q_PROPERTY(bool daemonConnected READ daemonConnected NOTIFY connectionChanged)
+    Q_PROPERTY(QString startupView READ startupView CONSTANT)
+    Q_PROPERTY(QString startupProvider READ startupProvider CONSTANT)
+    Q_PROPERTY(bool startMinimized READ startMinimized CONSTANT)
+    Q_PROPERTY(bool startupWizard READ startupWizard CONSTANT)
+    Q_PROPERTY(int startupSettingsSection READ startupSettingsSection CONSTANT)
+    Q_PROPERTY(bool startupSettingsAdvanced READ startupSettingsAdvanced CONSTANT)
+    Q_PROPERTY(QString startupSettingsProvider READ startupSettingsProvider CONSTANT)
 public:
     int saveCalls = 0;
     int secretCalls = 0;
@@ -1062,7 +1078,45 @@ public:
     QString lastSecretId;
     QString lastSecretValue;
     QString lastTestId;
+    QString snapshotJsonValue;
+    QString stringsJsonValue;
+    mutable int snapshotReadCount = 0;
+    QString providerTypesJsonValue = QStringLiteral("{}");
+    QString setupInfoJsonValue = QStringLiteral("{}");
 
+    QString snapshotJson() const { ++snapshotReadCount; return snapshotJsonValue; }
+    QString stringsJson() const { return stringsJsonValue; }
+    QString providerTypesJson() const { return providerTypesJsonValue; }
+    QString setupInfoJson() const { return setupInfoJsonValue; }
+    QString appVersion() const { return QStringLiteral("0.0.0-test"); }
+    bool darkMode() const { return true; }
+    bool daemonConnected() const { return false; }
+    QString startupView() const { return QString(); }
+    QString startupProvider() const { return QString(); }
+    bool startMinimized() const { return false; }
+    bool startupWizard() const { return false; }
+    int startupSettingsSection() const { return 0; }
+    bool startupSettingsAdvanced() const { return false; }
+    QString startupSettingsProvider() const { return QString(); }
+    void setSnapshotJson(const QString &json)
+    {
+        snapshotJsonValue = json;
+        emit snapshotChanged();
+    }
+    void setStringsJson(const QString &json)
+    {
+        stringsJsonValue = json;
+        emit stringsChanged();
+    }
+    void setProviderTypesJson(const QString &json)
+    {
+        providerTypesJsonValue = json;
+        emit snapshotChanged();
+    }
+
+    Q_INVOKABLE void reload() {}
+    Q_INVOKABLE void refreshAll() {}
+    Q_INVOKABLE void triggerTrayActivation() {}
     Q_INVOKABLE void diagnostics() { ++diagCalls; }
     Q_INVOKABLE void clearSecret(const QString &) { ++clearCalls; }
     Q_INVOKABLE void useExistingAuth(const QString &) { ++useExistingCalls; }
@@ -1109,6 +1163,12 @@ signals:
                                  bool success, const QString &message);
     void providerOperationFinished(const QString &operation, const QString &providerId,
                                    bool success, const QString &message);
+    void snapshotChanged();
+    void stringsChanged();
+    void setupInfoChanged();
+    void themeChanged();
+    void connectionChanged();
+    void daemonError(const QString &operation, const QString &message);
 };
 
 static QVariantMap readJsonMap(const QString &path)
@@ -1408,6 +1468,225 @@ void TestLoginFlow::wizardSecretErrorIsShownAndBlocksTest()
                               Q_ARG(QVariant, QVariant(QStringLiteral("tok"))));
     QVERIFY(messageFor(QStringLiteral("hermes")).contains(QStringLiteral("Server URL is required")));
     QVERIFY(messageIsError(QStringLiteral("hermes")));
+}
+
+void TestLoginFlow::mainCountdownRefreshMalformedSnapshotAndStatusColors()
+{
+    const QVariantMap strings = readJsonMap(QStringLiteral(AIUM_SOURCE_DIR "/i18n/en.json"));
+    QVERIFY(!strings.isEmpty());
+    const QString stringsJson = QString::fromUtf8(
+        QJsonDocument::fromVariant(strings).toJson(QJsonDocument::Compact));
+
+    const QString resetsAt = QDateTime::currentDateTimeUtc().addSecs(45).toString(Qt::ISODate);
+    const QString renewsAt = QDateTime::currentDateTimeUtc().addSecs(50).toString(Qt::ISODate);
+    QJsonObject limit{
+        {"id", "limit1"}, {"name", "Weekly limit"}, {"percent", 10.0}, {"remaining", 90.0},
+        {"used", 10.0}, {"hasPercent", true}, {"hasUsed", true}, {"hasRemaining", true},
+        {"unit", "percent"}, {"confidence", "live"}, {"resetsAt", resetsAt}
+    };
+    QJsonObject subscription{
+        {"name", "Pro"}, {"price", 20.0}, {"currency", "USD"}, {"billingPeriod", "monthly"},
+        {"hasPrice", true}, {"renewsAt", renewsAt}, {"status", "active"}, {"source", "manual"}
+    };
+    QJsonObject provider{
+        {"id", "p1"}, {"type", "openai"}, {"name", "Test Keys"}, {"enabled", true},
+        {"configured", true}, {"connection", "online"}, {"authStatus", "authorized"},
+        {"limits", QJsonArray{limit}}, {"subscription", subscription}
+    };
+    QJsonObject settings{{"warnThreshold", 60}, {"highThreshold", 80}, {"criticalThreshold", 95}};
+    QJsonObject snapshot{{"providers", QJsonArray{provider}}, {"settings", settings}, {"subscriptions", QJsonObject{}}};
+    const QString snapshotJson = QString::fromUtf8(QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
+
+    FakeUiController controller;
+    controller.snapshotJsonValue = snapshotJson;
+    controller.stringsJsonValue = stringsJson;
+    controller.providerTypesJsonValue = QStringLiteral("{\"openai\":{\"name\":\"OpenAI\"}}");
+
+    QQmlEngine engine;
+    QString qmlError;
+    QScopedPointer<QObject> view(createViewFromQml(engine, controller, QStringLiteral("Main.qml"),
+                                                  QVariantMap{{"countdownIntervalMs", 60}}, &qmlError));
+    QVERIFY2(view, qPrintable(qmlError));
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "show"));
+
+    auto *statusLabel = view->findChild<QObject *>(QStringLiteral("statusMessageLabel"));
+    QVERIFY(statusLabel);
+    QObject *usageViewObj = nullptr;
+    for (QObject *o : view->findChildren<QObject *>()) {
+        if (QString::fromLatin1(o->metaObject()->className()).startsWith(QStringLiteral("UsageView_QMLTYPE"))) {
+            usageViewObj = o;
+            break;
+        }
+    }
+    QVERIFY(usageViewObj);
+    QCOMPARE(usageViewObj->property("countdownTick").toInt(), 0);
+    const int readsBefore = controller.snapshotReadCount;
+
+    // The refresh timer bumps the shared countdown tick without re-reading or changing the snapshot.
+    QTRY_VERIFY_WITH_TIMEOUT(view->property("countdownTick").toInt() >= 2, 2000);
+    QCOMPARE(usageViewObj->property("countdownTick").toInt(), view->property("countdownTick").toInt());
+    QVERIFY(controller.snapshotJsonValue == snapshotJson);
+    QCOMPARE(controller.snapshotReadCount, readsBefore);
+
+    // Malformed snapshot JSON must not throw or blank the previous data.
+    controller.setSnapshotJson(QStringLiteral("{not valid json"));
+    QTRY_VERIFY_WITH_TIMEOUT(view->property("snapshotError").toBool(), 1000);
+    QCOMPARE(statusLabel->property("text").toString(),
+             strings.value(QStringLiteral("snapshotInvalid")).toString());
+    QVERIFY(view->property("statusIsError").toBool());
+    QCOMPARE(statusLabel->property("color").value<QColor>(), QColor(QStringLiteral("#e74c3c")));
+    QVariant configured;
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "configuredCount", Q_RETURN_ARG(QVariant, configured)));
+    QCOMPARE(configured.toInt(), 1);
+    const QString afterText = statusLabel->property("text").toString();
+
+    // Malformed provider types payload is ignored while a valid snapshot still updates.
+    controller.providerTypesJsonValue = QStringLiteral("{broken");
+    QJsonObject provider2 = provider;
+    provider2["id"] = QStringLiteral("p2");
+    QJsonObject snapshot2{{"providers", QJsonArray{provider, provider2}}, {"settings", settings}, {"subscriptions", QJsonObject{}}};
+    controller.setSnapshotJson(QString::fromUtf8(QJsonDocument(snapshot2).toJson(QJsonDocument::Compact)));
+    QTRY_COMPARE_WITH_TIMEOUT(configured.toInt(), 1, 200);
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "configuredCount", Q_RETURN_ARG(QVariant, configured)));
+    QTRY_COMPARE_WITH_TIMEOUT(configured.toInt(), 2, 1000);
+    QVERIFY(!view->property("snapshotError").toBool());
+    QCOMPARE(statusLabel->property("text").toString(), QString());
+
+    // Malformed translation JSON keeps the previous language table instead of throwing.
+    controller.setStringsJson(QStringLiteral("{bad"));
+    QTRY_VERIFY_WITH_TIMEOUT(view->property("stringsError").toBool(), 1000);
+    QVariant translated;
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "t", Q_RETURN_ARG(QVariant, translated),
+                                      Q_ARG(QVariant, QVariant(QStringLiteral("settingsSaved")))));
+    QCOMPARE(translated.toString(), QStringLiteral("Settings saved."));
+
+    // Status colors follow the message kind: success green, error red, progress muted.
+    const QColor green(QStringLiteral("#27ae60"));
+    const QColor red(QStringLiteral("#e74c3c"));
+    const QColor muted(QStringLiteral("#93a0b1"));
+    emit controller.secretOperationFinished(QStringLiteral("setSecret"), QStringLiteral("p1"), true,
+                                            QStringLiteral("OK"));
+    QCOMPARE(statusLabel->property("text").toString(), QStringLiteral("Key stored securely."));
+    QVERIFY(!view->property("statusIsError").toBool());
+    QCOMPARE(statusLabel->property("color").value<QColor>(), green);
+
+    emit controller.settingsSaveFinished(true, QStringLiteral("OK"));
+    QCOMPARE(statusLabel->property("text").toString(), QStringLiteral("Settings saved."));
+    QVERIFY(!view->property("statusIsError").toBool());
+    QCOMPARE(statusLabel->property("color").value<QColor>(), green);
+
+    emit controller.secretOperationFinished(QStringLiteral("useExistingAuth"), QStringLiteral("p1"), true,
+                                            QStringLiteral("OK"));
+    QCOMPARE(statusLabel->property("text").toString(), QStringLiteral("Existing authorization imported."));
+    QCOMPARE(statusLabel->property("color").value<QColor>(), green);
+
+    emit controller.secretOperationFinished(QStringLiteral("clearSecret"), QStringLiteral("p1"), true, QStringLiteral("OK"));
+    QCOMPARE(statusLabel->property("text").toString(), QStringLiteral("Stored key cleared."));
+    QCOMPARE(statusLabel->property("color").value<QColor>(), green);
+
+    emit controller.secretOperationFinished(QStringLiteral("setSecret"), QStringLiteral("p1"), false,
+                                            QStringLiteral("ERROR: wallet refused"));
+    QVERIFY(statusLabel->property("text").toString().contains(QStringLiteral("wallet refused")));
+    QVERIFY(view->property("statusIsError").toBool());
+    QCOMPARE(statusLabel->property("color").value<QColor>(), red);
+
+    emit controller.settingsSaveFinished(false, QStringLiteral("ERROR: disk full"));
+    QVERIFY(statusLabel->property("text").toString().contains(QStringLiteral("disk full")));
+    QVERIFY(view->property("statusIsError").toBool());
+    QCOMPARE(statusLabel->property("color").value<QColor>(), red);
+
+    emit controller.daemonError(QStringLiteral("saveSettings"), QStringLiteral("ERROR: daemon down"));
+    QVERIFY(statusLabel->property("text").toString().contains(QStringLiteral("daemon down")));
+    QCOMPARE(statusLabel->property("color").value<QColor>(), red);
+
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "setStatus", Q_ARG(QVariant, QVariant(QStringLiteral("Saving…"))),
+                                      Q_ARG(QVariant, QVariant(false)), Q_ARG(QVariant, QVariant(true))));
+    QCOMPARE(statusLabel->property("color").value<QColor>(), muted);
+}
+
+void TestLoginFlow::providerRowCountdownFollowsTick()
+{
+    const QVariantMap strings = readJsonMap(QStringLiteral(AIUM_SOURCE_DIR "/i18n/en.json"));
+    const QString resetsAt = QDateTime::currentDateTimeUtc().addSecs(45).toString(Qt::ISODate);
+    const QString renewsAt = QDateTime::currentDateTimeUtc().addSecs(50).toString(Qt::ISODate);
+    QVariantMap subscription{
+        {"name", "Pro"}, {"price", 20.0}, {"currency", "USD"}, {"billingPeriod", "monthly"},
+        {"hasPrice", true}, {"renewsAt", renewsAt}, {"status", "active"}, {"source", "manual"}
+    };
+    QVariantMap limit{
+        {"id", "l1"}, {"name", "Weekly limit"}, {"percent", 10.0}, {"remaining", 90.0},
+        {"used", 10.0}, {"hasPercent", true}, {"hasUsed", true}, {"hasRemaining", true},
+        {"unit", "percent"}, {"confidence", "live"}, {"resetsAt", resetsAt}
+    };
+    QVariantMap provider{
+        {"id", "p1"}, {"type", "openai"}, {"name", "Test Keys"}, {"enabled", true},
+        {"configured", true}, {"connection", "online"}, {"authStatus", "authorized"},
+        {"limits", QVariantList{limit}}, {"subscription", subscription}
+    };
+    FakeUiController controller;
+    QQmlEngine engine;
+    QString qmlError;
+    QScopedPointer<QObject> view(createViewFromQml(engine, controller, QStringLiteral("ProviderRow.qml"),
+                                                  QVariantMap{{"theme", testThemeMap()},
+                                                              {"strings", strings},
+                                                              {"provider", provider},
+                                                              {"settings", settingsFixture()}},
+                                                  &qmlError));
+    QVERIFY2(view, qPrintable(qmlError));
+    view->setProperty("width", 420);
+    view->setProperty("height", 300);
+    auto *summary = view->findChild<QObject *>(QStringLiteral("subscriptionSummaryLabel"));
+    QVERIFY(summary);
+    const QString before = summary->property("text").toString();
+    QVERIFY2(before.contains(QStringLiteral("Renews")) && before.contains(QStringLiteral("s)")), qPrintable(before));
+    QTest::qWait(1200);
+    // Without a tick the QML binding is not refreshed.
+    QCOMPARE(summary->property("text").toString(), before);
+    view->setProperty("countdownTick", 1);
+    const QString after = summary->property("text").toString();
+    QVERIFY2(after != before, qPrintable(before + " -> " + after));
+    QVERIFY(after.contains(QStringLiteral("Renews")));
+}
+
+void TestLoginFlow::providerDetailCountdownFollowsTick()
+{
+    const QVariantMap strings = readJsonMap(QStringLiteral(AIUM_SOURCE_DIR "/i18n/en.json"));
+    const QString renewsAt = QDateTime::currentDateTimeUtc().addSecs(40).toString(Qt::ISODate);
+    const QString resetsAt = QDateTime::currentDateTimeUtc().addSecs(45).toString(Qt::ISODate);
+    QVariantMap subscription{
+        {"name", "Pro"}, {"price", 20.0}, {"currency", "USD"}, {"billingPeriod", "monthly"},
+        {"hasPrice", true}, {"renewsAt", renewsAt}, {"status", "active"}, {"source", "manual"}
+    };
+    QVariantMap limit{
+        {"id", "l1"}, {"name", "Weekly limit"}, {"percent", 10.0}, {"remaining", 90.0},
+        {"used", 10.0}, {"hasPercent", true}, {"hasUsed", true}, {"hasRemaining", true},
+        {"unit", "percent"}, {"confidence", "live"}, {"resetsAt", resetsAt}
+    };
+    QVariantMap provider{
+        {"id", "p1"}, {"type", "openai"}, {"name", "Test Keys"}, {"enabled", true},
+        {"configured", true}, {"connection", "online"}, {"authStatus", "authorized"},
+        {"limits", QVariantList{limit}}, {"subscription", subscription}
+    };
+    FakeUiController controller;
+    QQmlEngine engine;
+    QString qmlError;
+    QScopedPointer<QObject> view(createViewFromQml(engine, controller, QStringLiteral("ProviderDetail.qml"),
+                                                  QVariantMap{{"theme", testThemeMap()},
+                                                              {"strings", strings},
+                                                              {"provider", provider},
+                                                              {"settings", settingsFixture()}},
+                                                  &qmlError));
+    QVERIFY2(view, qPrintable(qmlError));
+    auto *renewsLabel = view->findChild<QObject *>(QStringLiteral("subscriptionRenewsLabel"));
+    QVERIFY(renewsLabel);
+    const QString before = renewsLabel->property("text").toString();
+    QVERIFY2(before.contains(QStringLiteral("Pro")) || before.contains(QStringLiteral("Renews")), qPrintable(before));
+    QTest::qWait(1200);
+    QCOMPARE(renewsLabel->property("text").toString(), before);
+    view->setProperty("countdownTick", 1);
+    const QString after = renewsLabel->property("text").toString();
+    QVERIFY2(after != before, qPrintable(before + " -> " + after));
+    QVERIFY(after.contains(QStringLiteral("Renews")));
 }
 
 QTEST_MAIN(TestLoginFlow)

@@ -94,7 +94,10 @@ function formatAmount(limit, value) {
     return String(Number(value).toFixed(2)) + " " + (limit.unit || "");
 }
 
-function countdown(iso, strings) {
+// The optional tick argument is unused; passing a changing property makes QML
+// re-evaluate the binding every refresh tick even when the snapshot is unchanged.
+function countdown(iso, strings, tick) {
+    if (tick === undefined) tick = 0;
     if (!iso) return "—";
     var target = Date.parse(iso);
     if (isNaN(target)) return "—";

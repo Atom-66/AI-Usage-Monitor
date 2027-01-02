@@ -2,6 +2,16 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.15 — 2027-01-02
+
+### Fixed
+- **Visible countdowns refresh every 30 s without new network requests.** The main window timer now bumps a shared `countdownTick` that is passed through `UsageView`/`ProviderRow` and `ProviderDetail`, and every "Resets in"/"Renews/expires in" label (`H.countdown(..., countdownTick)`) depends on it, so countdowns stay accurate between snapshots instead of freezing until the next poll.
+- **Malformed snapshot/translation JSON no longer breaks the UI.** `reloadSnapshot()` and `reloadStrings()` parse inside try/catch and validate object types; a corrupt snapshot keeps the previous snapshot/settings visible and shows a localized `snapshotInvalid` error in the footer (EN/PL) instead of throwing, invalid provider types are ignored, invalid translations keep the previous language table, and the next valid snapshot clears the error.
+- **Footer status colors follow the message kind.** New `statusIsError`/`statusIsProgress` flags and `setStatus()` replace the old check that only treated the browser-login success text as green. Success messages (`keyStored`, `settingsSaved`, `existingAuthUsed`, `keyCleared`, `hermesLoginSuccess`, successful connection test) render green, errors render red, and in-progress messages (`savingSettings`, `savingKey`, `waitingAuth`) render muted.
+
+### Added
+- QML harness regression tests (`test_loginflow`): the countdown timer advances the shared tick without re-reading or changing the snapshot, `ProviderRow` and `ProviderDetail` countdown labels update when the tick changes and stay unchanged without it, malformed snapshot/provider-types/translation JSON keeps previous data and shows the localized error without exceptions, and status label colors match success/error/progress messages.
+
 ## 0.5.14 — 2027-01-02
 
 ### Fixed

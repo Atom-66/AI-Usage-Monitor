@@ -369,6 +369,7 @@
   "exportingHistory": "Exporting…",
   "savingSettings": "Saving…",
   "savingKey": "Storing key…",
+  "snapshotInvalid": "Could not read app data (invalid snapshot); showing previous values.",
   "diagnosticsLoadFailed": "Could not load diagnostics: ",
   "errRefreshRange": "Refresh interval must be a whole number between 30 and 86400 seconds.",
   "errRetentionRange": "History retention must be a whole number between 1 and 3650 days.",

@@ -12,6 +12,7 @@ Rectangle {
     property var providers: []
     property var settings: ({})
     property bool showRemaining: false
+    property int countdownTick: 0
     signal toggleRemaining()
     signal providerSelected(string providerId)
     signal addProviderRequested()
@@ -135,6 +136,7 @@ Rectangle {
                             }
                             settings: root.settings
                             showRemaining: root.showRemaining
+                            countdownTick: root.countdownTick
                             onClicked: root.providerSelected(providerId)
                         }
                     }

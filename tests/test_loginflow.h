@@ -14,4 +14,7 @@ private slots:
     void activationSignals();
     void settingsValidationErrorSurfacesInQml();
     void wizardSecretErrorIsShownAndBlocksTest();
+    void mainCountdownRefreshMalformedSnapshotAndStatusColors();
+    void providerRowCountdownFollowsTick();
+    void providerDetailCountdownFollowsTick();
 };

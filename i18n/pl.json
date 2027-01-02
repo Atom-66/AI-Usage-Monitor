@@ -369,6 +369,7 @@
   "exportingHistory": "Eksportowanie…",
   "savingSettings": "Zapisywanie…",
   "savingKey": "Zapisywanie klucza…",
+  "snapshotInvalid": "Nie można odczytać danych (uszkodzony snapshot); wyświetlane są poprzednie wartości.",
   "diagnosticsLoadFailed": "Nie udało się wczytać diagnostyki: ",
   "errRefreshRange": "Interwał odświeżania musi być liczbą całkowitą z zakresu 30–86400 s.",
   "errRetentionRange": "Historia musi być przechowywana przez liczbę całkowitą z zakresu 1–3650 dni.",
