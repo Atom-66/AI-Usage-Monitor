@@ -440,8 +440,10 @@ void HermesProvider::refreshRemote(const QString &base, const QJsonObject &token
                                 // Network/5xx/429 failures are transient, not proof of an expired session.
                                 snap.authStatus = "unknown";
                                 snap.connection = "error";
-                                if (resp.status == 429)
+                                if (resp.status == 429) {
                                     snap.error = QStringLiteral("Hermes sign-in service is rate-limited (HTTP 429); retry later");
+                                    snap.retryAfterSeconds = resp.retryAfterSeconds;
+                                }
                                 else if (resp.status >= 500)
                                     snap.error = QStringLiteral("Hermes sign-in service is temporarily unavailable (HTTP %1)").arg(resp.status);
                                 else if (resp.status == 0 && !resp.error.isEmpty())

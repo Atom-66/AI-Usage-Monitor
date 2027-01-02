@@ -1,5 +1,6 @@
 #include "core/httpclient.h"
 
+#include <QDateTime>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QTimer>
@@ -27,6 +28,21 @@ void HttpClient::finish(QNetworkReply *reply, Callback cb)
     resp.body = reply->readAll();
     if (reply->error() != QNetworkReply::NoError && resp.status == 0)
         resp.error = reply->errorString();
+    const QByteArray retryAfter = reply->rawHeader("Retry-After").trimmed();
+    if (!retryAfter.isEmpty()) {
+        bool ok = false;
+        const int secs = retryAfter.toInt(&ok);
+        if (ok && secs > 0) {
+            resp.retryAfterSeconds = static_cast<int>(qMin<qint64>(secs, 86400));
+        } else {
+            const QDateTime when = QDateTime::fromString(QString::fromLatin1(retryAfter), Qt::RFC2822Date);
+            if (when.isValid()) {
+                const qint64 diff = QDateTime::currentDateTimeUtc().secsTo(when.toUTC());
+                if (diff > 0)
+                    resp.retryAfterSeconds = static_cast<int>(qMin<qint64>(diff, 86400));
+            }
+        }
+    }
     resp.json = QJsonDocument::fromJson(resp.body);
     reply->deleteLater();
     if (cb)

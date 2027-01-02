@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.2
+Version:        0.5.3
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.3-1
+- Stability: degraded provider errors (HTTP 403/429) now count toward exponential backoff (30 s min, 1800 s cap) and honour Retry-After; unrelated settings saves keep provider schedules and backoff counts instead of forcing an immediate fetch.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.2-1
 - History: only genuine provider daily series are stored in daily_usage; cumulative per-model totals (e.g. GitHub Copilot month-to-date) no longer overwrite today's row, and all-zero/partial snapshot rows are ignored.
 

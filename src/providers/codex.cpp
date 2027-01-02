@@ -525,6 +525,7 @@ void CodexProvider::fetch(Done done)
                                  flow->snap.connection = QStringLiteral("degraded");
                                  flow->snap.confidence = QStringLiteral("unavailable");
                                  flow->snap.error = QStringLiteral("ChatGPT/Codex usage API is rate-limited (HTTP 429); retry later");
+                                 flow->snap.retryAfterSeconds = resp.retryAfterSeconds;
                                  finish(flow->snap);
                                  return;
                              }

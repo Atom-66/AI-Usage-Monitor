@@ -13,6 +13,7 @@ struct HttpResponse {
     QJsonDocument json;
     QString error;
     QString contentType;
+    int retryAfterSeconds = 0; // parsed Retry-After header on 429/503 responses
     bool ok() const { return error.isEmpty() && status >= 200 && status < 300; }
 };
 

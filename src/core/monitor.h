@@ -62,6 +62,8 @@ public:
     void setAutoStartProviders(bool on) { m_autoFetch = on; }
     static qint64 backoffSeconds(int intervalSeconds, int failures);
     int providerCount() const { return m_providers.size(); }
+    qint64 nextDueForTest(const QString &id) const { return m_nextDue.value(id, 0); }
+    int errorCountForTest(const QString &id) const { return m_errorCount.value(id, 0); }
     bool isBusy() const {
         for (auto busy : m_inFlight)
             if (busy)
@@ -102,6 +104,8 @@ private:
     QMap<QString, qint64> m_nextDue;
     QMap<QString, qint64> m_lastAttempt;
     QMap<QString, int> m_errorCount;
+    QMap<QString, QJsonObject> m_loadedConfigs;
+    QMap<QString, int> m_loadedIntervals;
     qint64 m_lastTickWall = 0;
     bool m_autoFetch = true;
     std::function<qint64()> m_nowFn;

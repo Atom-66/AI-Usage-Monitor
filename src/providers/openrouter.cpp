@@ -128,6 +128,8 @@ void OpenRouterProvider::fetch(Done done)
     auto failMsg = std::make_shared<QString>();
 
     auto complete = [this, state, pending, status, failMsg, done](const QString &kind, const HttpResponse &resp) {
+        if (resp.retryAfterSeconds > state->retryAfterSeconds)
+            state->retryAfterSeconds = resp.retryAfterSeconds;
         if (resp.status == 401) {
             *status = resp.status;
             *failMsg = kind + QStringLiteral(": HTTP %1").arg(resp.status);

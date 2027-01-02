@@ -8,6 +8,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <memory>
 
 using namespace aium;
 
@@ -19,6 +20,28 @@ const ProviderConfig *findProvider(const AppSettings &settings, const QString &i
             return &p;
     return nullptr;
 }
+
+struct ScopedTestEnv {
+    QTemporaryDir dir;
+    QByteArray oldConfig;
+    QByteArray oldData;
+    QByteArray oldCache;
+    ScopedTestEnv()
+    {
+        oldConfig = qgetenv("AIUM_CONFIG");
+        oldData = qgetenv("AIUM_DATA_DIR");
+        oldCache = qgetenv("AIUM_CACHE_DIR");
+        qputenv("AIUM_CONFIG", (dir.path() + "/config.json").toUtf8());
+        qputenv("AIUM_DATA_DIR", (dir.path() + "/data").toUtf8());
+        qputenv("AIUM_CACHE_DIR", (dir.path() + "/cache").toUtf8());
+    }
+    ~ScopedTestEnv()
+    {
+        qputenv("AIUM_CONFIG", oldConfig);
+        qputenv("AIUM_DATA_DIR", oldData);
+        qputenv("AIUM_CACHE_DIR", oldCache);
+    }
+};
 
 QString testIdTokenStub()
 {
@@ -248,6 +271,161 @@ private slots:
         QCOMPARE(Monitor::backoffSeconds(300, 4), 1800);
         QCOMPARE(Monitor::backoffSeconds(30, 1), 30);
         QCOMPARE(Monitor::backoffSeconds(30, 10), 1800);
+        // Minimum 30 s is preserved even for smaller inputs.
+        QCOMPARE(Monitor::backoffSeconds(5, 1), 30);
+        QCOMPARE(Monitor::backoffSeconds(5, 2), 60);
+    }
+
+    void degradedErrorsBackOffAndHonourRetryAfter()
+    {
+        ScopedTestEnv env;
+        QVERIFY(env.dir.isValid());
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        auto clock = std::make_shared<qint64>(1000000);
+        m.setNowProvider([clock]() { return *clock; });
+        const QString id = QStringLiteral("opencode-go");
+        auto online = [&]() {
+            ProviderSnapshot s;
+            s.id = id;
+            s.type = id;
+            s.name = QStringLiteral("OpenCode Go");
+            s.connection = QStringLiteral("online");
+            s.authStatus = QStringLiteral("authorized");
+            s.confidence = QStringLiteral("live");
+            s.updatedAt = QDateTime::currentDateTimeUtc();
+            return s;
+        };
+        auto degraded = [&](const QString &error, int retryAfter = 0) {
+            ProviderSnapshot s = online();
+            s.connection = QStringLiteral("degraded");
+            s.error = error;
+            s.retryAfterSeconds = retryAfter;
+            return s;
+        };
+
+        m.handleSnapshotForTest(online());
+        QCOMPARE(m.errorCountForTest(id), 0);
+        QCOMPARE(m.nextDueForTest(id), *clock + 300);
+
+        // Degraded with an HTTP 429 error must count as a failure and back off (2x, cap 1800).
+        *clock += 10;
+        m.handleSnapshotForTest(degraded(QStringLiteral("Claude usage API is rate-limited (HTTP 429); retry later")));
+        QCOMPARE(m.errorCountForTest(id), 1);
+        QCOMPARE(m.nextDueForTest(id), *clock + 300);
+        *clock += 10;
+        m.handleSnapshotForTest(degraded(QStringLiteral("Claude usage access was forbidden (HTTP 403); check subscription entitlement")));
+        QCOMPARE(m.errorCountForTest(id), 2);
+        QCOMPARE(m.nextDueForTest(id), *clock + 600);
+        *clock += 10;
+        m.handleSnapshotForTest(degraded(QStringLiteral("ChatGPT/Codex usage API is rate-limited (HTTP 429); retry later")));
+        QCOMPARE(m.errorCountForTest(id), 3);
+        QCOMPARE(m.nextDueForTest(id), *clock + 1200);
+        *clock += 10;
+        m.handleSnapshotForTest(degraded(QStringLiteral("removed request (HTTP 429)")));
+        QCOMPARE(m.errorCountForTest(id), 4);
+        QCOMPARE(m.nextDueForTest(id), *clock + 1800);
+        *clock += 10;
+        m.handleSnapshotForTest(degraded(QStringLiteral("removed request (HTTP 429)")));
+        QCOMPARE(m.errorCountForTest(id), 5);
+        QCOMPARE(m.nextDueForTest(id), *clock + 1800); // cap
+
+        // A real success resets the failure counter and returns to the normal interval.
+        *clock += 10;
+        m.handleSnapshotForTest(online());
+        QCOMPARE(m.errorCountForTest(id), 0);
+        QCOMPARE(m.nextDueForTest(id), *clock + 300);
+
+        // Retry-After overrides the backoff only when it is larger; smaller values are ignored.
+        *clock += 10;
+        m.handleSnapshotForTest(degraded(QStringLiteral("rate-limited (HTTP 429); retry later"), 900));
+        QCOMPARE(m.errorCountForTest(id), 1);
+        QCOMPARE(m.nextDueForTest(id), *clock + 900);
+        *clock += 10;
+        m.handleSnapshotForTest(degraded(QStringLiteral("rate-limited (HTTP 429); retry later"), 60));
+        QCOMPARE(m.errorCountForTest(id), 2);
+        QCOMPARE(m.nextDueForTest(id), *clock + 600);
+
+        // Degraded without an error is a success and resets the counter.
+        *clock += 10;
+        ProviderSnapshot degradedNoError = degraded(QString());
+        m.handleSnapshotForTest(degradedNoError);
+        QCOMPARE(m.errorCountForTest(id), 0);
+        QCOMPARE(m.nextDueForTest(id), *clock + 300);
+    }
+
+    void updateSettingsPreservesScheduleForUnchangedProviders()
+    {
+        ScopedTestEnv env;
+        QVERIFY(env.dir.isValid());
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        auto clock = std::make_shared<qint64>(1000000);
+        m.setNowProvider([clock]() { return *clock; });
+        const QString id = QStringLiteral("opencode-go");
+        auto snapshot = [&](const QString &connection, const QString &error) {
+            ProviderSnapshot s;
+            s.id = id;
+            s.type = id;
+            s.name = QStringLiteral("OpenCode Go");
+            s.connection = connection;
+            s.error = error;
+            s.authStatus = QStringLiteral("authorized");
+            s.confidence = QStringLiteral("live");
+            s.updatedAt = QDateTime::currentDateTimeUtc();
+            return s;
+        };
+
+        m.handleSnapshotForTest(snapshot(QStringLiteral("online"), QString()));
+        *clock += 1000;
+        m.handleSnapshotForTest(snapshot(QStringLiteral("degraded"),
+                                         QStringLiteral("Claude usage API is rate-limited (HTTP 429); retry later")));
+        m.handleSnapshotForTest(snapshot(QStringLiteral("degraded"),
+                                         QStringLiteral("Claude usage API is rate-limited (HTTP 429); retry later")));
+        const qint64 dueBefore = m.nextDueForTest(id);
+        QCOMPARE(m.errorCountForTest(id), 2);
+        QCOMPARE(dueBefore, *clock + 600);
+
+        // Changing an unrelated setting (theme) must not reset backoff or schedule a fetch.
+        QJsonObject s = m.settings().toJson();
+        s.insert(QStringLiteral("theme"), QStringLiteral("dark"));
+        QVERIFY2(m.updateSettings(s, &err), qPrintable(err));
+        QCOMPARE(m.nextDueForTest(id), dueBefore);
+        QCOMPARE(m.errorCountForTest(id), 2);
+        QVERIFY(!m.isBusy());
+        QSignalSpy changedSpy(&m, &Monitor::snapshotChanged);
+        m.tickForTest();
+        QCOMPARE(changedSpy.count(), 0);
+        QVERIFY(!m.isBusy()); // no provider fetch was started by the settings save
+
+        // Changing the provider configuration itself still reloads and resets the schedule.
+        QJsonObject s2 = m.settings().toJson();
+        QJsonArray providers = s2.value(QStringLiteral("providers")).toArray();
+        for (int i = 0; i < providers.size(); ++i) {
+            QJsonObject p = providers[i].toObject();
+            if (p.value(QStringLiteral("id")).toString() == id)
+                p.insert(QStringLiteral("refreshSeconds"), 120);
+            providers[i] = p;
+        }
+        s2.insert(QStringLiteral("providers"), providers);
+        QVERIFY2(m.updateSettings(s2, &err), qPrintable(err));
+        QCOMPARE(m.errorCountForTest(id), 0);
+        QVERIFY(m.nextDueForTest(id) != dueBefore);
+
+        // Enabling a new provider still reloads the provider set.
+        QJsonObject s3 = m.settings().toJson();
+        providers = s3.value(QStringLiteral("providers")).toArray();
+        for (int i = 0; i < providers.size(); ++i) {
+            QJsonObject p = providers[i].toObject();
+            if (p.value(QStringLiteral("id")).toString() == QStringLiteral("codex"))
+                p.insert(QStringLiteral("enabled"), true);
+            providers[i] = p;
+        }
+        s3.insert(QStringLiteral("providers"), providers);
+        QVERIFY2(m.updateSettings(s3, &err), qPrintable(err));
+        QCOMPARE(m.providerCount(), 6);
     }
 
     void codexAuthLifecycle()

@@ -2,6 +2,16 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.3 — 2027-01-02
+
+### Fixed
+- **Provider backoff now covers degraded errors.** Snapshots with `connection == "degraded"` and a non-empty error (for example Claude/Codex HTTP 403 or 429 rate limits, OpenRouter/API-key permission errors) increment the provider error counter and schedule exponential backoff (2× per failure, 30 s minimum, 1800 s cap) instead of resetting the interval and retrying every few minutes. A real success (`online`, or `degraded` without an error) still resets the counter.
+- **Retry-After is honoured.** `HttpClient` parses the `Retry-After` header (seconds or HTTP date) on 429/503 responses; Claude, Codex, OpenRouter and Hermes propagate it with rate-limit snapshots, and `Monitor` uses it for `nextDue` when it asks for a longer wait than the computed backoff (never blocking the UI).
+- **Saving unrelated settings no longer resets provider schedules.** `Monitor::reloadProviders` preserves each provider's error count and `nextDue` when its configuration and effective refresh interval are unchanged, so changing the theme, thresholds or exchange rates no longer clears backoff or triggers an immediate network fetch. Changing a provider's own settings still reloads and reschedules it.
+
+### Added
+- Regression tests in `tests/test_monitor.cpp`: degraded 403/429 backoff growth and cap, Retry-After override rules, success reset, `backoffSeconds` minimum boundary, and `updateSettings` preserving schedule/error state for unchanged providers while provider config changes still reload.
+
 ## 0.5.2 — 2027-01-02
 
 ### Fixed

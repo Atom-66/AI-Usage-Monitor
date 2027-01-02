@@ -144,12 +144,21 @@ bool Monitor::initialize(QString *error)
 
 void Monitor::reloadProviders()
 {
+    const QMap<QString, QJsonObject> prevConfigs = m_loadedConfigs;
+    const QMap<QString, int> prevIntervals = m_loadedIntervals;
+    const QMap<QString, qint64> prevNextDue = m_nextDue;
+    const QMap<QString, int> prevErrorCount = m_errorCount;
+    const QMap<QString, qint64> prevLastAttempt = m_lastAttempt;
+
     for (auto *p : m_providers)
         p->deleteLater();
     m_providers.clear();
     m_inFlight.clear();
     m_nextDue.clear();
     m_errorCount.clear();
+    m_lastAttempt.clear();
+    m_loadedConfigs.clear();
+    m_loadedIntervals.clear();
     QSet<QString> enabled;
     auto configs = m_settings.providers;
     std::sort(configs.begin(), configs.end(), [](const ProviderConfig &a, const ProviderConfig &b) {
@@ -163,11 +172,26 @@ void Monitor::reloadProviders()
         if (!p)
             continue;
         m_providers.insert(cfg.id, p);
+        const int interval = effectiveInterval(cfg);
+        const QJsonObject cfgJson = cfg.toJson();
+        m_loadedConfigs.insert(cfg.id, cfgJson);
+        m_loadedIntervals.insert(cfg.id, interval);
+        // Unrelated setting changes (theme, thresholds, exchange rates, budgets) must not
+        // reset a provider's backoff or force an immediate network fetch while a retry is due.
+        const bool unchanged = prevConfigs.value(cfg.id) == cfgJson
+                               && prevIntervals.value(cfg.id, -1) == interval
+                               && prevNextDue.contains(cfg.id);
+        if (unchanged) {
+            m_nextDue[cfg.id] = prevNextDue.value(cfg.id);
+            m_errorCount[cfg.id] = prevErrorCount.value(cfg.id, 0);
+            if (prevLastAttempt.contains(cfg.id))
+                m_lastAttempt[cfg.id] = prevLastAttempt.value(cfg.id);
+            continue;
+        }
         const qint64 now = nowSecs();
         const auto it = m_snapshots.find(cfg.id);
         if (it != m_snapshots.end() && it->updatedAt.isValid()) {
             const qint64 age = now - it->updatedAt.toSecsSinceEpoch();
-            const qint64 interval = effectiveInterval(cfg);
             // Use the cache for half of the refresh interval to respect provider rate limits.
             scheduleProvider(cfg.id, age >= qMax<qint64>(30, interval / 2));
         } else {
@@ -812,13 +836,23 @@ void Monitor::handleSnapshot(const ProviderSnapshot &incoming)
 
     const qint64 now = nowSecs();
     const int interval = effectiveInterval(*cfg);
+    const QString errorText = snap.error.trimmed();
+    const bool rateLimited = errorText.contains(QLatin1String("HTTP 429"))
+                             || errorText.contains(QLatin1String("HTTP 403"))
+                             || snap.retryAfterSeconds > 0;
     const bool failed = snap.connection == "error"
+                        || (snap.connection == "degraded" && !errorText.isEmpty())
+                        || rateLimited
                         || snap.authStatus == "unauthorized" || snap.authStatus == "expired"
                         || snap.authStatus == "missing_key" || snap.connection == "not_configured";
     if (failed) {
         const int n = m_errorCount.value(snap.id, 0) + 1;
         m_errorCount[snap.id] = n;
-        m_nextDue[snap.id] = now + backoffSeconds(interval, n);
+        qint64 due = now + backoffSeconds(interval, n);
+        // Honour a server-provided Retry-After when it asks for a longer wait than backoff.
+        if (snap.retryAfterSeconds > 0)
+            due = qMax(due, now + qint64(snap.retryAfterSeconds));
+        m_nextDue[snap.id] = due;
     } else {
         m_errorCount[snap.id] = 0;
         m_nextDue[snap.id] = now + interval;
