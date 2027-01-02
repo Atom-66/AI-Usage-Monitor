@@ -8,6 +8,7 @@ Release assets include:
 - `ai-usage-monitor_<version>_amd64.deb` — Debian / Ubuntu / Linux Mint
 - `ai-usage-monitor-<version>-1.x86_64.rpm` — Fedora / openSUSE / RHEL-family
 - `ai-usage-monitor-<version>-Linux.tar.gz` — generic binary archive
+- `ai-usage-monitor-<version>-src.tar` — deterministic source tarball referenced by `packaging/arch/PKGBUILD` (its pinned SHA-256 is verified by the release workflow)
 - `SHA256SUMS` and `SHA256SUMS.sig` — checksums signed with the Atom-66 Ed25519 release key
 
 One command on any supported Linux distribution (downloads and verifies the latest stable release, selects the native package, installs dependencies, enables the user service and preserves user data):
@@ -26,12 +27,12 @@ curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
-Re-running the install command performs a safe upgrade to the latest stable release without duplicating files or services; legacy unmanaged installs are migrated automatically. Manual packages remain available and can also be built with `packaging/arch/PKGBUILD`, `packaging/fedora/ai-usage-monitor.spec`, `packaging/debian/` or `scripts/build-packages.sh` (`cpack -G DEB`).
+Re-running the install command performs a safe upgrade to the latest stable release without duplicating files or services; legacy unmanaged installs are migrated automatically. Manual packages remain available and can also be rebuilt with `packaging/arch/PKGBUILD` (pinned SHA-256 of the release source tarball `ai-usage-monitor-<version>-src.tar`, `arch=('x86_64')` only) or `scripts/build-packages.sh`, which builds every format whose tools are installed (DEB, RPM, TGZ, Arch via `makepkg`) and reports missing tools explicitly (`--dry-run` lists the plan, `--strict` fails on missing tools).
 
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ai-usage-monitor_0.5.19_amd64.deb
+sudo apt install ./ai-usage-monitor_0.5.20_amd64.deb
 ```
 
 Runtime dependencies: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql,
@@ -41,7 +42,7 @@ Svg, Widgets), SQLite Qt driver. Recommended: `kwallet6` (secure key storage) an
 ### Fedora
 
 ```bash
-sudo dnf install ./ai-usage-monitor-0.5.19-1.*.rpm
+sudo dnf install ./ai-usage-monitor-0.5.20-1.*.rpm
 ```
 
 ### Manual build and install

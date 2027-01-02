@@ -8,6 +8,7 @@ Wydania zawierają:
 - `ai-usage-monitor_<wersja>_amd64.deb` — Debian / Ubuntu / Linux Mint
 - `ai-usage-monitor-<wersja>-1.x86_64.rpm` — Fedora / openSUSE / RHEL
 - `ai-usage-monitor-<wersja>-Linux.tar.gz` — uniwersalne archiwum binarne
+- `ai-usage-monitor-<wersja>-src.tar` — deterministyczny tarball źródeł używany przez `packaging/arch/PKGBUILD` (jego przypięty SHA-256 jest weryfikowany przez workflow wydania)
 - `SHA256SUMS` i `SHA256SUMS.sig` — sumy kontrolne podpisane kluczem Ed25519 Atom-66
 
 Jedna komenda na dowolnej obsługiwanej dystrybucji Linuksa (pobiera i weryfikuje najnowsze stabilne wydanie, wybiera natywny pakiet, doinstalowuje zależności, włącza usługę użytkownika i zachowuje dane użytkownika):
@@ -26,12 +27,12 @@ curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://aiusage.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
-Ponowne uruchomienie komendy instalacyjnej wykonuje bezpieczną aktualizację do najnowszego stabilnego wydania bez duplikowania plików ani usług; starsze instalacje spoza menedżera pakietów są migrowane automatycznie. Ręczne pakiety pozostają dostępne i można je budować przez `packaging/arch/PKGBUILD`, `packaging/fedora/ai-usage-monitor.spec`, `packaging/debian/` lub `scripts/build-packages.sh` (`cpack -G DEB`).
+Ponowne uruchomienie komendy instalacyjnej wykonuje bezpieczną aktualizację do najnowszego stabilnego wydania bez duplikowania plików ani usług; starsze instalacje spoza menedżera pakietów są migrowane automatycznie. Ręczne pakiety pozostają dostępne i można je przebudować przez `packaging/arch/PKGBUILD` (przypięty SHA-256 źródłowego tarballa wydania `ai-usage-monitor-<wersja>-src.tar`, `arch=('x86_64')`) lub `scripts/build-packages.sh`, który buduje każdy format, dla którego zainstalowane są narzędzia (DEB, RPM, TGZ, Arch przez `makepkg`), i jawnie raportuje brakujące narzędzia (`--dry-run` pokazuje plan, `--strict` kończy się błędem przy brakującym narzędziu).
 
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ai-usage-monitor_0.5.19_amd64.deb
+sudo apt install ./ai-usage-monitor_0.5.20_amd64.deb
 ```
 
 Zależności: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql, Svg,
@@ -41,7 +42,7 @@ kluczy) i `plasma-workspace` (aplet Plasma 6).
 ### Fedora
 
 ```bash
-sudo dnf install ./ai-usage-monitor-0.5.19-1.*.rpm
+sudo dnf install ./ai-usage-monitor-0.5.20-1.*.rpm
 ```
 
 ### Ręczne budowanie i instalacja

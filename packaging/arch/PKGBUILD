@@ -1,16 +1,23 @@
 # Maintainer: Atom-66 <wojtekkrawiec66@gmail.com>
 pkgname=ai-usage-monitor
-pkgver=0.5.19
+pkgver=0.5.20
 pkgrel=1
 pkgdesc="Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage"
-arch=('x86_64' 'aarch64')
+# Only x86_64 packages are built and published by the release workflow
+# (ai-usage-monitor-<version>-1-x86_64.pkg.tar.zst).
+arch=('x86_64')
 url="https://github.com/Atom-66/AI-Usage-Monitor"
 license=('GPL-3.0-or-later')
 depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja')
 optdepends=('kwallet: secure storage of API keys' 'plasma-workspace: Plasma 6 applet')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+# Source is the deterministic release source tarball published with the
+# release (scripts/make-source-tarball.py; PKGBUILD itself is excluded via
+# .gitattributes export-ignore). sha256sums is pinned to that exact tarball,
+# checked by makepkg and by the release workflow; refresh it before tagging a
+# release with scripts/update-pkgbuild-checksum.sh.
+source=("$pkgname-$pkgver-src.tar::$url/releases/download/v$pkgver/$pkgname-$pkgver-src.tar")
+sha256sums=('47c78fd9fc84095111eccbabb8c651dd98a48ac32d2e3259f2e2130b78fe94ae')
 _pkgdir="AI-Usage-Monitor-$pkgver"
 
 build() {

@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.19
+Version:        0.5.20
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.20-1
+- Release integrity: the release workflow refuses to overwrite an existing published release (no --clobber), never creates tags implicitly, verifies the deterministic source tarball against the PKGBUILD SHA-256, builds the Arch package with checksum verification, and build-packages.sh builds every available format while reporting missing tools explicitly.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.19-1
 - Localization EN/PL: tray menu and tooltips, notifications and user-visible backend messages (errors, details, unavailable reasons, notes, provider type descriptions, conversion notes) follow the application language; limit names are translated through a single i18n source shared by the app and the Plasma applet; check_i18n.py now detects missing/unused keys and hardcoded QML strings.
 

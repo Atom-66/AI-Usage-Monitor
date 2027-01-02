@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.20 — 2027-01-02
+
+### Fixed
+- **Release workflow no longer overwrites published releases.** The release job now runs `scripts/publish-release.sh`, which never passes `--clobber`: when a release for the tag already exists with published assets (or is already published without assets) it exits with an error, so earlier `SHA256SUMS`/signature artifacts are never replaced; a fix ships as the next SemVer tag. New releases are created with `--verify-tag`, so the workflow never creates tags implicitly. Both tag pushes and manual `workflow_dispatch` runs first verify that the tag exists and points at the checked-out commit, and an early `--check` guard fails before building when the release is already published.
+- **Arch PKGBUILD pins a real SHA-256 and only claims x86_64.** `packaging/arch/PKGBUILD` no longer uses `sha256sums=('SKIP')`; it references the deterministic release source tarball (`ai-usage-monitor-<version>-src.tar`, built from the git tree with fixed metadata by `scripts/make-source-tarball.py`, PKGBUILD excluded via `.gitattributes export-ignore`) and stores its exact 64-hex SHA-256, refreshed with `scripts/update-pkgbuild-checksum.sh`. The release workflow generates the tarball, verifies its hash against the PKGBUILD, publishes it as an asset (covered by the signed `SHA256SUMS`), and builds the Arch package with `makepkg` verifying the checksum instead of `--skipinteg`. `arch` now lists only `x86_64`, matching the packages actually published; `aarch64` was never built.
+- **`scripts/build-packages.sh` builds every available format and reports missing tools.** It builds DEB (needs `dpkg-deb`), RPM (`rpmbuild`), TGZ and the Arch package (`makepkg` + `git`, verifying the PKGBUILD checksum) whenever their tools are installed, prints an explicit `[skip]` reason plus an install hint for each missing tool instead of silently skipping RPM, and supports `--dry-run` (report only), `--skip-tests` and `--strict` (fail when a format is skipped). README/INSTALL document the source tarball asset and the build script behaviour.
+
+### Added
+- `tests/test_packaging.py` (registered as ctest `test_packaging`) checks that `release.yml`/`publish-release.sh` contain no `--clobber`/`--skipinteg` and guard existing releases, simulates the publish flow with a fake `gh` (absent release, empty draft, published release, draft with assets, `--check`), exercises `build-packages.sh --dry-run`/`--strict` with fake tool sets, and verifies source tarball reproducibility, PKGBUILD exclusion and PKGBUILD/SHA-256 equality when the tree is clean.
+- `tests/check_versions.py` rejects `sha256sums=('SKIP')`, non-pinned checksums, non-x86_64 `arch` and a PKGBUILD source that does not point at the release source tarball (with self-test fixtures).
+
 ## 0.5.19 — 2027-01-02
 
 ### Fixed

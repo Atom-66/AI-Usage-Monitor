@@ -56,6 +56,19 @@ def check_root(root):
     pkgbuild = (root / "packaging/arch/PKGBUILD").read_text(encoding="utf-8")
     m = re.search(r"^pkgver=([0-9]+\.[0-9]+\.[0-9]+)", pkgbuild, re.M)
     check("Arch PKGBUILD pkgver", m.group(1) if m else None)
+    if re.search(r"^sha256sums=\(.*SKIP", pkgbuild, re.M):
+        errors.append("Arch PKGBUILD sha256sums must not use SKIP")
+    elif not re.search(r"^sha256sums=\('[0-9a-f]{64}'\)$", pkgbuild, re.M):
+        errors.append("Arch PKGBUILD sha256sums must contain one pinned 64-hex SHA-256")
+    m = re.search(r"^arch=\(([^)]*)\)", pkgbuild, re.M)
+    archs = re.findall(r"'([^']+)'", m.group(1)) if m else []
+    if archs != ["x86_64"]:
+        errors.append(f"Arch PKGBUILD arch must be ('x86_64'), got {archs}")
+    if "$pkgname-$pkgver-src.tar" not in pkgbuild or "/releases/download/v$pkgver/" not in pkgbuild:
+        errors.append(
+            "Arch PKGBUILD source must point at the release source tarball "
+            "($url/releases/download/v$pkgver/$pkgname-$pkgver-src.tar)"
+        )
 
     spec = (root / "packaging/fedora/ai-usage-monitor.spec").read_text(encoding="utf-8")
     m = re.search(r"^Version:\s*([0-9]+\.[0-9]+\.[0-9]+)", spec, re.M)
@@ -98,7 +111,12 @@ def check_root(root):
 FIXTURE_FILES = {
     "CMakeLists.txt": "project(AIUsageMonitor VERSION 1.2.3 LANGUAGES CXX)\n",
     "plasma-applet/package/metadata.json": json.dumps({"KPlugin": {"Version": "1.2.3"}}) + "\n",
-    "packaging/arch/PKGBUILD": "pkgver=1.2.3\n",
+    "packaging/arch/PKGBUILD": (
+        "pkgver=1.2.3\n"
+        "arch=('x86_64')\n"
+        "source=(\"$pkgname-$pkgver-src.tar::$url/releases/download/v$pkgver/$pkgname-$pkgver-src.tar\")\n"
+        "sha256sums=('" + "a" * 64 + "')\n"
+    ),
     "packaging/fedora/ai-usage-monitor.spec": "Version: 1.2.3\n",
     "CHANGELOG.md": "## 1.2.3\n- current\n\n## 0.1.0\n- historical\n",
     "website/index.html": "<span>Download v1.2.3</span>\n",
@@ -162,6 +180,13 @@ def self_test(script):
                        "docs/ARCHITECTURE.md", "stale docs version")
         expect_failure("website/index.html", "<span>Download v0.1.0</span>\n",
                        "website/index.html", "stale website version")
+        pkg = FIXTURE_FILES["packaging/arch/PKGBUILD"]
+        expect_failure("packaging/arch/PKGBUILD", pkg.replace("sha256sums=('" + "a" * 64 + "')", "sha256sums=('SKIP')"),
+                       "SKIP", "PKGBUILD sha256sums SKIP")
+        expect_failure("packaging/arch/PKGBUILD", pkg.replace("'x86_64'", "'x86_64' 'aarch64'"),
+                       "arch must be", "PKGBUILD unbuilt aarch64 arch")
+        expect_failure("packaging/arch/PKGBUILD", pkg.replace("a" * 64, "abc123"),
+                       "PKGBUILD sha256sums", "PKGBUILD malformed checksum")
     return failures
 
 

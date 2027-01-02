@@ -131,8 +131,11 @@ sudo cmake --install build --prefix /usr
 ```
 
 Pakiety: `cd build && cpack -G DEB`, `cpack -G RPM`, `cpack -G TGZ` lub
-`scripts/build-packages.sh`. Pliki `PKGBUILD` (Arch) i `.spec` (Fedora) są w
-`packaging/`.
+`scripts/build-packages.sh` (buduje każdy format, dla którego zainstalowane są
+narzędzia — DEB, RPM, TGZ i pakiet Arch przez `makepkg` — i jawnie raportuje brakujące
+narzędzia zamiast po cichu pomijać formaty; `--dry-run` tylko raportuje plan,
+`--strict` kończy się błędem przy brakującym narzędziu). Plik `PKGBUILD` (Arch,
+przypięty SHA-256 źródłowego tarballa wydania) i `.spec` (Fedora) są w `packaging/`.
 
 ### Instalacja jedną komendą (Linux)
 

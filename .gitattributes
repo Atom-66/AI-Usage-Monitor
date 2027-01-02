@@ -1,0 +1,4 @@
+# The Arch PKGBUILD carries the checksum of the release source tarball, so it must
+# not be part of that tarball. Keeping it out of git archives makes the checksum
+# a stable fixed point and keeps GitHub archives and our own source tarball alike.
+packaging/arch/PKGBUILD export-ignore
