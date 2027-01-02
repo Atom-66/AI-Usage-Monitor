@@ -17,7 +17,7 @@ optdepends=('kwallet: secure storage of API keys' 'plasma-workspace: Plasma 6 ap
 # checked by makepkg and by the release workflow; refresh it before tagging a
 # release with scripts/update-pkgbuild-checksum.sh.
 source=("$pkgname-$pkgver-src.tar::$url/releases/download/v$pkgver/$pkgname-$pkgver-src.tar")
-sha256sums=('47c78fd9fc84095111eccbabb8c651dd98a48ac32d2e3259f2e2130b78fe94ae')
+sha256sums=('a48d2b6c0745a340aa791c4a55d2a86e46ffefd1117f2397b6eeb4bb16735390')
 _pkgdir="AI-Usage-Monitor-$pkgver"
 
 build() {

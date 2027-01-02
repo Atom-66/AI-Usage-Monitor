@@ -53,22 +53,26 @@ def check_root(root):
     meta = json.loads((root / "plasma-applet/package/metadata.json").read_text(encoding="utf-8"))
     check("Plasma applet metadata KPlugin.Version", meta.get("KPlugin", {}).get("Version"))
 
-    pkgbuild = (root / "packaging/arch/PKGBUILD").read_text(encoding="utf-8")
-    m = re.search(r"^pkgver=([0-9]+\.[0-9]+\.[0-9]+)", pkgbuild, re.M)
-    check("Arch PKGBUILD pkgver", m.group(1) if m else None)
-    if re.search(r"^sha256sums=\(.*SKIP", pkgbuild, re.M):
-        errors.append("Arch PKGBUILD sha256sums must not use SKIP")
-    elif not re.search(r"^sha256sums=\('[0-9a-f]{64}'\)$", pkgbuild, re.M):
-        errors.append("Arch PKGBUILD sha256sums must contain one pinned 64-hex SHA-256")
-    m = re.search(r"^arch=\(([^)]*)\)", pkgbuild, re.M)
-    archs = re.findall(r"'([^']+)'", m.group(1)) if m else []
-    if archs != ["x86_64"]:
-        errors.append(f"Arch PKGBUILD arch must be ('x86_64'), got {archs}")
-    if "$pkgname-$pkgver-src.tar" not in pkgbuild or "/releases/download/v$pkgver/" not in pkgbuild:
-        errors.append(
-            "Arch PKGBUILD source must point at the release source tarball "
-            "($url/releases/download/v$pkgver/$pkgname-$pkgver-src.tar)"
-        )
+    pkgbuild_path = root / "packaging/arch/PKGBUILD"
+    # The release source tarball intentionally excludes PKGBUILD (it stores the
+    # tarball's own SHA-256), so package builds from that tarball skip its checks.
+    pkgbuild = pkgbuild_path.read_text(encoding="utf-8") if pkgbuild_path.is_file() else ""
+    if pkgbuild:
+        m = re.search(r"^pkgver=([0-9]+\.[0-9]+\.[0-9]+)", pkgbuild, re.M)
+        check("Arch PKGBUILD pkgver", m.group(1) if m else None)
+        if re.search(r"^sha256sums=\(.*SKIP", pkgbuild, re.M):
+            errors.append("Arch PKGBUILD sha256sums must not use SKIP")
+        elif not re.search(r"^sha256sums=\('[0-9a-f]{64}'\)$", pkgbuild, re.M):
+            errors.append("Arch PKGBUILD sha256sums must contain one pinned 64-hex SHA-256")
+        m = re.search(r"^arch=\(([^)]*)\)", pkgbuild, re.M)
+        archs = re.findall(r"'([^']+)'", m.group(1)) if m else []
+        if archs != ["x86_64"]:
+            errors.append(f"Arch PKGBUILD arch must be ('x86_64'), got {archs}")
+        if "$pkgname-$pkgver-src.tar" not in pkgbuild or "/releases/download/v$pkgver/" not in pkgbuild:
+            errors.append(
+                "Arch PKGBUILD source must point at the release source tarball "
+                "($url/releases/download/v$pkgver/$pkgname-$pkgver-src.tar)"
+            )
 
     spec = (root / "packaging/fedora/ai-usage-monitor.spec").read_text(encoding="utf-8")
     m = re.search(r"^Version:\s*([0-9]+\.[0-9]+\.[0-9]+)", spec, re.M)

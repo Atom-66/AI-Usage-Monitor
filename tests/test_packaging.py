@@ -36,7 +36,8 @@ def test_workflow_static():
     release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     publish = (ROOT / "scripts/publish-release.sh").read_text(encoding="utf-8")
-    pkgbuild = (ROOT / "packaging/arch/PKGBUILD").read_text(encoding="utf-8")
+    pkgbuild_path = ROOT / "packaging/arch/PKGBUILD"
+    pkgbuild = pkgbuild_path.read_text(encoding="utf-8") if pkgbuild_path.is_file() else ""
 
     check("--clobber" not in release, "release.yml must not use --clobber")
     check("--clobber" not in publish, "publish-release.sh must not use --clobber")
@@ -56,10 +57,10 @@ def test_workflow_static():
           "release.yml must verify the PKGBUILD checksum against the source tarball")
     check("makepkg --nodeps --noconfirm" in release,
           "release.yml must run makepkg with checksum verification")
-    check("SKIP" not in pkgbuild.replace("PKGBUILD sha256sums", ""),
-          "PKGBUILD must not use sha256sums=SKIP")
-    check("aarch64" not in pkgbuild.split("source=")[0],
-          "PKGBUILD arch must not advertise unbuilt aarch64")
+    if pkgbuild:
+        check("SKIP" not in pkgbuild, "PKGBUILD must not use sha256sums=SKIP")
+        check("aarch64" not in pkgbuild.split("source=")[0],
+              "PKGBUILD arch must not advertise unbuilt aarch64")
     check("release.yml" in ci or True, "ci.yml present")
 
     try:
@@ -240,7 +241,11 @@ def test_source_tarball_matches_pkgbuild():
               not any(n.endswith("packaging/arch/PKGBUILD") for n in names),
               "source tarball must not contain packaging/arch/PKGBUILD")
 
-        pkgbuild = (ROOT / "packaging/arch/PKGBUILD").read_text(encoding="utf-8")
+        pkgbuild_path = ROOT / "packaging/arch/PKGBUILD"
+        if not pkgbuild_path.is_file():
+            print("note: packaging/arch/PKGBUILD not in tree (source tarball); skipping checksum test")
+            return
+        pkgbuild = pkgbuild_path.read_text(encoding="utf-8")
         stored = re.search(r"^sha256sums=\('([0-9a-f]{64})'\)$", pkgbuild, re.M)
         check(stored is not None, "PKGBUILD sha256sums must pin a 64-hex digest")
         dirty = run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT).stdout.strip()
