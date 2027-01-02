@@ -183,7 +183,10 @@ struct AppSettings {
 
     QJsonObject toJson() const;
     static AppSettings fromJson(const QJsonObject &o);
-    AppSettings withDefaults() const;
+    // Normalizes out-of-range values to safe defaults and reports every change in warnings.
+    AppSettings withDefaults(QStringList *warnings = nullptr) const;
+    // Strict range check: rejects invalid values instead of silently rewriting them.
+    bool validate(QString *error = nullptr) const;
 };
 
 struct HistoryStats {

@@ -342,22 +342,115 @@ AppSettings AppSettings::fromJson(const QJsonObject &o)
     return s;
 }
 
-AppSettings AppSettings::withDefaults() const
+AppSettings AppSettings::withDefaults(QStringList *warnings) const
 {
     AppSettings s = *this;
-    if (s.refreshSeconds < 30)
+    const auto warn = [warnings](const QString &message) {
+        if (warnings)
+            warnings->append(message);
+    };
+    if (s.refreshSeconds < 30 || s.refreshSeconds > 86400) {
+        warn(QStringLiteral("refreshSeconds %1 out of range 30..86400, using 300")
+                 .arg(s.refreshSeconds));
         s.refreshSeconds = 300;
-    if (s.historyRetentionDays < 1)
+    }
+    if (s.historyRetentionDays < 1 || s.historyRetentionDays > 3650) {
+        warn(QStringLiteral("historyRetentionDays %1 out of range 1..3650, using 90")
+                 .arg(s.historyRetentionDays));
         s.historyRetentionDays = 90;
-    if (s.warnThreshold <= 0 || s.warnThreshold >= s.highThreshold)
-        s.warnThreshold = 60;
-    if (s.highThreshold < s.warnThreshold || s.highThreshold >= s.criticalThreshold)
-        s.highThreshold = 80;
-    if (s.criticalThreshold <= s.highThreshold || s.criticalThreshold > 100)
-        s.criticalThreshold = 95;
-    if (s.language != "pl")
+    }
+    const auto thresholdsValid = [](int w, int h, int c) {
+        return w > 0 && h > w && c > h && c <= 100;
+    };
+    if (!thresholdsValid(s.warnThreshold, s.highThreshold, s.criticalThreshold)) {
+        warn(QStringLiteral("thresholds %1/%2/%3 violate 0 < warn < high < critical <= 100, using safe values")
+                 .arg(s.warnThreshold).arg(s.highThreshold).arg(s.criticalThreshold));
+        if (s.warnThreshold <= 0 || s.warnThreshold >= 100 || s.warnThreshold >= s.highThreshold)
+            s.warnThreshold = 60;
+        if (s.highThreshold <= s.warnThreshold || s.highThreshold >= 100
+            || s.highThreshold >= s.criticalThreshold)
+            s.highThreshold = 80;
+        if (s.criticalThreshold <= s.highThreshold || s.criticalThreshold > 100)
+            s.criticalThreshold = 95;
+        if (!thresholdsValid(s.warnThreshold, s.highThreshold, s.criticalThreshold)) {
+            s.warnThreshold = 60;
+            s.highThreshold = 80;
+            s.criticalThreshold = 95;
+        }
+    }
+    if (s.language != "pl" && s.language != "en") {
+        warn(QStringLiteral("unsupported language %1, using en").arg(s.language));
         s.language = "en";
+    }
+    for (auto it = s.exchangeRates.begin(); it != s.exchangeRates.end();) {
+        if (!std::isfinite(it.value()) || it.value() < 0) {
+            warn(QStringLiteral("exchangeRates[%1]=%2 is negative or not finite, removed")
+                     .arg(it.key()).arg(it.value()));
+            it = s.exchangeRates.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto &p : s.providers) {
+        const QString id = p.id.isEmpty() ? p.type : p.id;
+        if (!std::isfinite(p.monthlyBudget) || p.monthlyBudget < 0) {
+            warn(QStringLiteral("provider %1 monthlyBudget %2 must be >= 0, using 0")
+                     .arg(id).arg(p.monthlyBudget));
+            p.monthlyBudget = 0;
+        }
+        if (!std::isfinite(p.lowBalanceThreshold) || p.lowBalanceThreshold < 0) {
+            warn(QStringLiteral("provider %1 lowBalanceThreshold %2 must be >= 0, using 0")
+                     .arg(id).arg(p.lowBalanceThreshold));
+            p.lowBalanceThreshold = 0;
+        }
+        if (p.refreshSeconds != 0
+            && (!std::isfinite(p.refreshSeconds) || p.refreshSeconds < 30 || p.refreshSeconds > 86400)) {
+            warn(QStringLiteral("provider %1 refreshSeconds %2 out of range 30..86400 (0 = global), using 0")
+                     .arg(id).arg(p.refreshSeconds));
+            p.refreshSeconds = 0;
+        }
+    }
     return s;
+}
+
+bool AppSettings::validate(QString *error) const
+{
+    const auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (refreshSeconds < 30 || refreshSeconds > 86400)
+        return fail(QStringLiteral("refreshSeconds must be between 30 and 86400 (got %1)")
+                        .arg(refreshSeconds));
+    if (historyRetentionDays < 1 || historyRetentionDays > 3650)
+        return fail(QStringLiteral("historyRetentionDays must be between 1 and 3650 (got %1)")
+                        .arg(historyRetentionDays));
+    if (!(warnThreshold > 0 && highThreshold > warnThreshold
+          && criticalThreshold > highThreshold && criticalThreshold <= 100))
+        return fail(QStringLiteral("thresholds must satisfy 0 < warn < high < critical <= 100 (got %1/%2/%3)")
+                        .arg(warnThreshold).arg(highThreshold).arg(criticalThreshold));
+    if (language != "en" && language != "pl")
+        return fail(QStringLiteral("language must be en or pl (got %1)").arg(language));
+    for (auto it = exchangeRates.constBegin(); it != exchangeRates.constEnd(); ++it) {
+        if (!std::isfinite(it.value()) || it.value() < 0)
+            return fail(QStringLiteral("exchangeRates[%1] must be a non-negative number (got %2)")
+                            .arg(it.key()).arg(it.value()));
+    }
+    for (const auto &p : providers) {
+        const QString id = p.id.isEmpty() ? p.type : p.id;
+        if (!std::isfinite(p.monthlyBudget) || p.monthlyBudget < 0)
+            return fail(QStringLiteral("provider %1 monthlyBudget must be >= 0 (got %2)")
+                            .arg(id).arg(p.monthlyBudget));
+        if (!std::isfinite(p.lowBalanceThreshold) || p.lowBalanceThreshold < 0)
+            return fail(QStringLiteral("provider %1 lowBalanceThreshold must be >= 0 (got %2)")
+                            .arg(id).arg(p.lowBalanceThreshold));
+        if (p.refreshSeconds != 0
+            && (!std::isfinite(p.refreshSeconds) || p.refreshSeconds < 30 || p.refreshSeconds > 86400))
+            return fail(QStringLiteral("provider %1 refreshSeconds must be 0 or between 30 and 86400 (got %2)")
+                            .arg(id).arg(p.refreshSeconds));
+    }
+    return true;
 }
 
 QJsonObject HistoryStats::toJson() const { return {}; }

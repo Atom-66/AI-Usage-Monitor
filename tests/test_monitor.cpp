@@ -2,6 +2,9 @@
 #include "core/codexauth.h"
 #include "providers/helpers.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -9,10 +12,19 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <memory>
+#include <sys/stat.h>
 
 using namespace aium;
 
 namespace {
+mode_t modeOf(const QString &path)
+{
+    struct stat st {};
+    if (::stat(QFile::encodeName(path).constData(), &st) != 0)
+        return 0;
+    return st.st_mode & 0777;
+}
+
 const ProviderConfig *findProvider(const AppSettings &settings, const QString &id)
 {
     for (const auto &p : settings.providers)
@@ -514,7 +526,169 @@ private slots:
         QCOMPARE(m.settings().providers.size(), before);
     }
 
+    void corruptConfigIsBackedUpAndReported()
+    {
+        ScopedTestEnv env;
+        const QString cfg = env.dir.path() + "/config.json";
+        const QByteArray raw = "{\"providers\": [ this is not valid json";
+        {
+            QFile f(cfg);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write(raw), qint64(raw.size()));
+        }
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        const QJsonObject diag = m.diagnostics();
+        QVERIFY(!diag.value("configError").toString().isEmpty());
+        QVERIFY(diag.value("configError").toString().contains("corrupt"));
+        const QString backup = diag.value("configBackup").toString();
+        QVERIFY(backup.contains(".corrupt-"));
+        QVERIFY(QFileInfo(backup).fileName().startsWith("config.json.corrupt-"));
+        QVERIFY(QFile::exists(backup));
+        QFile bf(backup);
+        QVERIFY(bf.open(QIODevice::ReadOnly));
+        QCOMPARE(bf.readAll(), raw);
+        bf.close();
+        QCOMPARE(modeOf(backup), mode_t(0600));
+        QVERIFY(diag.value("configWarnings").isArray());
+
+        // Defaults are active again and the rewritten config is valid and private.
+        QCOMPARE(m.settings().providers.size(), 11);
+        QCOMPARE(modeOf(cfg), mode_t(0600));
+        QFile cf(cfg);
+        QVERIFY(cf.open(QIODevice::ReadOnly));
+        const QJsonDocument doc = QJsonDocument::fromJson(cf.readAll());
+        QVERIFY(doc.isObject());
+        QCOMPARE(doc.object().value("providers").toArray().size(), 11);
+        // Diagnostics keeps reporting the preserved corrupt file across calls.
+        QCOMPARE(m.diagnostics().value("configBackup").toString(), backup);
+    }
+
+    void invalidConfigValuesAreReportedNotSilentlyDropped()
+    {
+        ScopedTestEnv env;
+        const QString cfg = env.dir.path() + "/config.json";
+        QJsonObject o;
+        o.insert("refreshSeconds", 5);
+        o.insert("historyRetentionDays", 9999);
+        o.insert("warnThreshold", 90);
+        o.insert("highThreshold", 80);
+        o.insert("criticalThreshold", 150);
+        o.insert("exchangeRates", QJsonObject{{"EUR", -1.0}, {"GBP", 1.2}});
+        o.insert("providers", QJsonArray{});
+        {
+            QFile f(cfg);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QJsonDocument(o).toJson());
+        }
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        QCOMPARE(m.settings().refreshSeconds, 300);
+        QCOMPARE(m.settings().historyRetentionDays, 90);
+        QCOMPARE(m.settings().warnThreshold, 60);
+        QCOMPARE(m.settings().highThreshold, 80);
+        QCOMPARE(m.settings().criticalThreshold, 95);
+        QVERIFY(!m.settings().exchangeRates.contains("EUR"));
+        QCOMPARE(m.settings().exchangeRates.value("GBP"), 1.2);
+        const QJsonObject diag = m.diagnostics();
+        QVERIFY(diag.value("configError").toString().isEmpty());
+        const QJsonArray warnings = diag.value("configWarnings").toArray();
+        QVERIFY(warnings.size() >= 4);
+    }
+
+    void updateSettingsRejectsOutOfRange()
+    {
+        ScopedTestEnv env;
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        const QJsonObject original = m.settings().toJson();
+        QJsonObject bad = original;
+        bad.insert("refreshSeconds", 5);
+        err.clear();
+        QVERIFY(!m.updateSettings(bad, &err));
+        QVERIFY(err.contains("refreshSeconds"));
+        QCOMPARE(m.settings().refreshSeconds, 300);
+
+        QJsonObject badThresholds = original;
+        badThresholds.insert("warnThreshold", 90);
+        err.clear();
+        QVERIFY(!m.updateSettings(badThresholds, &err));
+        QVERIFY(err.contains("threshold"));
+        QCOMPARE(m.settings().warnThreshold, 60);
+
+        QJsonObject badBudget = original;
+        QJsonArray providers = badBudget.value("providers").toArray();
+        QJsonObject p = providers.first().toObject();
+        p.insert("monthlyBudget", -3.0);
+        providers[0] = p;
+        badBudget.insert("providers", providers);
+        err.clear();
+        QVERIFY(!m.updateSettings(badBudget, &err));
+        QVERIFY(err.contains("monthlyBudget"));
+        QCOMPARE(m.settings().providers.first().monthlyBudget, 0.0);
+
+        QJsonObject badRate = original;
+        badRate.insert("exchangeRates", QJsonObject{{"EUR", -0.5}});
+        err.clear();
+        QVERIFY(!m.updateSettings(badRate, &err));
+        QVERIFY(err.contains("exchangeRates"));
+
+        // Rejected saves never touch the valid config on disk.
+        SettingsStore store(cfgPath(env));
+        const SettingsLoadResult loaded = store.loadWithInfo();
+        QVERIFY(loaded.error.isEmpty());
+        QVERIFY(loaded.warnings.isEmpty());
+        QCOMPARE(loaded.settings.refreshSeconds, 300);
+    }
+
+    void snapshotCacheIsPrivateAndAtomic()
+    {
+        ScopedTestEnv env;
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        ProviderSnapshot snap;
+        snap.id = "opencode-go";
+        snap.type = "opencode-go";
+        snap.name = "OpenCode Go";
+        snap.connection = "online";
+        snap.authStatus = "authorized";
+        snap.confidence = "live";
+        snap.updatedAt = QDateTime::currentDateTimeUtc();
+        m.handleSnapshotForTest(snap);
+        const QString cachePath = SettingsStore::cacheDir() + "/snapshot.json";
+        QVERIFY(QFile::exists(cachePath));
+        QCOMPARE(modeOf(cachePath), mode_t(0600));
+        QCOMPARE(modeOf(SettingsStore::cacheDir()), mode_t(0700));
+        QFile f(cachePath);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray first = f.readAll();
+        f.close();
+        QVERIFY(!first.isEmpty());
+        QVERIFY(QJsonDocument::fromJson(first).isObject());
+
+        // A failed cache write keeps the previous snapshot intact.
+        const QString cacheDir = SettingsStore::cacheDir();
+        QCOMPARE(QFile::setPermissions(cacheDir, QFileDevice::ReadOwner | QFileDevice::ExeOwner), true);
+        ProviderSnapshot second = snap;
+        second.updatedAt = QDateTime::currentDateTimeUtc().addSecs(5);
+        m.handleSnapshotForTest(second);
+        QCOMPARE(QFile::setPermissions(cacheDir,
+                                       QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                           | QFileDevice::ExeOwner), true);
+        QFile f2(cachePath);
+        QVERIFY(f2.open(QIODevice::ReadOnly));
+        QCOMPARE(f2.readAll(), first);
+    }
+
 private:
+    static QString cfgPath(const ScopedTestEnv &env)
+    {
+        return env.dir.path() + "/config.json";
+    }
     QTemporaryDir m_dir;
 };
 

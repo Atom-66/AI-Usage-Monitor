@@ -2,6 +2,16 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.4 — 2027-01-02
+
+### Fixed
+- **Atomic, private config and cache writes.** `SettingsStore::save`, corrupt-config backups and `Monitor::persistSnapshot` now write through `QSaveFile` with `setDirectWriteFallback(false)`, owner-only `0600` file permissions and `0700` config/cache directories. A failed write leaves the previous config or snapshot untouched instead of removing it first.
+- **Corrupt configuration is preserved and reported.** When `config.json` is unreadable, invalid JSON or not a JSON object, `SettingsStore::loadWithInfo` stores the original bytes as `config.json.corrupt-<timestamp>` (0600) and returns defaults with an error; `Monitor::initialize` reports it in diagnostics (`configError`, `configBackup`) rather than overwriting the only copy silently. Defaults are written only after the backup succeeded.
+
+### Added
+- **Range validation with explicit feedback.** `AppSettings::withDefaults` now validates `refreshSeconds` (30..86400), `historyRetentionDays` (1..3650), thresholds (`0 < warn < high < critical <= 100`), non-negative exchange rates, budgets and low-balance thresholds, plus per-provider refresh intervals, and returns every normalization as a warning (`configWarnings` in diagnostics). `AppSettings::validate` and `SettingsStore::save` reject out-of-range values instead of silently rewriting them, and `Monitor::updateSettings` returns the validation error to the UI.
+- Regression tests for missing config defaults, corrupt JSON backup + diagnostics, private atomic saves (failed write keeps old file), private snapshot cache and validation boundaries.
+
 ## 0.5.3 — 2027-01-02
 
 ### Fixed

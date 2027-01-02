@@ -1,10 +1,37 @@
 #include "core/model.h"
 #include "core/settings.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
 #include <QtTest>
+#include <sys/stat.h>
 
 using namespace aium;
+
+namespace {
+QByteArray readAll(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return f.readAll();
+}
+
+mode_t modeOf(const QString &path)
+{
+    struct stat st {};
+    if (::stat(QFile::encodeName(path).constData(), &st) != 0)
+        return 0;
+    return st.st_mode & 0777;
+}
+
+constexpr mode_t ownerOnlyFile() { return 0600; }
+constexpr mode_t ownerOnlyDir() { return 0700; }
+} // namespace
 
 class TestModel : public QObject {
     Q_OBJECT
@@ -126,6 +153,233 @@ private slots:
         QCOMPARE(v.highThreshold, 80);
         QCOMPARE(v.criticalThreshold, 95);
         QCOMPARE(v.language, QString("en"));
+    }
+
+    void settingsValidationRangesAndWarnings()
+    {
+        // Valid boundaries are preserved without warnings.
+        AppSettings ok;
+        ok.refreshSeconds = 30;
+        ok.historyRetentionDays = 1;
+        ok.warnThreshold = 1;
+        ok.highThreshold = 2;
+        ok.criticalThreshold = 100;
+        ok.exchangeRates.insert("USD", 0.0);
+        ProviderConfig p;
+        p.id = "p1";
+        p.refreshSeconds = 86400;
+        p.monthlyBudget = 0;
+        p.lowBalanceThreshold = 0;
+        ok.providers.append(p);
+        QStringList okWarnings;
+        const AppSettings okv = ok.withDefaults(&okWarnings);
+        QVERIFY(okWarnings.isEmpty());
+        QCOMPARE(okv.refreshSeconds, 30);
+        QCOMPARE(okv.historyRetentionDays, 1);
+        QCOMPARE(okv.warnThreshold, 1);
+        QCOMPARE(okv.criticalThreshold, 100);
+        QVERIFY(okv.exchangeRates.contains("USD"));
+        QCOMPARE(okv.providers.first().refreshSeconds, 86400);
+        QVERIFY(okv.validate());
+
+        // Upper boundaries normalize with explicit warnings instead of silent rewriting.
+        AppSettings bad;
+        bad.refreshSeconds = 86401;
+        bad.historyRetentionDays = 3651;
+        bad.warnThreshold = 90;
+        bad.highThreshold = 80;
+        bad.criticalThreshold = 101;
+        bad.language = "de";
+        bad.exchangeRates.insert("EUR", -1.5);
+        bad.exchangeRates.insert("GBP", 1.2);
+        ProviderConfig bp;
+        bp.id = "p2";
+        bp.refreshSeconds = 10;
+        bp.monthlyBudget = -5;
+        bp.lowBalanceThreshold = -0.1;
+        bad.providers.append(bp);
+        QStringList warnings;
+        const AppSettings v = bad.withDefaults(&warnings);
+        QCOMPARE(v.refreshSeconds, 300);
+        QCOMPARE(v.historyRetentionDays, 90);
+        QCOMPARE(v.warnThreshold, 60);
+        QCOMPARE(v.highThreshold, 80);
+        QCOMPARE(v.criticalThreshold, 95);
+        QCOMPARE(v.language, QString("en"));
+        QVERIFY(!v.exchangeRates.contains("EUR"));
+        QCOMPARE(v.exchangeRates.value("GBP"), 1.2);
+        QCOMPARE(v.providers.first().refreshSeconds, 0.0);
+        QCOMPARE(v.providers.first().monthlyBudget, 0.0);
+        QCOMPARE(v.providers.first().lowBalanceThreshold, 0.0);
+        QVERIFY(warnings.size() >= 8);
+        QVERIFY(v.validate());
+
+        // Boundary just below the lower limits.
+        AppSettings low;
+        low.refreshSeconds = 29;
+        low.historyRetentionDays = 0;
+        low.warnThreshold = 0;
+        QStringList lowWarnings;
+        const AppSettings lv = low.withDefaults(&lowWarnings);
+        QCOMPARE(lv.refreshSeconds, 300);
+        QCOMPARE(lv.historyRetentionDays, 90);
+        QVERIFY(!lowWarnings.isEmpty());
+        QVERIFY(lv.validate());
+
+        // validate() rejects invalid settings and names the offending field.
+        QString err;
+        QVERIFY(!bad.validate(&err));
+        QVERIFY(err.contains("refreshSeconds"));
+        AppSettings negBudget;
+        negBudget.providers.append(bp);
+        negBudget.providers.first().refreshSeconds = 0;
+        err.clear();
+        QVERIFY(!negBudget.validate(&err));
+        QVERIFY(err.contains("monthlyBudget"));
+        AppSettings badRate;
+        badRate.exchangeRates.insert("EUR", -1);
+        err.clear();
+        QVERIFY(!badRate.validate(&err));
+        QVERIFY(err.contains("exchangeRates"));
+    }
+
+    void settingsStoreMissingFileReturnsDefaults()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + "/cfg/config.json";
+        SettingsStore store(path);
+        QStringList warnings;
+        const SettingsLoadResult res = store.loadWithInfo();
+        QVERIFY(res.error.isEmpty());
+        QVERIFY(res.backupPath.isEmpty());
+        QVERIFY(res.warnings.isEmpty());
+        QVERIFY(!QFileInfo::exists(path));
+        QCOMPARE(res.settings.refreshSeconds, 300);
+        QCOMPARE(res.settings.warnThreshold, 60);
+        QVERIFY(res.settings.providers.isEmpty());
+        const AppSettings viaLoad = store.load(&warnings);
+        QVERIFY(warnings.isEmpty());
+        QCOMPARE(viaLoad.refreshSeconds, 300);
+        // No stray backup files from a missing config.
+        QCOMPARE(QDir(dir.path() + "/cfg").exists() ? QDir(dir.path() + "/cfg").entryList(QDir::Files).size() : 0, 0);
+    }
+
+    void settingsStoreCorruptJsonBacksUpAndReports()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + "/cfg/config.json";
+        QVERIFY(QDir().mkpath(dir.path() + "/cfg"));
+        const QByteArray raw = "{\"refreshSeconds\": 600, \"providers\": [ broken";
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write(raw), qint64(raw.size()));
+        }
+        SettingsStore store(path);
+        const SettingsLoadResult res = store.loadWithInfo();
+        QVERIFY(!res.error.isEmpty());
+        QVERIFY(res.error.contains("corrupt"));
+        QVERIFY(!res.backupPath.isEmpty());
+        QVERIFY(QFileInfo(res.backupPath).fileName().startsWith("config.json.corrupt-"));
+        QCOMPARE(readAll(res.backupPath), raw);
+        QCOMPARE(modeOf(res.backupPath), ownerOnlyFile());
+        QCOMPARE(modeOf(dir.path() + "/cfg"), ownerOnlyDir());
+        // Defaults are returned, the corrupt original is untouched and preserved.
+        QCOMPARE(res.settings.refreshSeconds, 300);
+        QCOMPARE(res.settings.warnThreshold, 60);
+        QCOMPARE(readAll(path), raw);
+        QVERIFY(QFile::exists(path));
+
+        // Non-object JSON (valid JSON but not a config object) is treated as corrupt too.
+        const QString arrayPath = dir.path() + "/cfg2/config.json";
+        QVERIFY(QDir().mkpath(dir.path() + "/cfg2"));
+        {
+            QFile f(arrayPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[]");
+        }
+        SettingsStore store2(arrayPath);
+        const SettingsLoadResult res2 = store2.loadWithInfo();
+        QVERIFY(!res2.error.isEmpty());
+        QVERIFY(!res2.backupPath.isEmpty());
+        QCOMPARE(readAll(res2.backupPath), QByteArray("[]"));
+        QCOMPARE(modeOf(res2.backupPath), ownerOnlyFile());
+    }
+
+    void settingsStoreSaveIsPrivateAndAtomic()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfgDir = dir.path() + "/cfg";
+        const QString path = cfgDir + "/config.json";
+        SettingsStore store(path);
+
+        AppSettings s;
+        s.refreshSeconds = 600;
+        s.warnThreshold = 50;
+        s.highThreshold = 70;
+        s.criticalThreshold = 90;
+        s.exchangeRates.insert("EUR", 1.1);
+        QString err;
+        QVERIFY2(store.save(s, &err), qPrintable(err));
+        QVERIFY(QFile::exists(path));
+        QCOMPARE(modeOf(path), ownerOnlyFile());
+        QCOMPARE(modeOf(cfgDir), ownerOnlyDir());
+        QVERIFY(!QFile::exists(path + ".tmp"));
+        const SettingsLoadResult loaded = store.loadWithInfo();
+        QVERIFY(loaded.error.isEmpty());
+        QVERIFY(loaded.warnings.isEmpty());
+        QCOMPARE(loaded.settings.refreshSeconds, 600);
+        QCOMPARE(loaded.settings.warnThreshold, 50);
+        QCOMPARE(loaded.settings.exchangeRates.value("EUR"), 1.1);
+
+        // Invalid settings are rejected and the existing valid file is not touched.
+        AppSettings invalid = s;
+        invalid.refreshSeconds = 5;
+        err.clear();
+        QVERIFY(!store.save(invalid, &err));
+        QVERIFY(err.contains("refreshSeconds"));
+        QCOMPARE(store.loadWithInfo().settings.refreshSeconds, 600);
+
+        // Simulated I/O failure (read-only directory): the old config survives intact.
+        const QByteArray before = readAll(path);
+        QCOMPARE(QFile::setPermissions(cfgDir, QFileDevice::ReadOwner | QFileDevice::ExeOwner), true);
+        AppSettings next = s;
+        next.refreshSeconds = 900;
+        err.clear();
+        QVERIFY(!store.save(next, &err));
+        QVERIFY(!err.isEmpty());
+        QCOMPARE(QFile::setPermissions(cfgDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner), true);
+        QCOMPARE(readAll(path), before);
+        QCOMPARE(store.loadWithInfo().settings.refreshSeconds, 600);
+        QVERIFY(!QFile::exists(path + ".tmp"));
+    }
+
+    void settingsStoreExistingLooseDirIsTightened()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfgDir = dir.path() + "/loose";
+        QVERIFY(QDir().mkpath(cfgDir));
+        QCOMPARE(QFile::setPermissions(cfgDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                                   | QFileDevice::ExeOwner | QFileDevice::ReadGroup
+                                                   | QFileDevice::ExeGroup | QFileDevice::ReadOther
+                                                   | QFileDevice::ExeOther), true);
+        SettingsStore store(cfgDir + "/config.json");
+        {
+            QFile existing(cfgDir + "/config.json");
+            QVERIFY(existing.open(QIODevice::WriteOnly));
+            existing.write("{}");
+        }
+        QCOMPARE(QFile::setPermissions(cfgDir + "/config.json",
+                                       QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                           | QFileDevice::ReadGroup | QFileDevice::ReadOther), true);
+        QString err;
+        QVERIFY2(store.save(AppSettings(), &err), qPrintable(err));
+        QCOMPARE(modeOf(cfgDir), ownerOnlyDir());
+        QCOMPARE(modeOf(cfgDir + "/config.json"), ownerOnlyFile());
     }
 };
 

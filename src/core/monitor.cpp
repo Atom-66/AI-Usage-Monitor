@@ -118,10 +118,16 @@ void Monitor::setupDefaultProviders()
 
 bool Monitor::initialize(QString *error)
 {
-    m_settings = m_settingsStore.load();
+    const SettingsLoadResult loaded = m_settingsStore.loadWithInfo();
+    m_settings = loaded.settings;
+    m_configError = loaded.error;
+    m_configBackup = loaded.backupPath;
+    m_configWarnings = loaded.warnings;
     if (m_settings.providers.isEmpty()) {
         setupDefaultProviders();
-        if (!m_settingsStore.save(m_settings, error))
+        // A corrupt or unreadable config must be preserved before defaults replace it.
+        const bool configNotPreserved = !m_configError.isEmpty() && m_configBackup.isEmpty();
+        if (!configNotPreserved && !m_settingsStore.save(m_settings, error))
             return false;
     }
     QString histErr;
@@ -267,7 +273,14 @@ void Monitor::start()
 
 bool Monitor::updateSettings(const QJsonObject &settingsJson, QString *error)
 {
-    AppSettings next = AppSettings::fromJson(settingsJson).withDefaults();
+    AppSettings next = AppSettings::fromJson(settingsJson);
+    QString validationError;
+    if (!next.validate(&validationError)) {
+        if (error)
+            *error = validationError;
+        return false;
+    }
+    next = next.withDefaults();
     // Never accept secrets embedded in settings; keep existing defaults for identity fields.
     QSet<QString> seen;
     for (auto &p : next.providers) {
@@ -761,13 +774,8 @@ QString Monitor::persistSnapshot()
     const QJsonObject payload = snapshotPayload();
     m_history.saveSnapshotCache(payload);
     const QString cachePath = SettingsStore::cacheDir() + "/snapshot.json";
-    QFile f(cachePath + ".tmp");
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        f.write(QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        f.close();
-        QFile::remove(cachePath);
-        f.rename(cachePath);
-    }
+    const QByteArray data = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+    writePrivateFileAtomic(cachePath, data);
     return cachePath;
 }
 
@@ -905,6 +913,12 @@ QJsonObject Monitor::diagnostics() const
     o.insert("persistentSecretBackend", m_secrets.persistentBackendAvailable());
     o.insert("dbusSession", QDBusConnection::sessionBus().isConnected());
     o.insert("notificationDaemon", NotificationSender::dbusAvailable());
+    o.insert("configError", m_configError);
+    o.insert("configBackup", m_configBackup);
+    QJsonArray configWarnings;
+    for (const auto &w : m_configWarnings)
+        configWarnings.append(w);
+    o.insert("configWarnings", configWarnings);
     QJsonArray providers;
     for (const auto &cfg : m_settings.providers) {
         QJsonObject p;

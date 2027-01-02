@@ -97,6 +97,9 @@ private:
     NotificationEngine m_engine;
     NotificationSender m_sender;
     AppSettings m_settings;
+    QString m_configError;
+    QString m_configBackup;
+    QStringList m_configWarnings;
     QTimer m_timer;
     QMap<QString, Provider *> m_providers;
     QMap<QString, ProviderSnapshot> m_snapshots;
