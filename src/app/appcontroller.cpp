@@ -2,6 +2,7 @@
 #include "core/settings.h"
 #include "core/detection.h"
 #include "core/codexauth.h"
+#include "core/urlpolicy.h"
 #include "providers/providers.h"
 
 #include <QAction>
@@ -327,33 +328,13 @@ QString b64url(const QByteArray &data)
     return QString::fromLatin1(data.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
 }
 
-bool hermesUrlAllowed(const QString &baseUrl)
-{
-    const QUrl u(baseUrl);
-    if (!u.isValid() || u.host().isEmpty())
-        return false;
-    if (u.scheme() == "https")
-        return true;
-    if (u.scheme() != "http")
-        return false;
-    const QString h = u.host().toLower();
-    if (h == "localhost" || h == "::1" || h.startsWith("127."))
-        return true;
-    if (h.startsWith("192.168.") || h.startsWith("10."))
-        return true;
-    if (h.startsWith("172.")) {
-        bool ok = false;
-        const int second = h.section('.', 1, 1).toInt(&ok);
-        return ok && second >= 16 && second <= 31;
-    }
-    return false;
-}
-
 } // namespace
 
 bool AppController::setProviderBaseUrl(const QString &providerId, const QString &baseUrl)
 {
     const QString trimmed = baseUrl.trimmed();
+    if (!trimmed.isEmpty() && !serviceUrlAllowed(trimmed))
+        return false;
     if (m_useLocal && m_local) {
         QJsonObject settings = m_local->settings().toJson();
         QJsonArray providers = settings.value("providers").toArray();
@@ -501,7 +482,7 @@ QString AppController::startHermesLogin(const QString &providerId, const QString
     QString base = baseUrl.trimmed();
     while (base.endsWith('/'))
         base.chop(1);
-    if (!hermesUrlAllowed(base))
+    if (!serviceUrlAllowed(base))
         return QStringLiteral("ERROR: server URL must be https:// (or http:// on localhost/private LAN)");
     cleanupHermesLogin();
     cleanupBrowserLogin();
@@ -604,22 +585,30 @@ void AppController::finishBrowserLogin(const QString &providerId, const QString 
 
 QString AppController::providerConsoleUrl(const QString &providerId) const
 {
-    QString console;
+    auto normalize = [](QString candidate) {
+        while (candidate.endsWith('/'))
+            candidate.chop(1);
+        return candidate;
+    };
+    QString configured;
     const QJsonObject snap = QJsonDocument::fromJson(m_snapshotJson.toUtf8()).object();
     for (const auto &pv : snap.value("settings").toObject().value("providers").toArray()) {
         const QJsonObject p = pv.toObject();
         if (p.value("id").toString() == providerId) {
-            console = p.value("options").toObject().value("consoleUrl").toString().trimmed();
+            configured = p.value("options").toObject().value("consoleUrl").toString().trimmed();
             break;
         }
     }
-    if (console.isEmpty())
-        console = QString::fromLocal8Bit(qgetenv("AIUM_OPENCODE_CONSOLE_URL")).trimmed();
-    if (console.isEmpty())
-        console = QStringLiteral("https://opencode.ai/console");
-    while (console.endsWith('/'))
-        console.chop(1);
-    return console;
+    if (!configured.isEmpty()) {
+        const QString console = normalize(configured);
+        // An explicitly configured URL must pass the same transport policy as Hermes;
+        // never silently fall back to the default endpoint when it is unsafe.
+        return serviceUrlAllowed(console) ? console : QString();
+    }
+    const QString fromEnv = normalize(QString::fromLocal8Bit(qgetenv("AIUM_OPENCODE_CONSOLE_URL")).trimmed());
+    if (!fromEnv.isEmpty())
+        return serviceUrlAllowed(fromEnv) ? fromEnv : QString();
+    return QStringLiteral("https://opencode.ai/console");
 }
 
 void AppController::pollOpenCodeDevice(int generation, const QString &providerId)
@@ -719,11 +708,9 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
     if (providerType == QLatin1String("opencode-go")) {
         const QString console = providerConsoleUrl(providerId);
         const QUrl consoleUrl(console);
-        if (!consoleUrl.isValid() || consoleUrl.host().isEmpty()
-            || (consoleUrl.scheme() != QLatin1String("https")
-                && consoleUrl.scheme() != QLatin1String("http"))) {
+        if (console.isEmpty() || !serviceUrlAllowed(consoleUrl)) {
             cleanupBrowserLogin();
-            return QStringLiteral("ERROR: invalid OpenCode server URL");
+            return QStringLiteral("ERROR: invalid OpenCode server URL (https required; http only for localhost/private LAN)");
         }
         if (!m_browserHttp)
             m_browserHttp = std::make_unique<FormHttp>();
@@ -753,9 +740,10 @@ QString AppController::startBrowserLogin(const QString &providerId, const QStrin
                 QUrl verificationUrl(uri);
                 if (verificationUrl.isRelative())
                     verificationUrl = QUrl(console).resolved(verificationUrl);
-                if (!verificationUrl.isValid() || verificationUrl.host().isEmpty()
-                    || (verificationUrl.scheme() != QLatin1String("https")
-                        && verificationUrl.scheme() != QLatin1String("http"))) {
+                // The server-supplied verification URL must stay on the configured
+                // console origin and satisfy the same https/localhost policy; never
+                // open a different host or downgrade to plain http.
+                if (!sameServiceOrigin(QUrl(console), verificationUrl)) {
                     failBrowserLogin(providerId,
                                      QStringLiteral("Could not start OpenCode sign-in (invalid verification URL)"));
                     return;

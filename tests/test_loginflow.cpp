@@ -387,6 +387,131 @@ void TestLoginFlow::openCodeBrowserLoginStoresOAuthAndRefreshes()
         QDesktopServices::unsetUrlHandler("http");
     }
 
+void TestLoginFlow::openCodeBrowserLoginRejectsInsecureConsoleUrl()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    EnvVar xdg("XDG_DATA_HOME");
+    xdg.set(tmp.filePath("xdg").toUtf8());
+    EnvVar envA("OPENCODE_GO_API_KEY"); envA.unset();
+    EnvVar envB("OPENCODE_API_KEY"); envB.unset();
+    EnvVar noBrowser("AIUM_OPENCODE_NO_BROWSER"); noBrowser.unset();
+    EnvVar consoleEnv("AIUM_OPENCODE_CONSOLE_URL"); consoleEnv.unset();
+    UrlCatcher catcher;
+    QDesktopServices::setUrlHandler("http", &catcher, "handleUrl");
+    QDesktopServices::setUrlHandler("https", &catcher, "handleUrl");
+
+    QJsonObject cfg = baseConfig(tmp.filePath("codex-auth.json"), QStringLiteral("http://127.0.0.1:9"),
+                                 QStringLiteral("http://127.0.0.1:9/usage"),
+                                 QStringLiteral("http://127.0.0.1:9/oauth/token"));
+    QJsonArray providers = cfg.value("providers").toArray();
+    for (int i = 0; i < providers.size(); ++i) {
+        QJsonObject p = providers[i].toObject();
+        if (p.value("id").toString() == "opencode-go") {
+            QJsonObject o = p.value("options").toObject();
+            o.insert("baseUrl", QStringLiteral("http://127.0.0.1:9/zen/go/v1"));
+            o.insert("consoleUrl", QStringLiteral("http://example.com/console"));
+            p.insert("options", o);
+            providers[i] = p;
+        }
+    }
+    cfg.insert("providers", providers);
+    const QString configPath = tmp.filePath("config.json");
+    QVERIFY(writeFile(configPath, QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
+
+    EnvVar configEnv("AIUM_CONFIG"); configEnv.set(configPath.toUtf8());
+    EnvVar dataEnv("AIUM_DATA_DIR"); dataEnv.set(tmp.filePath("data").toUtf8());
+    EnvVar cacheEnv("AIUM_CACHE_DIR"); cacheEnv.set(tmp.filePath("cache").toUtf8());
+    EnvVar secretsEnv("AIUM_ALLOW_MEMORY_SECRETS"); secretsEnv.set("1");
+    EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+    busEnv.set(QByteArrayLiteral("unix:path=") + QFile::encodeName(tmp.filePath("no-session-bus")));
+    EnvVar forceLocalEnv("AIUM_FORCE_LOCAL"); forceLocalEnv.set("1");
+
+    AppController controller;
+    QTRY_VERIFY_WITH_TIMEOUT(controller.snapshotJson().contains("opencode-go"), 5000);
+    QSignalSpy finished(&controller, &AppController::loginFinished);
+
+    // Plain http to a public host must be rejected before any request or browser.
+    const QString res = controller.startBrowserLogin("opencode-go", "opencode-go");
+    QVERIFY2(res.startsWith("ERROR:"), qPrintable(res));
+    QVERIFY(!controller.daemonConnected());
+    QVERIFY(!catcher.lastUrl.isValid());
+    QTest::qWait(200);
+    QCOMPARE(finished.count(), 0);
+
+    // The same transport policy guards the generic base URL setter used by sign-in.
+    const QString hermesRes = controller.startHermesLogin("opencode-go", "http://example.com/server");
+    QVERIFY2(hermesRes.startsWith("ERROR:"), qPrintable(hermesRes));
+    QVERIFY(!catcher.lastUrl.isValid());
+
+    QDesktopServices::unsetUrlHandler("http");
+    QDesktopServices::unsetUrlHandler("https");
+}
+
+void TestLoginFlow::openCodeBrowserLoginRejectsForeignVerificationUri()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    EnvVar xdg("XDG_DATA_HOME");
+    xdg.set(tmp.filePath("xdg").toUtf8());
+    EnvVar envA("OPENCODE_GO_API_KEY"); envA.unset();
+    EnvVar envB("OPENCODE_API_KEY"); envB.unset();
+    EnvVar noBrowser("AIUM_OPENCODE_NO_BROWSER"); noBrowser.unset();
+    EnvVar consoleEnv("AIUM_OPENCODE_CONSOLE_URL"); consoleEnv.unset();
+
+    UrlCatcher catcher;
+    QDesktopServices::setUrlHandler("http", &catcher, "handleUrl");
+    QDesktopServices::setUrlHandler("https", &catcher, "handleUrl");
+
+    MockHttp mock;
+    QVERIFY(mock.start());
+    mock.handler = [&](const MockHttp::Request &r) {
+        if (r.method == "POST" && r.path == "/console/auth/device/code") {
+            return mockJson(200, R"({"device_code":"dev-code-1","user_code":"ABCD-EFGH","verification_uri_complete":"https://evil.example/device?user_code=ABCD-EFGH","expires_in":60,"interval":1})");
+        }
+        return mockJson(404, "{}");
+    };
+
+    QJsonObject cfg = baseConfig(tmp.filePath("codex-auth.json"), mock.url(""),
+                                 mock.url("/usage"), mock.url("/oauth/token"));
+    QJsonArray providers = cfg.value("providers").toArray();
+    for (int i = 0; i < providers.size(); ++i) {
+        QJsonObject p = providers[i].toObject();
+        if (p.value("id").toString() == "opencode-go") {
+            QJsonObject o = p.value("options").toObject();
+            o.insert("baseUrl", mock.url("/zen/go/v1"));
+            o.insert("consoleUrl", mock.url("/console"));
+            p.insert("options", o);
+            providers[i] = p;
+        }
+    }
+    cfg.insert("providers", providers);
+    const QString configPath = tmp.filePath("config.json");
+    QVERIFY(writeFile(configPath, QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
+
+    EnvVar configEnv("AIUM_CONFIG"); configEnv.set(configPath.toUtf8());
+    EnvVar dataEnv("AIUM_DATA_DIR"); dataEnv.set(tmp.filePath("data").toUtf8());
+    EnvVar cacheEnv("AIUM_CACHE_DIR"); cacheEnv.set(tmp.filePath("cache").toUtf8());
+    EnvVar secretsEnv("AIUM_ALLOW_MEMORY_SECRETS"); secretsEnv.set("1");
+    EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+    busEnv.set(QByteArrayLiteral("unix:path=") + QFile::encodeName(tmp.filePath("no-session-bus")));
+    EnvVar forceLocalEnv("AIUM_FORCE_LOCAL"); forceLocalEnv.set("1");
+
+    AppController controller;
+    QTRY_VERIFY_WITH_TIMEOUT(controller.snapshotJson().contains("opencode-go"), 5000);
+    QSignalSpy finished(&controller, &AppController::loginFinished);
+    QCOMPARE(controller.startBrowserLogin("opencode-go", "opencode-go"), QString("started"));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+    const QList<QVariant> args = finished.takeFirst();
+    QCOMPARE(args.at(0).toBool(), false);
+    QCOMPARE(args.at(1).toString(), QString("opencode-go"));
+    QVERIFY2(args.at(2).toString().contains("invalid verification URL"), qPrintable(args.at(2).toString()));
+    // The browser must never be opened for a verification URL on another host.
+    QVERIFY(!catcher.lastUrl.isValid());
+    QDesktopServices::unsetUrlHandler("http");
+    QDesktopServices::unsetUrlHandler("https");
+}
+
 void TestLoginFlow::codexBrowserLoginPKCEStoresAppSessionAndRefreshes()
 {
         QTemporaryDir tmp;

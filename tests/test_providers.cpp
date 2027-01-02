@@ -4,6 +4,7 @@
 #include "core/detection.h"
 #include "core/codexauth.h"
 #include "core/secretstore.h"
+#include "core/urlpolicy.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -569,6 +570,109 @@ private slots:
         session.unregisterObject("/modules/kwalletd5");
         session.unregisterService("org.kde.kwalletd5");
         QDBusConnection::disconnectFromBus("session");
+    }
+
+    void serviceUrlPolicyAllowsHttpsAndLocalHttpOnly()
+    {
+        QVERIFY(serviceUrlAllowed(QStringLiteral("https://opencode.ai/console")));
+        QVERIFY(serviceUrlAllowed(QStringLiteral("https://example.com")));
+        QVERIFY(serviceUrlAllowed(QStringLiteral("http://127.0.0.1:8080/console")));
+        QVERIFY(serviceUrlAllowed(QStringLiteral("http://localhost:3000")));
+        QVERIFY(serviceUrlAllowed(QStringLiteral("http://10.0.0.5")));
+        QVERIFY(serviceUrlAllowed(QStringLiteral("http://192.168.1.20:9000")));
+        QVERIFY(serviceUrlAllowed(QStringLiteral("http://172.16.0.1")));
+        QVERIFY(serviceUrlAllowed(QStringLiteral("http://172.31.255.254")));
+        QVERIFY(serviceUrlAllowed(QStringLiteral("http://[::1]:8080")));
+        QVERIFY(serviceUrlAllowed(QStringLiteral("http://[fd12:3456::1]:8080")));
+        QVERIFY(!serviceUrlAllowed(QStringLiteral("http://example.com")));
+        QVERIFY(!serviceUrlAllowed(QStringLiteral("http://example.com/console")));
+        QVERIFY(!serviceUrlAllowed(QStringLiteral("http://172.32.0.1")));
+        QVERIFY(!serviceUrlAllowed(QStringLiteral("http://8.8.8.8")));
+        QVERIFY(!serviceUrlAllowed(QStringLiteral("ftp://example.com")));
+        QVERIFY(!serviceUrlAllowed(QStringLiteral("file:///etc/passwd")));
+        QVERIFY(!serviceUrlAllowed(QStringLiteral("https://user:pass@example.com/console")));
+        QVERIFY(!serviceUrlAllowed(QStringLiteral("http://user@127.0.0.1:8080")));
+        QVERIFY(!serviceUrlAllowed(QStringLiteral("https:///no-host")));
+        QVERIFY(!serviceUrlAllowed(QString()));
+
+        const QUrl console(QStringLiteral("http://127.0.0.1:8080/console"));
+        QVERIFY(sameServiceOrigin(console, QUrl(QStringLiteral("http://127.0.0.1:8080/console/device?user_code=x"))));
+        QVERIFY(!sameServiceOrigin(console, QUrl(QStringLiteral("http://127.0.0.1:9999/console/device"))));
+        QVERIFY(!sameServiceOrigin(console, QUrl(QStringLiteral("https://127.0.0.1:8080/console/device"))));
+        QVERIFY(!sameServiceOrigin(console, QUrl(QStringLiteral("http://evil.example/console/device"))));
+        QVERIFY(!sameServiceOrigin(QUrl(QStringLiteral("https://opencode.ai/console")),
+                                   QUrl(QStringLiteral("http://opencode.ai/console/device"))));
+        QVERIFY(sameServiceOrigin(QUrl(QStringLiteral("https://opencode.ai/console")),
+                                  QUrl(QStringLiteral("https://opencode.ai/console/device"))));
+    }
+
+    void openCodeRejectsInsecureEndpointsWithoutRequests()
+    {
+        EnvVar e1("OPENCODE_GO_API_KEY");
+        EnvVar e2("OPENCODE_API_KEY");
+        qputenv("OPENCODE_GO_API_KEY", "");
+        qputenv("OPENCODE_API_KEY", "");
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        EnvVar dataDirEnv("AIUM_DATA_DIR");
+        qputenv("AIUM_DATA_DIR", files.filePath("data").toUtf8());
+        IsolatedSecrets isolated;
+
+        SecretStore secrets;
+        const QString key = QStringLiteral("aium-test-oc-insecure-url");
+        const QJsonObject tokenSet{
+            {"type", "oauth"},
+            {"access_token", "secret-access-token"},
+            {"refresh_token", "secret-refresh-token"},
+            {"expires_at", double(QDateTime::currentMSecsSinceEpoch() - 1000)},
+        };
+        QString err;
+        QVERIFY2(secrets.set(key, QString::fromUtf8(QJsonDocument(tokenSet).toJson(QJsonDocument::Compact)), &err),
+                 qPrintable(err));
+
+        MockHttpServer mock;
+        QVERIFY(mock.start());
+        mock.handler = [](const QByteArray &, const QByteArray &, const QByteArray &,
+                          const QByteArray &) {
+            MockReply reply;
+            reply.body = R"({"access_token":"rotated","refresh_token":"rotated-refresh","expires_in":3600})";
+            return reply;
+        };
+
+        // The token is expired, so without validation the provider would POST the
+        // refresh token to the insecure console URL.
+        ProviderConfig badConsole;
+        badConsole.id = "opencode-go";
+        badConsole.type = "opencode-go";
+        badConsole.name = "OpenCode Go";
+        badConsole.secretKey = key;
+        badConsole.options.insert("baseUrl", mock.baseUrl() + "/zen/go/v1");
+        badConsole.options.insert("consoleUrl", QStringLiteral("http://example.com/console"));
+        badConsole.options.insert("dbPath", files.filePath("missing-stats.db"));
+        OpenCodeGoProvider p1(badConsole, &secrets);
+        const ProviderSnapshot out1 = runFetch(p1);
+        QCOMPARE(mock.methods.size(), 0);
+        QCOMPARE(out1.connection, QStringLiteral("error"));
+        QCOMPARE(out1.confidence, QStringLiteral("unavailable"));
+        QVERIFY(!out1.error.isEmpty());
+        QVERIFY(!out1.error.contains("secret-access-token"));
+        QVERIFY(!out1.error.contains("secret-refresh-token"));
+        QVERIFY(!out1.details.join(" ").contains("secret-access-token"));
+        QVERIFY(!out1.details.join(" ").contains("secret-refresh-token"));
+
+        // An insecure API base URL must not receive the Bearer token either, and the
+        // console refresh must not run before validation.
+        ProviderConfig badBase = badConsole;
+        badBase.options.insert("baseUrl", QStringLiteral("http://example.com/zen/go/v1"));
+        badBase.options.insert("consoleUrl", mock.baseUrl() + "/console");
+        OpenCodeGoProvider p2(badBase, &secrets);
+        const ProviderSnapshot out2 = runFetch(p2);
+        QCOMPARE(mock.methods.size(), 0);
+        QCOMPARE(out2.connection, QStringLiteral("error"));
+        QVERIFY(!out2.error.isEmpty());
+        QVERIFY(!out2.error.contains("secret-access-token"));
+        QVERIFY(!out2.error.contains("secret-refresh-token"));
+        QVERIFY(secrets.remove(key));
     }
 
     void openCodeGoUsage()

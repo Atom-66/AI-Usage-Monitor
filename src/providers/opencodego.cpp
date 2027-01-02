@@ -5,6 +5,7 @@
 #include "core/detection.h"
 #include "core/secretstore.h"
 #include "core/settings.h"
+#include "core/urlpolicy.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -146,6 +147,7 @@ QString oauthTokenSetJson(const OCCred &c)
 struct OCFetch {
     ProviderSnapshot snap;
     OpenCodeGoProvider::Done done;
+    QString baseUrl;
     QString consoleUrl;
     QVector<OCCred> fallbacks;
     int nextFallback = 0;
@@ -363,6 +365,26 @@ void OpenCodeGoProvider::fetch(Done done)
     ProviderSnapshot snap = baseSnapshot();
     snap.source = QStringLiteral("Go usage API + local OpenCode statistics");
 
+    // Both endpoints receive credentials (Bearer token / OAuth refresh token), so
+    // enforce https, or http only on localhost/private LAN, before any request.
+    const QString base = optionString("baseUrl", "https://opencode.ai/zen/go/v1").trimmed();
+    QString console = optionString(QStringLiteral("consoleUrl"), QStringLiteral("https://opencode.ai/console")).trimmed();
+    while (console.endsWith('/'))
+        console.chop(1);
+    if (console.isEmpty())
+        console = QStringLiteral("https://opencode.ai/console");
+    if (!serviceUrlAllowed(base) || !serviceUrlAllowed(console)) {
+        const QString badUrl = !serviceUrlAllowed(base) ? base : console;
+        const QString reason = serviceUrlRejection(badUrl);
+        snap.authStatus = QStringLiteral("unknown");
+        snap.connection = QStringLiteral("error");
+        snap.error = QStringLiteral("OpenCode Go endpoint URL rejected: %1").arg(reason);
+        snap.confidence = QStringLiteral("unavailable");
+        markUnavailable(snap, "usage", QStringLiteral("OpenCode Go endpoint URL is not allowed: %1").arg(reason));
+        finishWithLocal(snap, done);
+        return;
+    }
+
     // Resolve the configured credential and remember its origin.
     QString raw;
     QString sourceDesc;
@@ -427,11 +449,7 @@ void OpenCodeGoProvider::fetch(Done done)
     auto st = std::make_shared<OCFetch>();
     st->snap = snap;
     st->done = done;
-    QString console = optionString(QStringLiteral("consoleUrl"), QStringLiteral("https://opencode.ai/console")).trimmed();
-    while (console.endsWith('/'))
-        console.chop(1);
-    if (console.isEmpty())
-        console = QStringLiteral("https://opencode.ai/console");
+    st->baseUrl = base;
     st->consoleUrl = console;
 
     QSet<QString> seen;
@@ -474,7 +492,7 @@ void OpenCodeGoProvider::fetch(Done done)
         if (!st || st->finished)
             return;
         st->tried.insert(cred.bearer);
-        const QString base = optionString("baseUrl", "https://opencode.ai/zen/go/v1");
+        const QString base = st->baseUrl;
         const QString bearer = cred.bearer;
         const QList<QPair<QByteArray, QByteArray>> headers = {
             {QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + bearer.toUtf8()},
@@ -549,6 +567,18 @@ void OpenCodeGoProvider::fetch(Done done)
         auto st = wp.lock();
         if (!st || st->finished)
             return;
+        if (!serviceUrlAllowed(st->consoleUrl)) {
+            st->finished = true;
+            st->snap.authStatus = QStringLiteral("unknown");
+            st->snap.connection = QStringLiteral("error");
+            st->snap.error = QStringLiteral("OpenCode Go endpoint URL rejected: %1")
+                                 .arg(serviceUrlRejection(st->consoleUrl));
+            st->snap.confidence = QStringLiteral("unavailable");
+            releaseOpenCodeLock(st->refreshLock);
+            st->refreshLock.clear();
+            finishWithLocal(st->snap, st->done);
+            return;
+        }
         if (!st->refreshLock) {
             // Serialize OAuth token rotation across processes (daemon + app/ctl) with a
             // per-dataDir flock. Retry asynchronously instead of blocking the event loop.

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AIUsageMonitor VERSION 0.5.10 LANGUAGES CXX)
+project(AIUsageMonitor VERSION 0.5.11 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +30,7 @@ add_library(aium_core STATIC
     src/core/core_i18n.qrc
     src/core/monitor.cpp
     src/core/detection.cpp
+    src/core/urlpolicy.cpp
     src/providers/providers.h
     src/providers/helpers.h
     src/providers/localstats.h

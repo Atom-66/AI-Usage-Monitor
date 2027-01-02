@@ -2,6 +2,16 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.11 — 2027-01-02
+
+### Security
+- **OpenCode Go sign-in and token refresh no longer send credentials over insecure transports.** A shared URL policy (`src/core/urlpolicy.*`) allows `https://` for any host and `http://` only for localhost, loopback, private LAN ranges and IPv6 loopback/ULA/link-local addresses; other schemes and URLs with embedded userinfo are rejected. It is enforced by `AppController::startBrowserLogin` before any device-code request or browser launch, by `providerConsoleUrl`/`setProviderBaseUrl` (config and `AIUM_OPENCODE_CONSOLE_URL`), and by `OpenCodeGoProvider::fetch`/`refreshAndRetry` for both `consoleUrl` and `baseUrl` (invalid endpoints fail with an error snapshot and issue no requests).
+- **Verification URLs stay on the configured console origin.** The server-supplied `verification_uri`/`verification_uri_complete`, after resolving relative paths against `consoleUrl`, must match the console scheme, host and effective port and pass the same https/localhost policy; foreign hosts and http downgrades are rejected without opening the browser. The Hermes sign-in URL check now uses the same shared policy.
+- Provider errors and details never include access or refresh tokens.
+
+### Added
+- Regression tests: URL policy matrix (https, localhost/private LAN http, rejected public http/userinfo/other schemes), OpenCode refresh/base-url rejection with zero HTTP requests and no token leaks, insecure console rejection in the login flow, and foreign `verification_uri` rejection.
+
 ## 0.5.10 — 2027-01-02
 
 ### Fixed
