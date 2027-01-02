@@ -1,5 +1,6 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "providers/localstats.h"
 #include "core/detection.h"
 #include "core/codexauth.h"
 #include "core/secretstore.h"
@@ -7,6 +8,7 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -1924,6 +1926,382 @@ private slots:
         QCOMPARE(out.outputTokens, qint64(200));
         QCOMPARE(out.models.size(), 1);
         QCOMPARE(out.models[0].model, QString("gpt-test"));
+    }
+
+    void claudeLocalLogsDedupeCacheCreationAndIncrementalCache()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString projects = dir.filePath("projects");
+        const QString cache = dir.filePath("cache");
+        const QString projA = projects + "/proj-a";
+        const QString projB = projects + "/proj-b";
+        QVERIFY(QDir().mkpath(projA));
+        QVERIFY(QDir().mkpath(projB));
+        const QString fileA = projA + "/session.jsonl";
+        const QString fileB = projB + "/session.jsonl";
+        const QByteArray linesA =
+            R"({"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{"id":"msg_1","model":"claude-sonnet-4","usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":30,"cache_creation_input_tokens":40}}})" "\n"
+            // Duplicate streaming entry for the same message.id must not double tokens.
+            R"({"type":"assistant","timestamp":"2026-12-20T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4","usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":30,"cache_creation_input_tokens":40}}})" "\n"
+            R"({"type":"assistant","timestamp":"2026-12-21T11:30:00Z","uuid":"u-2","message":{"model":"claude-sonnet-4","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":7}}})" "\n";
+        const QByteArray linesB =
+            // Same message.id in another project log must be counted once globally.
+            R"({"type":"assistant","timestamp":"2026-12-20T10:05:00Z","message":{"id":"msg_1","model":"claude-sonnet-4","usage":{"input_tokens":100,"output_tokens":20}}})" "\n"
+            R"({"type":"assistant","timestamp":"2026-12-21T12:00:00Z","message":{"id":"msg_3","model":"claude-opus-4","usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":300,"cache_creation_input_tokens":50}}})" "\n";
+        QVERIFY(writeFile(fileA, linesA));
+        QVERIFY(writeFile(fileB, linesB));
+
+        ProviderConfig cfg;
+        cfg.id = "claude-code";
+        cfg.type = "claude-code";
+        cfg.name = "Claude / Claude Code";
+        cfg.options = QJsonObject{
+            {"credentialsFile", dir.filePath("missing-credentials.json")},
+            {"projectsDir", projects},
+            {"cacheDir", cache},
+        };
+        ClaudeCodeProvider p(cfg, nullptr);
+        const ProviderSnapshot out = runFetch(p);
+        QVERIFY(out.hasTokens);
+        QCOMPARE(out.requests, qint64(3));
+        QCOMPARE(out.inputTokens, qint64(100 + 10 + 1000));
+        QCOMPARE(out.outputTokens, qint64(20 + 5 + 200));
+        QCOMPARE(out.cacheReadTokens, qint64(30 + 300));
+        QCOMPARE(out.cacheCreationTokens, qint64(40 + 7 + 50));
+        QCOMPARE(out.models.size(), 2);
+        QCOMPARE(out.daily.size(), 3); // 20th sonnet, 21st sonnet, 21st opus
+        int reqSum = 0;
+        QSet<QString> days;
+        for (const auto &d : out.daily)
+            days.insert(d.date.toString(Qt::ISODate));
+        QVERIFY(days.contains("2026-12-20"));
+        QVERIFY(days.contains("2026-12-21"));
+        for (const auto &m : out.models)
+            reqSum += int(m.requests);
+        QCOMPARE(reqSum, 3);
+        QVERIFY(QFileInfo::exists(cache + "/claude-local-cache.json"));
+
+        // Second poll with unchanged files must reuse the cache: corrupt file A
+        // in place (same size) and restore its mtime; correct stats prove the
+        // file was not re-read.
+        const QDateTime mtimeA = QFileInfo(fileA).lastModified();
+        QByteArray garbage(linesA.size(), 'x');
+        garbage.append('\n');
+        garbage.chop(1);
+        QVERIFY(writeFile(fileA, garbage));
+        {
+            QFile f(fileA);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(mtimeA, QFileDevice::FileModificationTime));
+        }
+        QCOMPARE(QFileInfo(fileA).size(), qint64(linesA.size()));
+        QCOMPARE(QFileInfo(fileA).lastModified().toMSecsSinceEpoch(), mtimeA.toMSecsSinceEpoch());
+        const QDateTime cacheMtime = QFileInfo(cache + "/claude-local-cache.json").lastModified();
+        const ProviderSnapshot cachedOut = runFetch(p);
+        QCOMPARE(cachedOut.inputTokens, out.inputTokens);
+        QCOMPARE(cachedOut.outputTokens, out.outputTokens);
+        QCOMPARE(cachedOut.cacheCreationTokens, out.cacheCreationTokens);
+        QCOMPARE(cachedOut.requests, out.requests);
+        QCOMPARE(QFileInfo(cache + "/claude-local-cache.json").lastModified().toMSecsSinceEpoch(),
+                 cacheMtime.toMSecsSinceEpoch());
+
+        // Appending a new complete line only parses the new suffix.
+        {
+            QFile f(fileA);
+            QVERIFY(f.open(QIODevice::Append));
+            f.write(R"({"type":"assistant","timestamp":"2026-12-22T08:00:00Z","message":{"id":"msg_4","model":"claude-sonnet-4","usage":{"input_tokens":11,"output_tokens":3,"cache_creation_input_tokens":4}}})" "\n");
+        }
+        const ProviderSnapshot appended = runFetch(p);
+        QCOMPARE(appended.inputTokens, out.inputTokens + 11);
+        QCOMPARE(appended.outputTokens, out.outputTokens + 3);
+        QCOMPARE(appended.cacheCreationTokens, out.cacheCreationTokens + 4);
+        QCOMPARE(appended.requests, out.requests + 1);
+    }
+
+    void codexLocalLogsEventTimestampsRequestsAndIncrementalCache()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString sessions = dir.filePath("sessions");
+        const QString cache = dir.filePath("cache");
+        const QString dayDir = sessions + "/2026/12/20";
+        QVERIFY(QDir().mkpath(dayDir));
+        const QString logPath = dayDir + "/rollout.jsonl";
+        const QByteArray firstLines =
+            R"({"type":"session_meta","payload":{"model":"gpt-5-codex"}})" "\n"
+            R"({"timestamp":"2026-12-20T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":20,"cached_input_tokens":10,"reasoning_output_tokens":5}}}})" "\n"
+            R"({"timestamp":"2026-12-20T11:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":150,"output_tokens":30,"cached_input_tokens":15,"reasoning_output_tokens":8}}}})" "\n"
+            R"({"timestamp":"2026-12-21T09:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":250,"output_tokens":50,"cached_input_tokens":25,"reasoning_output_tokens":10}}}})" "\n";
+        QVERIFY(writeFile(logPath, firstLines));
+        // File mtime is deliberately a different day: event timestamps must win.
+        {
+            QFile f(logPath);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(QDateTime(QDate(2027, 1, 1), QTime(12, 0)),
+                                  QFileDevice::FileModificationTime));
+        }
+
+        ProviderConfig cfg;
+        cfg.id = "codex";
+        cfg.type = "codex";
+        cfg.name = "ChatGPT / Codex";
+        cfg.options = QJsonObject{
+            {"codexAuthSource", "none"},
+            {"sessionsDir", sessions},
+            {"cacheDir", cache},
+        };
+        CodexProvider p(cfg, nullptr);
+        const ProviderSnapshot out = runFetch(p);
+        QVERIFY(out.hasTokens);
+        QCOMPARE(out.inputTokens, qint64(250));
+        QCOMPARE(out.outputTokens, qint64(50));
+        QCOMPARE(out.cacheReadTokens, qint64(25));
+        QCOMPARE(out.reasoningTokens, qint64(10));
+        QCOMPARE(out.requests, qint64(3));
+        QCOMPARE(out.models.size(), 1);
+        QCOMPARE(out.models[0].requests, qint64(3));
+        QCOMPARE(out.daily.size(), 2);
+        QCOMPARE(out.daily[0].date, QDate(2026, 12, 20));
+        QCOMPARE(out.daily[0].inputTokens, qint64(150));
+        QCOMPARE(out.daily[0].outputTokens, qint64(30));
+        QCOMPARE(out.daily[0].requests, qint64(2));
+        QCOMPARE(out.daily[1].date, QDate(2026, 12, 21));
+        QCOMPARE(out.daily[1].inputTokens, qint64(100));
+        QCOMPARE(out.daily[1].outputTokens, qint64(20));
+        QCOMPARE(out.daily[1].requests, qint64(1));
+
+        // Unchanged file: second poll must not re-read it.
+        const QDateTime mtime = QFileInfo(logPath).lastModified();
+        QByteArray garbage(firstLines.size(), 'x');
+        QVERIFY(writeFile(logPath, garbage));
+        {
+            QFile f(logPath);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(mtime, QFileDevice::FileModificationTime));
+        }
+        QCOMPARE(QFileInfo(logPath).lastModified().toMSecsSinceEpoch(), mtime.toMSecsSinceEpoch());
+        const ProviderSnapshot cachedOut = runFetch(p);
+        QCOMPARE(cachedOut.inputTokens, out.inputTokens);
+        QCOMPARE(cachedOut.requests, out.requests);
+        QCOMPARE(cachedOut.daily.size(), 2);
+
+        // Appended event extends cumulative totals by the delta on its own day.
+        {
+            QFile f(logPath);
+            QVERIFY(f.open(QIODevice::Append));
+            f.write(R"({"timestamp":"2026-12-22T08:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":300,"output_tokens":70,"cached_input_tokens":30,"reasoning_output_tokens":12}}}})" "\n");
+        }
+        const ProviderSnapshot appended = runFetch(p);
+        QCOMPARE(appended.inputTokens, qint64(300));
+        QCOMPARE(appended.outputTokens, qint64(70));
+        QCOMPARE(appended.requests, qint64(4));
+        QCOMPARE(appended.daily.size(), 3);
+        QCOMPARE(appended.daily[2].date, QDate(2026, 12, 22));
+        QCOMPARE(appended.daily[2].inputTokens, qint64(50));
+        QCOMPARE(appended.daily[2].requests, qint64(1));
+    }
+
+    void sqliteLocalStatsCacheReusesUnchangedAndRefreshesOnChange()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString dbPath = dir.filePath("hermes-state.db");
+        const QString conn = QStringLiteral("aium_test_hermes_cache");
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", conn);
+            db.setDatabaseName(dbPath);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec("CREATE TABLE session_model_usage (session_id text, model text, billing_provider text, "
+                           "input_tokens integer, output_tokens integer, cache_read_tokens integer, "
+                           "reasoning_tokens integer, estimated_cost_usd real, actual_cost_usd real, api_call_count integer)"));
+            QVERIFY(q.exec("CREATE TABLE sessions (id text, project_id text, cwd text, git_repo_root text, "
+                           "started_at integer, ended_at integer, last_activity_at integer, model text, "
+                           "input_tokens integer, output_tokens integer, estimated_cost_usd real)"));
+            const qint64 now = QDateTime::currentSecsSinceEpoch();
+            QVERIFY(q.exec(QStringLiteral("INSERT INTO sessions VALUES ('s1','','/tmp/proj','',%1,NULL,%2,'gpt-4',100,20,0.25)").arg(now - 60).arg(now - 10)));
+            QVERIFY(q.exec("INSERT INTO session_model_usage VALUES ('s1','gpt-4','openai',100,20,5,2,0.25,0,3)"));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(conn);
+
+        localstats::resetCounters();
+        ProviderConfig cfg;
+        cfg.id = "hermes";
+        cfg.type = "hermes";
+        cfg.name = "Hermes Agent";
+        cfg.options = QJsonObject{
+            {"projectsDb", dir.filePath("missing-projects.db")},
+            {"kanbanDb", dir.filePath("missing-kanban.db")},
+        };
+        HermesProvider p(cfg, nullptr);
+        ProviderSnapshot s1;
+        QString err;
+        QVERIFY2(p.readLocalStats(dbPath, s1, err), qPrintable(err));
+        QCOMPARE(s1.inputTokens, qint64(100));
+        QCOMPARE(s1.requests, qint64(3));
+        QCOMPARE(localstats::misses(), quint64(1));
+        QCOMPARE(localstats::hits(), quint64(0));
+
+        ProviderSnapshot s2;
+        QVERIFY(p.readLocalStats(dbPath, s2, err));
+        QCOMPARE(s2.inputTokens, qint64(100));
+        QCOMPARE(s2.models.size(), 1);
+        QCOMPARE(localstats::misses(), quint64(1));
+        QCOMPARE(localstats::hits(), quint64(1));
+
+        // Changing the database invalidates the cached aggregation.
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", conn);
+            db.setDatabaseName(dbPath);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec("UPDATE session_model_usage SET input_tokens=300, api_call_count=7"));
+            QVERIFY(q.exec("UPDATE sessions SET input_tokens=300"));
+        }
+        QSqlDatabase::removeDatabase(conn);
+        {
+            QFile f(dbPath);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(QDateTime::currentDateTime().addSecs(5),
+                                  QFileDevice::FileModificationTime));
+        }
+        ProviderSnapshot s3;
+        QVERIFY(p.readLocalStats(dbPath, s3, err));
+        QCOMPARE(s3.inputTokens, qint64(300));
+        QCOMPARE(s3.requests, qint64(7));
+        QCOMPARE(localstats::misses(), quint64(2));
+        QCOMPARE(localstats::hits(), quint64(1));
+    }
+
+    void opencodeLocalStatsCacheReusesUnchangedAndRefreshesOnChange()
+    {
+        QTemporaryDir dataHome;
+        QTemporaryDir files;
+        QVERIFY(dataHome.isValid() && files.isValid());
+        EnvVar xdg("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", dataHome.path().toUtf8());
+        EnvVar e1("OPENCODE_GO_API_KEY");
+        EnvVar e2("OPENCODE_API_KEY");
+        qputenv("OPENCODE_GO_API_KEY", "");
+        qputenv("OPENCODE_API_KEY", "");
+        IsolatedSecrets isolated;
+
+        const QString keyFile = files.filePath("bad-key.txt");
+        QVERIFY(writeFile(keyFile, "bad-key"));
+        const QString statsDb = files.filePath("stats.db");
+        QVERIFY(makeLocalStatsDb(statsDb));
+
+        MockHttp mock;
+        QVERIFY(mock.start());
+        mock.handler = [&](const MockHttp::Request &r) {
+            if (r.method == "GET" && r.path == "/zen/go/v1/usage")
+                return mockJson(401, R"({"error":"unauthorized"})");
+            return mockJson(404, "{}");
+        };
+        ProviderConfig cfg;
+        cfg.id = "opencode-go";
+        cfg.type = "opencode-go";
+        cfg.name = "OpenCode Go";
+        cfg.secretKey = "aium-test-unused-key";
+        cfg.options.insert("baseUrl", mock.url("/zen/go/v1"));
+        cfg.options.insert("keyFile", keyFile);
+        cfg.options.insert("dbPath", statsDb);
+        OpenCodeGoProvider p(cfg, nullptr);
+
+        localstats::resetCounters();
+        const ProviderSnapshot out1 = runFetch(p);
+        QVERIFY(out1.hasTokens);
+        QCOMPARE(out1.inputTokens, qint64(1000));
+        QVERIFY(localstats::misses() >= 1);
+        const quint64 missesAfterFirst = localstats::misses();
+
+        const ProviderSnapshot out2 = runFetch(p);
+        QCOMPARE(out2.inputTokens, qint64(1000));
+        QCOMPARE(localstats::misses(), missesAfterFirst);
+        QVERIFY(localstats::hits() >= 1);
+
+        // Modify the database: the next poll must recompute.
+        {
+            const QString conn = QStringLiteral("aium_test_oc_cache_update");
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", conn);
+                db.setDatabaseName(statsDb);
+                QVERIFY(db.open());
+                QSqlQuery q(db);
+                QVERIFY(q.exec("UPDATE session_v2 SET tokens_input=2000"));
+                db.close();
+            }
+            QSqlDatabase::removeDatabase(conn);
+            QFile f(statsDb);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(QDateTime::currentDateTime().addSecs(5),
+                                  QFileDevice::FileModificationTime));
+        }
+        const ProviderSnapshot out3 = runFetch(p);
+        QCOMPARE(out3.inputTokens, qint64(2000));
+        QVERIFY(localstats::misses() > missesAfterFirst);
+    }
+
+    void localLogsLargeFixtureSecondPollUsesCache()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString projects = dir.filePath("projects");
+        const QString cache = dir.filePath("cache");
+        const int fileCount = 12;
+        const int linesPerFile = 120;
+        for (int f = 0; f < fileCount; ++f) {
+            const QString month = QStringLiteral("%1").arg(f + 1, 2, 10, QLatin1Char('0'));
+            QVERIFY(QDir().mkpath(projects + "/p" + month));
+            QByteArray content;
+            content.reserve(linesPerFile * 180);
+            for (int i = 0; i < linesPerFile; ++i) {
+                content += QStringLiteral(
+                    "{\"type\":\"assistant\",\"timestamp\":\"2026-%1-15T10:%2:%3Z\","
+                    "\"message\":{\"id\":\"msg-%4-%5\",\"model\":\"claude-sonnet-4\","
+                    "\"usage\":{\"input_tokens\":10,\"output_tokens\":4,"
+                    "\"cache_read_input_tokens\":2,\"cache_creation_input_tokens\":3}}}\n")
+                    .arg(month)
+                    .arg(i / 60, 2, 10, QLatin1Char('0'))
+                    .arg(i % 60, 2, 10, QLatin1Char('0'))
+                    .arg(f)
+                    .arg(i)
+                    .toUtf8();
+            }
+            QVERIFY(writeFile(projects + "/p" + month + "/session.jsonl", content));
+        }
+        ProviderConfig cfg;
+        cfg.id = "claude-code";
+        cfg.type = "claude-code";
+        cfg.name = "Claude / Claude Code";
+        cfg.options = QJsonObject{
+            {"credentialsFile", dir.filePath("missing-credentials.json")},
+            {"projectsDir", projects},
+            {"cacheDir", cache},
+        };
+        ClaudeCodeProvider p(cfg, nullptr);
+        QElapsedTimer timer;
+        timer.start();
+        const ProviderSnapshot first = runFetch(p);
+        const qint64 firstMs = timer.elapsed();
+        const qint64 expectedLines = qint64(fileCount) * linesPerFile;
+        QCOMPARE(first.requests, expectedLines);
+        QCOMPARE(first.inputTokens, expectedLines * 10);
+        QCOMPARE(first.outputTokens, expectedLines * 4);
+        QCOMPARE(first.cacheCreationTokens, expectedLines * 3);
+        QCOMPARE(first.daily.size(), fileCount);
+
+        timer.restart();
+        const ProviderSnapshot second = runFetch(p);
+        const qint64 secondMs = timer.elapsed();
+        QCOMPARE(second.requests, expectedLines);
+        QCOMPARE(second.inputTokens, first.inputTokens);
+        QCOMPARE(second.cacheCreationTokens, first.cacheCreationTokens);
+        qInfo() << "local log fixture" << expectedLines << "lines:" << firstMs << "ms first poll,"
+                << secondMs << "ms cached poll";
+        QVERIFY2(secondMs < 500, qPrintable(QStringLiteral("cached poll took %1 ms").arg(secondMs)));
     }
 
     void geminiExplicitlyUnavailable()

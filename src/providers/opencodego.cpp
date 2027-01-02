@@ -1,5 +1,6 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "providers/localstats.h"
 #include "core/codexauth.h"
 #include "core/detection.h"
 #include "core/secretstore.h"
@@ -272,11 +273,20 @@ void OpenCodeGoProvider::readLocalStats(ProviderSnapshot &snap) const
                         QStringLiteral("OpenCode database not found at %1").arg(path));
         return;
     }
+    const QString signature = localstats::databaseSignature(path);
+    const QString cacheKey = QStringLiteral("opencode:") + path;
+    ProviderSnapshot cached;
+    if (localstats::lookupSnapshot(cacheKey, signature, cached)) {
+        localstats::mergeSnapshot(snap, cached);
+        return;
+    }
     const QString conn = openDbReadOnly(path);
     if (conn.isEmpty()) {
         markUnavailable(snap, "local stats", QStringLiteral("cannot open OpenCode database read-only"));
         return;
     }
+    ProviderSnapshot local;
+    bool queryOk = false;
     {
         QSqlDatabase db = QSqlDatabase::database(conn, false);
         QSqlQuery q(db);
@@ -284,6 +294,7 @@ void OpenCodeGoProvider::readLocalStats(ProviderSnapshot &snap) const
                    "SUM(tokens_input), SUM(tokens_output), SUM(tokens_cache_read), "
                    "SUM(tokens_reasoning), SUM(cost), COUNT(*) "
                    "FROM session_v2 WHERE tokens_input IS NOT NULL GROUP BY 1")) {
+            queryOk = true;
             while (q.next()) {
                 ModelUsage m;
                 m.model = q.value(0).toString();
@@ -292,16 +303,16 @@ void OpenCodeGoProvider::readLocalStats(ProviderSnapshot &snap) const
                 m.requests = q.value(6).toLongLong();
                 m.cost = q.value(5).toDouble();
                 m.currency = "USD";
-                snap.inputTokens += m.inputTokens;
-                snap.outputTokens += m.outputTokens;
-                snap.cacheReadTokens += q.value(3).toLongLong();
-                snap.reasoningTokens += q.value(4).toLongLong();
-                snap.requests += m.requests;
-                snap.models.append(m);
+                local.inputTokens += m.inputTokens;
+                local.outputTokens += m.outputTokens;
+                local.cacheReadTokens += q.value(3).toLongLong();
+                local.reasoningTokens += q.value(4).toLongLong();
+                local.requests += m.requests;
+                local.models.append(m);
             }
-            snap.hasTokens = !snap.models.isEmpty();
+            local.hasTokens = !local.models.isEmpty();
         } else {
-            markUnavailable(snap, "local stats", q.lastError().text());
+            markUnavailable(local, "local stats", q.lastError().text());
         }
 
         QSqlQuery dq(db);
@@ -318,11 +329,14 @@ void OpenCodeGoProvider::readLocalStats(ProviderSnapshot &snap) const
                 d.cost = dq.value(4).toDouble();
                 d.requests = dq.value(5).toLongLong();
                 d.currency = "USD";
-                snap.daily.append(d);
+                local.daily.append(d);
             }
         }
     }
     closeDb(conn);
+    if (queryOk)
+        localstats::storeSnapshot(cacheKey, signature, local);
+    localstats::mergeSnapshot(snap, local);
 }
 
 void OpenCodeGoProvider::finishWithLocal(ProviderSnapshot snap, Done done)

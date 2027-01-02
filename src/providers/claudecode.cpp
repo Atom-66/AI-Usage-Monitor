@@ -1,7 +1,9 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "providers/localstats.h"
 #include "core/codexauth.h"
 
+#include <algorithm>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -50,53 +52,236 @@ void addClaudeWindow(const QJsonObject &root, const QString &key, const QString 
     snap.limits.append(l);
 }
 
-void readClaudeProjects(const QString &dir, ProviderSnapshot &snap, QString &note)
+struct ClaudeRecord {
+    QString key;
+    QDate date;
+    QString model;
+    qint64 in = 0;
+    qint64 out = 0;
+    qint64 cacheRead = 0;
+    qint64 cacheCreate = 0;
+};
+
+struct ClaudeFileState {
+    qint64 mtimeMs = 0;
+    qint64 size = 0;
+    qint64 offset = 0;
+    qint64 birthMs = 0;
+    QList<ClaudeRecord> records;
+};
+
+QJsonObject claudeFileToJson(const ClaudeFileState &st)
+{
+    QJsonArray records;
+    for (const ClaudeRecord &r : st.records) {
+        records.append(QJsonArray{r.key, r.date.toString(Qt::ISODate), r.model,
+                                  double(r.in), double(r.out), double(r.cacheRead),
+                                  double(r.cacheCreate)});
+    }
+    return QJsonObject{
+        {QStringLiteral("mtime"), double(st.mtimeMs)},
+        {QStringLiteral("size"), double(st.size)},
+        {QStringLiteral("offset"), double(st.offset)},
+        {QStringLiteral("birth"), double(st.birthMs)},
+        {QStringLiteral("records"), records},
+    };
+}
+
+ClaudeFileState claudeFileFromJson(const QJsonObject &o)
+{
+    ClaudeFileState st;
+    st.mtimeMs = qint64(o.value(QStringLiteral("mtime")).toDouble());
+    st.size = qint64(o.value(QStringLiteral("size")).toDouble());
+    st.offset = qint64(o.value(QStringLiteral("offset")).toDouble());
+    st.birthMs = qint64(o.value(QStringLiteral("birth")).toDouble());
+    for (const auto &v : o.value(QStringLiteral("records")).toArray()) {
+        const QJsonArray a = v.toArray();
+        if (a.size() < 7)
+            continue;
+        ClaudeRecord r;
+        r.key = a.at(0).toString();
+        r.date = QDate::fromString(a.at(1).toString(), Qt::ISODate);
+        r.model = a.at(2).toString();
+        r.in = qint64(a.at(3).toDouble());
+        r.out = qint64(a.at(4).toDouble());
+        r.cacheRead = qint64(a.at(5).toDouble());
+        r.cacheCreate = qint64(a.at(6).toDouble());
+        if (!r.date.isValid() || r.key.isEmpty())
+            continue;
+        st.records.append(r);
+    }
+    return st;
+}
+
+// Parses appended bytes of one Claude Code JSONL file, appending deduplicated
+// usage records. Only complete lines are consumed; a trailing partial line is
+// left for the next poll.
+bool parseClaudeChunk(QFile &f, ClaudeFileState &st, const QDate &fallbackDate,
+                      qint64 startOffset)
+{
+    if (!f.seek(startOffset))
+        return false;
+    const QByteArray data = f.readAll();
+    QSet<QString> seen;
+    seen.reserve(st.records.size());
+    for (const ClaudeRecord &r : st.records)
+        seen.insert(r.key);
+    bool added = false;
+    qint64 pos = 0;
+    const qint64 total = data.size();
+    while (pos < total) {
+        const int nl = data.indexOf('\n', int(pos));
+        if (nl < 0)
+            break; // incomplete trailing line
+        const QByteArray line = data.mid(int(pos), nl - int(pos)).trimmed();
+        const qint64 lineStart = startOffset + pos;
+        pos = qint64(nl) + 1;
+        if (line.isEmpty())
+            continue;
+        const QJsonDocument doc = QJsonDocument::fromJson(line);
+        if (!doc.isObject())
+            continue;
+        const QJsonObject o = doc.object();
+        const QJsonObject msg = o.value(QStringLiteral("message")).toObject();
+        const QJsonObject usage = msg.value(QStringLiteral("usage")).toObject();
+        if (usage.isEmpty())
+            continue;
+        const qint64 in = qint64(usage.value(QStringLiteral("input_tokens")).toDouble());
+        const qint64 out = qint64(usage.value(QStringLiteral("output_tokens")).toDouble());
+        const qint64 cache = qint64(usage.value(QStringLiteral("cache_read_input_tokens")).toDouble());
+        const qint64 cacheCreate = qint64(usage.value(QStringLiteral("cache_creation_input_tokens")).toDouble());
+        if (in + out + cache + cacheCreate <= 0)
+            continue;
+        QString key = msg.value(QStringLiteral("id")).toString();
+        if (!key.isEmpty())
+            key = QStringLiteral("m:") + key;
+        else {
+            key = o.value(QStringLiteral("uuid")).toString();
+            if (!key.isEmpty())
+                key = QStringLiteral("u:") + key;
+            else
+                key = QStringLiteral("l:") + QString::number(lineStart);
+        }
+        if (seen.contains(key))
+            continue;
+        seen.insert(key);
+        const QDateTime ts = parseIso(o.value(QStringLiteral("timestamp")).toString());
+        ClaudeRecord r;
+        r.key = key;
+        r.date = ts.isValid() ? ts.toLocalTime().date() : fallbackDate;
+        r.model = msg.value(QStringLiteral("model")).toString(QStringLiteral("claude"));
+        r.in = in;
+        r.out = out;
+        r.cacheRead = cache;
+        r.cacheCreate = cacheCreate;
+        st.records.append(r);
+        added = true;
+    }
+    st.offset = startOffset + pos;
+    return added;
+}
+
+void readClaudeProjects(const QString &dir, const QString &cacheDirOverride,
+                        ProviderSnapshot &snap, QString &note)
 {
     if (!QDir(dir).exists()) {
         note = QStringLiteral("no Claude Code project logs found at %1").arg(dir);
         return;
     }
-    QMap<QString, ModelUsage> models;
-    QMap<QDate, DailyPoint> daily;
-    qint64 totalIn = 0, totalOut = 0, totalCache = 0;
+    const QString cacheDir = localstats::logCacheDir(cacheDirOverride);
+    const QString cachePath = QDir(cacheDir).filePath(QStringLiteral("claude-local-cache.json"));
+    QJsonObject cacheRoot;
+    const bool hadCache = localstats::loadJsonCache(cachePath, cacheRoot);
+    const QJsonObject cachedFiles = cacheRoot.value(QStringLiteral("files")).toObject();
+    QHash<QString, ClaudeFileState> states;
+    for (auto it = cachedFiles.constBegin(); it != cachedFiles.constEnd(); ++it)
+        states.insert(it.key(), claudeFileFromJson(it.value().toObject()));
+
+    QMap<QString, ClaudeFileState> files;
+    bool dirty = !hadCache;
     QDirIterator it(dir, {"*.jsonl"}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
-        QFile f(it.next());
+        const QString path = QFileInfo(it.next()).absoluteFilePath();
+        const QFileInfo fi(path);
+        const qint64 mtimeMs = fi.lastModified().toMSecsSinceEpoch();
+        const qint64 size = fi.size();
+        const qint64 birthMs = fi.birthTime().toMSecsSinceEpoch();
+        ClaudeFileState st;
+        bool haveState = false;
+        auto old = states.constFind(path);
+        if (old != states.constEnd()) {
+            st = old.value();
+            haveState = true;
+            const bool sameIdentity = (st.birthMs == 0 || birthMs == 0 || st.birthMs == birthMs);
+            if (sameIdentity && size == st.size && mtimeMs == st.mtimeMs) {
+                // unchanged: reuse cached records without opening the file
+                files.insert(path, st);
+                continue;
+            }
+            if (!(sameIdentity && size > st.size && st.offset <= st.size)) {
+                // replaced or rewritten in place: reparse from scratch
+                st = ClaudeFileState{};
+            }
+        }
+        QFile f(path);
         if (!f.open(QIODevice::ReadOnly))
             continue;
-        while (!f.atEnd()) {
-            const QJsonDocument doc = QJsonDocument::fromJson(f.readLine().trimmed());
-            if (!doc.isObject())
+        const QDate fallbackDate = fi.lastModified().toLocalTime().date();
+        dirty = true;
+        parseClaudeChunk(f, st, fallbackDate, st.offset);
+        st.mtimeMs = mtimeMs;
+        st.size = size;
+        st.birthMs = birthMs;
+        files.insert(path, st);
+    }
+    for (auto it = states.constBegin(); it != states.constEnd(); ++it) {
+        if (!files.contains(it.key()))
+            dirty = true;
+    }
+
+    QMap<QString, ModelUsage> models;
+    QMap<QString, DailyPoint> daily;
+    qint64 totalIn = 0, totalOut = 0, totalCache = 0, totalCacheCreate = 0;
+    QSet<QString> seenGlobal;
+    for (auto fit = files.constBegin(); fit != files.constEnd(); ++fit) {
+        const ClaudeFileState &st = fit.value();
+        for (const ClaudeRecord &r : st.records) {
+            // Same message.id repeated across project/session logs is counted once.
+            if (seenGlobal.contains(r.key))
                 continue;
-            const QJsonObject o = doc.object();
-            const QJsonObject msg = o.value("message").toObject();
-            const QJsonObject usage = msg.value("usage").toObject();
-            if (usage.isEmpty())
-                continue;
-            const qint64 in = qint64(usage.value("input_tokens").toDouble());
-            const qint64 out = qint64(usage.value("output_tokens").toDouble());
-            const qint64 cache = qint64(usage.value("cache_read_input_tokens").toDouble());
-            if (in + out + cache <= 0)
-                continue;
-            const QString model = msg.value("model").toString("claude");
-            ModelUsage &m = models[model];
-            m.model = model;
-            m.inputTokens += in;
-            m.outputTokens += out;
+            seenGlobal.insert(r.key);
+            ModelUsage &m = models[r.model];
+            m.model = r.model;
+            m.inputTokens += r.in;
+            m.outputTokens += r.out;
             m.requests += 1;
-            totalIn += in;
-            totalOut += out;
-            totalCache += cache;
-            const QDateTime ts = parseIso(o.value("timestamp").toString());
-            const QDate day = ts.isValid() ? ts.toLocalTime().date() : QFileInfo(f).lastModified().date();
-            DailyPoint &d = daily[day];
-            d.date = day;
-            d.model = model;
-            d.inputTokens += in;
-            d.outputTokens += out;
+            totalIn += r.in;
+            totalOut += r.out;
+            totalCache += r.cacheRead;
+            totalCacheCreate += r.cacheCreate;
+            const QString dailyKey = r.date.toString(Qt::ISODate) + QLatin1Char('|') + r.model;
+            DailyPoint &d = daily[dailyKey];
+            if (!d.date.isValid()) {
+                d.date = r.date;
+                d.model = r.model;
+            }
+            d.inputTokens += r.in;
+            d.outputTokens += r.out;
             d.requests += 1;
         }
     }
+
+    if (dirty) {
+        QJsonObject outFiles;
+        for (auto fit = files.constBegin(); fit != files.constEnd(); ++fit)
+            outFiles.insert(fit.key(), claudeFileToJson(fit.value()));
+        QJsonObject root{
+            {QStringLiteral("version"), 1},
+            {QStringLiteral("files"), outFiles},
+        };
+        localstats::saveJsonCache(cachePath, root);
+    }
+
     if (models.isEmpty()) {
         note = QStringLiteral("no token usage in Claude Code project logs");
         return;
@@ -105,14 +290,23 @@ void readClaudeProjects(const QString &dir, ProviderSnapshot &snap, QString &not
     snap.inputTokens = totalIn;
     snap.outputTokens = totalOut;
     snap.cacheReadTokens = totalCache;
+    snap.cacheCreationTokens = totalCacheCreate;
     for (const auto &m : models) {
         snap.models.append(m);
         snap.requests += m.requests;
     }
+    QList<DailyPoint> dailyList;
     for (const auto &d : daily)
+        dailyList.append(d);
+    std::sort(dailyList.begin(), dailyList.end(), [](const DailyPoint &a, const DailyPoint &b) {
+        if (a.date != b.date)
+            return a.date < b.date;
+        return a.model < b.model;
+    });
+    for (const auto &d : dailyList)
         snap.daily.append(d);
-    snap.details.append(QStringLiteral("Local Claude Code logs: %1 input / %2 output tokens (medium confidence)")
-                            .arg(totalIn).arg(totalOut));
+    snap.details.append(QStringLiteral("Local Claude Code logs: %1 input / %2 output tokens, %3 cache read / %4 cache creation (medium confidence)")
+                            .arg(totalIn).arg(totalOut).arg(totalCache).arg(totalCacheCreate));
 }
 } // namespace
 
@@ -158,6 +352,7 @@ void ClaudeCodeProvider::fetch(Done done)
     snap.extras.insert(QStringLiteral("authSource"), QStringLiteral("cli"));
     const QString credPath = expandPath(optionString("credentialsFile", "~/.claude/.credentials.json"));
     const QString projectsDir = expandPath(optionString("projectsDir", "~/.claude/projects"));
+    const QString cacheDir = expandPath(optionString(QStringLiteral("cacheDir")));
 
     struct Flow {
         ProviderSnapshot snap;
@@ -237,7 +432,7 @@ void ClaudeCodeProvider::fetch(Done done)
     };
 
     QString localNote;
-    readClaudeProjects(projectsDir, flow->snap, localNote);
+    readClaudeProjects(projectsDir, cacheDir, flow->snap, localNote);
     if (!localNote.isEmpty())
         markUnavailable(flow->snap, QStringLiteral("local stats"), localNote);
     if (!flow->planType.isEmpty())

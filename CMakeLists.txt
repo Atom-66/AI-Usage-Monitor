@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AIUsageMonitor VERSION 0.5.7 LANGUAGES CXX)
+project(AIUsageMonitor VERSION 0.5.8 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,6 +32,8 @@ add_library(aium_core STATIC
     src/core/detection.cpp
     src/providers/providers.h
     src/providers/helpers.h
+    src/providers/localstats.h
+    src/providers/localstats.cpp
     src/providers/opencodego.cpp
     src/providers/openrouter.cpp
     src/providers/antigravity.cpp

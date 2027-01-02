@@ -132,6 +132,7 @@ struct ProviderSnapshot {
     qint64 inputTokens = 0;
     qint64 outputTokens = 0;
     qint64 cacheReadTokens = 0;
+    qint64 cacheCreationTokens = 0;
     qint64 reasoningTokens = 0;
     qint64 requests = 0;
 

@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.8 — 2027-01-02
+
+### Fixed
+- **Claude Code local logs no longer re-scan every file on each poll.** `readClaudeProjects` keeps an incremental per-file cache (`<dataDir>/cache/claude-local-cache.json`: path, mtime, size, birth time, byte offset and parsed records) and only parses newly appended complete lines; unchanged files are reused without being opened. Cache writes are skipped when nothing changed.
+- **Claude Code token accounting is correct.** Usage entries are deduplicated by `message.id` (falling back to `uuid`), globally across project logs, so repeated streaming entries no longer double tokens or requests; `cache_creation_input_tokens` is counted and exposed as `cacheCreationTokens` (including the provider detail cache-write row) and in the local-log details. Daily points are kept per day and model.
+- **Codex CLI session logs are dated by event time.** Cumulative `token_count` totals are converted to per-event deltas and attributed to the local day of the event's `timestamp` (file mtime only as fallback), so a session spanning midnight is split across the right days; `requests` counts token-count events instead of `daily.size()`. The same incremental mtime/size/offset cache (`codex-local-cache.json`) skips unchanged files and parses only appended lines.
+- **OpenCode Go and Hermes local SQLite statistics are cached.** The heavy `GROUP BY` aggregations are reused while the database signature (size/mtime of the database plus `-wal`/`-shm`) is unchanged, avoiding growing per-poll SQL costs; any database change invalidates the cache. Hermes time-dependent cost buckets, active session count and Kanban active task count are still recomputed cheaply on every poll.
+
+### Added
+- Regression tests: duplicate `message.id` across lines and project logs counted once, `cache_creation_input_tokens` included, unchanged logs not re-read (in-place same-size/mtime corruption still returns cached stats) and appended lines parsed incrementally for both Claude and Codex; Codex event-timestamp day attribution and request counts; Hermes and OpenCode SQLite stats cache reuse plus refresh after DB update; 1440-line/12-file fixture poll timing (first poll ~69 ms, cached poll ~8 ms locally).
+
 ## 0.5.7 — 2027-01-02
 
 ### Fixed

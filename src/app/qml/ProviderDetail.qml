@@ -558,6 +558,8 @@ Rectangle {
                                             Label { text: H.formatTokens(root.provider.outputTokens); color: root.theme.text; font.pixelSize: 11; font.bold: true; horizontalAlignment: Text.AlignRight }
                                             Label { Layout.fillWidth: true; text: H.t(root.strings, "cacheRead"); color: root.theme.muted; font.pixelSize: 11 }
                                             Label { text: H.formatTokens(root.provider.cacheReadTokens); color: root.theme.text; font.pixelSize: 11; horizontalAlignment: Text.AlignRight }
+                                            Label { Layout.fillWidth: true; text: H.t(root.strings, "cacheWrite"); color: root.theme.muted; font.pixelSize: 11 }
+                                            Label { text: H.formatTokens(root.provider.cacheCreationTokens); color: root.theme.text; font.pixelSize: 11; horizontalAlignment: Text.AlignRight }
                                             Label { Layout.fillWidth: true; text: H.t(root.strings, "reasoning"); color: root.theme.muted; font.pixelSize: 11 }
                                             Label { text: H.formatTokens(root.provider.reasoningTokens); color: root.theme.text; font.pixelSize: 11; horizontalAlignment: Text.AlignRight }
                                             Label { Layout.fillWidth: true; text: H.t(root.strings, "requestsLabel"); color: root.theme.muted; font.pixelSize: 11 }

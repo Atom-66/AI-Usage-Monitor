@@ -52,6 +52,7 @@
   "thisMonth": "This month",
   "tokens": "Tokens",
   "cacheRead": "Cache read",
+  "cacheWrite": "Cache write",
   "reasoning": "Reasoning",
   "subscriptionsHeading": "Subscriptions",
   "noSubscriptions": "No subscriptions configured yet.",

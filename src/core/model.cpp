@@ -201,6 +201,7 @@ QJsonObject ProviderSnapshot::toJson() const
     o.insert("inputTokens", hasTokens ? QJsonValue(inputTokens) : QJsonValue::Null);
     o.insert("outputTokens", hasTokens ? QJsonValue(outputTokens) : QJsonValue::Null);
     o.insert("cacheReadTokens", hasTokens ? QJsonValue(cacheReadTokens) : QJsonValue::Null);
+    o.insert("cacheCreationTokens", hasTokens ? QJsonValue(cacheCreationTokens) : QJsonValue::Null);
     o.insert("reasoningTokens", hasTokens ? QJsonValue(reasoningTokens) : QJsonValue::Null);
     o.insert("requests", hasTokens ? QJsonValue(requests) : QJsonValue::Null);
     return o;
@@ -249,6 +250,7 @@ ProviderSnapshot ProviderSnapshot::fromJson(const QJsonObject &o)
     s.inputTokens = qint64(o.value("inputTokens").toDouble());
     s.outputTokens = qint64(o.value("outputTokens").toDouble());
     s.cacheReadTokens = qint64(o.value("cacheReadTokens").toDouble());
+    s.cacheCreationTokens = qint64(o.value("cacheCreationTokens").toDouble());
     s.reasoningTokens = qint64(o.value("reasoningTokens").toDouble());
     s.requests = qint64(o.value("requests").toDouble());
     return s;

@@ -1,5 +1,6 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "providers/localstats.h"
 #include "core/secretstore.h"
 
 #include <QAtomicInt>
@@ -84,161 +85,182 @@ bool HermesProvider::readLocalStats(const QString &dbPath, ProviderSnapshot &sna
         error = QStringLiteral("Hermes state database not found at %1").arg(dbPath);
         return false;
     }
-    const QString conn = openReadOnly(dbPath);
-    if (conn.isEmpty()) {
-        error = QStringLiteral("cannot open Hermes state database read-only");
-        return false;
-    }
-    bool anyUsage = false;
-    double totalCost = 0.0;
-    bool anyPositiveCost = false;
-    {
-        QSqlDatabase db = QSqlDatabase::database(conn, false);
-        QSqlQuery q(db);
-        if (!q.exec("SELECT model, billing_provider, SUM(input_tokens), SUM(output_tokens), "
-                    "SUM(cache_read_tokens), SUM(reasoning_tokens), SUM(estimated_cost_usd), "
-                    "SUM(actual_cost_usd), SUM(api_call_count) "
-                    "FROM session_model_usage GROUP BY model, billing_provider ORDER BY "
-                    "SUM(input_tokens)+SUM(output_tokens) DESC")) {
-            error = q.lastError().text();
-            closeConn(conn);
+    const QString projectsDb = expandPath(optionString("projectsDb", "~/.hermes/projects.db"));
+    const QString signature = localstats::combineSignatures(
+        {localstats::databaseSignature(dbPath), localstats::databaseSignature(projectsDb)});
+    const QString cacheKey = QStringLiteral("hermes:") + dbPath;
+    ProviderSnapshot cached;
+    if (localstats::lookupSnapshot(cacheKey, signature, cached)) {
+        // Heavy GROUP BY aggregations unchanged: reuse cached result.
+        localstats::mergeSnapshot(snap, cached);
+    } else {
+        const QString conn = openReadOnly(dbPath);
+        if (conn.isEmpty()) {
+            error = QStringLiteral("cannot open Hermes state database read-only");
             return false;
         }
-        QJsonObject byProvider;
-        while (q.next()) {
-            ModelUsage m;
-            m.model = q.value(0).toString();
-            if (m.model.isEmpty())
-                m.model = QStringLiteral("(unknown)");
-            const QString provider = q.value(1).toString();
-            m.inputTokens = q.value(2).toLongLong();
-            m.outputTokens = q.value(3).toLongLong();
-            const qint64 cache = q.value(4).toLongLong();
-            const qint64 reasoning = q.value(5).toLongLong();
-            const double est = q.value(6).toDouble();
-            const double actual = q.value(7).toDouble();
-            m.requests = q.value(8).toLongLong();
-            m.cost = actual > 0 ? actual : est;
-            m.currency = "USD";
-            snap.inputTokens += m.inputTokens;
-            snap.outputTokens += m.outputTokens;
-            snap.cacheReadTokens += cache;
-            snap.reasoningTokens += reasoning;
-            snap.requests += m.requests;
-            totalCost += m.cost;
-            if (m.cost > 0)
-                anyPositiveCost = true;
-            if (!provider.isEmpty()) {
-                QJsonObject p = byProvider.value(provider).toObject();
-                p.insert("inputTokens", p.value("inputTokens").toDouble() + m.inputTokens);
-                p.insert("outputTokens", p.value("outputTokens").toDouble() + m.outputTokens);
-                p.insert("requests", p.value("requests").toDouble() + m.requests);
-                p.insert("cost", p.value("cost").toDouble() + m.cost);
-                byProvider.insert(provider, p);
+        ProviderSnapshot local;
+        bool anyUsage = false;
+        bool anyPositiveCost = false;
+        {
+            QSqlDatabase db = QSqlDatabase::database(conn, false);
+            QSqlQuery q(db);
+            if (!q.exec("SELECT model, billing_provider, SUM(input_tokens), SUM(output_tokens), "
+                        "SUM(cache_read_tokens), SUM(reasoning_tokens), SUM(estimated_cost_usd), "
+                        "SUM(actual_cost_usd), SUM(api_call_count) "
+                        "FROM session_model_usage GROUP BY model, billing_provider ORDER BY "
+                        "SUM(input_tokens)+SUM(output_tokens) DESC")) {
+                error = q.lastError().text();
+                closeConn(conn);
+                return false;
             }
-            if (!m.model.isEmpty() && m.model != "(unknown)")
-                snap.models.append(m);
-            anyUsage = true;
-        }
-        snap.hasTokens = anyUsage;
-        snap.hasCosts = anyPositiveCost;
-        snap.costCurrency = "USD";
-        QJsonArray providersArr;
-        for (auto it = byProvider.begin(); it != byProvider.end(); ++it) {
-            QJsonObject o = it.value().toObject();
-            o.insert("provider", it.key());
-            providersArr.append(o);
-        }
-        snap.extras.insert("byProvider", providersArr);
-        if (!anyPositiveCost)
-            markUnavailable(snap, "costs", QStringLiteral("Hermes records $0.00 cost for subscription-backed routes; no billed cost available locally"));
-
-        // Daily usage from session totals (per day and model).
-        QSqlQuery dq(db);
-        if (dq.exec("SELECT date(started_at,'unixepoch') AS d, COALESCE(model,'(unknown)'), "
-                    "SUM(input_tokens), SUM(output_tokens), SUM(estimated_cost_usd), COUNT(*) "
-                    "FROM sessions WHERE started_at IS NOT NULL "
-                    "AND started_at >= strftime('%s','now','-89 days') GROUP BY d, model ORDER BY d")) {
-            while (dq.next()) {
-                DailyPoint dp;
-                dp.date = QDate::fromString(dq.value(0).toString(), Qt::ISODate);
-                dp.model = dq.value(1).toString();
-                dp.inputTokens = dq.value(2).toLongLong();
-                dp.outputTokens = dq.value(3).toLongLong();
-                dp.cost = dq.value(4).toDouble();
-                dp.requests = dq.value(5).toLongLong();
-                dp.currency = "USD";
-                snap.daily.append(dp);
+            QJsonObject byProvider;
+            while (q.next()) {
+                ModelUsage m;
+                m.model = q.value(0).toString();
+                if (m.model.isEmpty())
+                    m.model = QStringLiteral("(unknown)");
+                const QString provider = q.value(1).toString();
+                m.inputTokens = q.value(2).toLongLong();
+                m.outputTokens = q.value(3).toLongLong();
+                const qint64 cache = q.value(4).toLongLong();
+                const qint64 reasoning = q.value(5).toLongLong();
+                const double est = q.value(6).toDouble();
+                const double actual = q.value(7).toDouble();
+                m.requests = q.value(8).toLongLong();
+                m.cost = actual > 0 ? actual : est;
+                m.currency = "USD";
+                local.inputTokens += m.inputTokens;
+                local.outputTokens += m.outputTokens;
+                local.cacheReadTokens += cache;
+                local.reasoningTokens += reasoning;
+                local.requests += m.requests;
+                if (m.cost > 0)
+                    anyPositiveCost = true;
+                if (!provider.isEmpty()) {
+                    QJsonObject p = byProvider.value(provider).toObject();
+                    p.insert("inputTokens", p.value("inputTokens").toDouble() + m.inputTokens);
+                    p.insert("outputTokens", p.value("outputTokens").toDouble() + m.outputTokens);
+                    p.insert("requests", p.value("requests").toDouble() + m.requests);
+                    p.insert("cost", p.value("cost").toDouble() + m.cost);
+                    byProvider.insert(provider, p);
+                }
+                if (!m.model.isEmpty() && m.model != "(unknown)")
+                    local.models.append(m);
+                anyUsage = true;
             }
-        }
-        // Costs for today / last 7 days / current month from daily series.
-        const QDate today = QDate::currentDate();
-        const QDate weekStart = today.addDays(-6);
-        const QDate monthStart(today.year(), today.month(), 1);
-        for (const auto &dp : snap.daily) {
-            if (dp.date == today)
-                snap.costToday += dp.cost;
-            if (dp.date >= weekStart)
-                snap.costWeek += dp.cost;
-            if (dp.date >= monthStart)
-                snap.costMonth += dp.cost;
-        }
+            local.hasTokens = anyUsage;
+            local.hasCosts = anyPositiveCost;
+            local.costCurrency = "USD";
+            QJsonArray providersArr;
+            for (auto it = byProvider.begin(); it != byProvider.end(); ++it) {
+                QJsonObject o = it.value().toObject();
+                o.insert("provider", it.key());
+                providersArr.append(o);
+            }
+            local.extras.insert("byProvider", providersArr);
+            if (!anyPositiveCost)
+                markUnavailable(local, "costs", QStringLiteral("Hermes records $0.00 cost for subscription-backed routes; no billed cost available locally"));
 
-        // Active sessions.
-        QSqlQuery aq(db);
-        const qint64 now = QDateTime::currentSecsSinceEpoch();
-        if (aq.exec(QStringLiteral("SELECT COUNT(*) FROM sessions WHERE ended_at IS NULL "
-                                   "AND last_activity_at IS NOT NULL AND last_activity_at >= %1")
-                        .arg(now - 900))) {
-            if (aq.next())
-                snap.extras.insert("activeAgents", aq.value(0).toInt());
-        }
+            // Daily usage from session totals (per day and model).
+            QSqlQuery dq(db);
+            if (dq.exec("SELECT date(started_at,'unixepoch') AS d, COALESCE(model,'(unknown)'), "
+                        "SUM(input_tokens), SUM(output_tokens), SUM(estimated_cost_usd), COUNT(*) "
+                        "FROM sessions WHERE started_at IS NOT NULL "
+                        "AND started_at >= strftime('%s','now','-89 days') GROUP BY d, model ORDER BY d")) {
+                while (dq.next()) {
+                    DailyPoint dp;
+                    dp.date = QDate::fromString(dq.value(0).toString(), Qt::ISODate);
+                    dp.model = dq.value(1).toString();
+                    dp.inputTokens = dq.value(2).toLongLong();
+                    dp.outputTokens = dq.value(3).toLongLong();
+                    dp.cost = dq.value(4).toDouble();
+                    dp.requests = dq.value(5).toLongLong();
+                    dp.currency = "USD";
+                    local.daily.append(dp);
+                }
+            }
 
-        // Usage by project (project_id from Hermes projects + cwd fallback).
-        QHash<QString, QString> projectNames;
-        const QString projectsDb = expandPath(optionString("projectsDb", "~/.hermes/projects.db"));
-        if (QFileInfo::exists(projectsDb)) {
-            const QString pconn = openReadOnly(projectsDb);
-            if (!pconn.isEmpty()) {
-                {
-                    QSqlDatabase pdb = QSqlDatabase::database(pconn, false);
-                    QSqlQuery pq(pdb);
-                    if (pq.exec("SELECT id, name FROM projects")) {
-                        while (pq.next())
-                            projectNames.insert(pq.value(0).toString(), pq.value(1).toString());
+            // Usage by project (project_id from Hermes projects + cwd fallback).
+            QHash<QString, QString> projectNames;
+            if (QFileInfo::exists(projectsDb)) {
+                const QString pconn = openReadOnly(projectsDb);
+                if (!pconn.isEmpty()) {
+                    {
+                        QSqlDatabase pdb = QSqlDatabase::database(pconn, false);
+                        QSqlQuery pq(pdb);
+                        if (pq.exec("SELECT id, name FROM projects")) {
+                            while (pq.next())
+                                projectNames.insert(pq.value(0).toString(), pq.value(1).toString());
+                        }
                     }
+                    closeConn(pconn);
                 }
-                closeConn(pconn);
+            }
+            QSqlQuery pq2(db);
+            if (pq2.exec("SELECT s.project_id, s.cwd, s.git_repo_root, "
+                         "SUM(u.input_tokens), SUM(u.output_tokens), SUM(u.estimated_cost_usd) "
+                         "FROM session_model_usage u JOIN sessions s ON s.id = u.session_id "
+                         "GROUP BY s.project_id, s.cwd, s.git_repo_root ORDER BY SUM(u.input_tokens)+SUM(u.output_tokens) DESC")) {
+                struct P { QString name; qint64 tokens = 0; double cost = 0; };
+                QMap<QString, P> projects;
+                while (pq2.next()) {
+                    QString name = projectNames.value(pq2.value(0).toString());
+                    if (name.isEmpty()) {
+                        const QString cwd = pq2.value(1).toString();
+                        const QString repo = pq2.value(2).toString();
+                        name = !repo.isEmpty() ? QFileInfo(repo).fileName()
+                                               : (!cwd.isEmpty() ? QFileInfo(cwd).fileName() : QStringLiteral("(unknown)"));
+                    }
+                    P &p = projects[name];
+                    p.name = name;
+                    p.tokens += pq2.value(3).toLongLong() + pq2.value(4).toLongLong();
+                    p.cost += pq2.value(5).toDouble();
+                }
+                QJsonArray arr;
+                for (auto it = projects.begin(); it != projects.end(); ++it) {
+                    arr.append(QJsonObject{{"name", it->name}, {"tokens", double(it->tokens)}, {"cost", it->cost}});
+                }
+                local.extras.insert("projects", arr);
             }
         }
-        QSqlQuery pq2(db);
-        if (pq2.exec("SELECT s.project_id, s.cwd, s.git_repo_root, "
-                     "SUM(u.input_tokens), SUM(u.output_tokens), SUM(u.estimated_cost_usd) "
-                     "FROM session_model_usage u JOIN sessions s ON s.id = u.session_id "
-                     "GROUP BY s.project_id, s.cwd, s.git_repo_root ORDER BY SUM(u.input_tokens)+SUM(u.output_tokens) DESC")) {
-            struct P { QString name; qint64 tokens = 0; double cost = 0; };
-            QMap<QString, P> projects;
-            while (pq2.next()) {
-                QString name = projectNames.value(pq2.value(0).toString());
-                if (name.isEmpty()) {
-                    const QString cwd = pq2.value(1).toString();
-                    const QString repo = pq2.value(2).toString();
-                    name = !repo.isEmpty() ? QFileInfo(repo).fileName()
-                                           : (!cwd.isEmpty() ? QFileInfo(cwd).fileName() : QStringLiteral("(unknown)"));
-                }
-                P &p = projects[name];
-                p.name = name;
-                p.tokens += pq2.value(3).toLongLong() + pq2.value(4).toLongLong();
-                p.cost += pq2.value(5).toDouble();
-            }
-            QJsonArray arr;
-            for (auto it = projects.begin(); it != projects.end(); ++it) {
-                arr.append(QJsonObject{{"name", it->name}, {"tokens", double(it->tokens)}, {"cost", it->cost}});
-            }
-            snap.extras.insert("projects", arr);
-        }
+        closeConn(conn);
+        localstats::storeSnapshot(cacheKey, signature, local);
+        localstats::mergeSnapshot(snap, local);
     }
-    closeConn(conn);
+
+    // Cheap time-dependent values are always recomputed.
+    const QDate today = QDate::currentDate();
+    const QDate weekStart = today.addDays(-6);
+    const QDate monthStart(today.year(), today.month(), 1);
+    snap.costToday = 0.0;
+    snap.costWeek = 0.0;
+    snap.costMonth = 0.0;
+    for (const auto &dp : snap.daily) {
+        if (dp.date == today)
+            snap.costToday += dp.cost;
+        if (dp.date >= weekStart)
+            snap.costWeek += dp.cost;
+        if (dp.date >= monthStart)
+            snap.costMonth += dp.cost;
+    }
+
+    // Active sessions (cheap indexed count).
+    const QString conn = openReadOnly(dbPath);
+    if (!conn.isEmpty()) {
+        {
+            QSqlDatabase db = QSqlDatabase::database(conn, false);
+            QSqlQuery aq(db);
+            const qint64 now = QDateTime::currentSecsSinceEpoch();
+            if (aq.exec(QStringLiteral("SELECT COUNT(*) FROM sessions WHERE ended_at IS NULL "
+                                       "AND last_activity_at IS NOT NULL AND last_activity_at >= %1")
+                            .arg(now - 900))) {
+                if (aq.next())
+                    snap.extras.insert("activeAgents", aq.value(0).toInt());
+            }
+        }
+        closeConn(conn);
+    }
 
     // Active Kanban tasks (running / in_progress).
     const QString kanbanDb = expandPath(optionString("kanbanDb", "~/.hermes/kanban.db"));

@@ -1,8 +1,10 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "providers/localstats.h"
 #include "core/codexauth.h"
 #include "core/secretstore.h"
 
+#include <algorithm>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -123,65 +125,260 @@ void addWindow(const QJsonObject &w, const QString &fallbackName, const QString 
                                     QStringLiteral("Codex usage API"), QStringLiteral("high")));
 }
 
-void readCodexSessions(const QString &dir, ProviderSnapshot &snap, QString &note)
+struct CodexDayRecord {
+    QDate date;
+    QString model;
+    qint64 in = 0;
+    qint64 out = 0;
+    qint64 cache = 0;
+    qint64 reason = 0;
+    qint64 requests = 0;
+};
+
+struct CodexFileState {
+    qint64 mtimeMs = 0;
+    qint64 size = 0;
+    qint64 offset = 0;
+    qint64 birthMs = 0;
+    qint64 lastIn = 0;
+    qint64 lastOut = 0;
+    qint64 lastCache = 0;
+    qint64 lastReason = 0;
+    bool baseline = false;
+    QString model = QStringLiteral("codex");
+    QList<CodexDayRecord> records;
+};
+
+QJsonObject codexFileToJson(const CodexFileState &st)
+{
+    QJsonArray records;
+    for (const CodexDayRecord &r : st.records) {
+        records.append(QJsonArray{r.date.toString(Qt::ISODate), r.model, double(r.in), double(r.out),
+                                  double(r.cache), double(r.reason), double(r.requests)});
+    }
+    return QJsonObject{
+        {QStringLiteral("mtime"), double(st.mtimeMs)},
+        {QStringLiteral("size"), double(st.size)},
+        {QStringLiteral("offset"), double(st.offset)},
+        {QStringLiteral("birth"), double(st.birthMs)},
+        {QStringLiteral("lastIn"), double(st.lastIn)},
+        {QStringLiteral("lastOut"), double(st.lastOut)},
+        {QStringLiteral("lastCache"), double(st.lastCache)},
+        {QStringLiteral("lastReason"), double(st.lastReason)},
+        {QStringLiteral("baseline"), st.baseline},
+        {QStringLiteral("model"), st.model},
+        {QStringLiteral("records"), records},
+    };
+}
+
+CodexFileState codexFileFromJson(const QJsonObject &o)
+{
+    CodexFileState st;
+    st.mtimeMs = qint64(o.value(QStringLiteral("mtime")).toDouble());
+    st.size = qint64(o.value(QStringLiteral("size")).toDouble());
+    st.offset = qint64(o.value(QStringLiteral("offset")).toDouble());
+    st.birthMs = qint64(o.value(QStringLiteral("birth")).toDouble());
+    st.lastIn = qint64(o.value(QStringLiteral("lastIn")).toDouble());
+    st.lastOut = qint64(o.value(QStringLiteral("lastOut")).toDouble());
+    st.lastCache = qint64(o.value(QStringLiteral("lastCache")).toDouble());
+    st.lastReason = qint64(o.value(QStringLiteral("lastReason")).toDouble());
+    st.baseline = o.value(QStringLiteral("baseline")).toBool();
+    st.model = o.value(QStringLiteral("model")).toString(QStringLiteral("codex"));
+    for (const auto &v : o.value(QStringLiteral("records")).toArray()) {
+        const QJsonArray a = v.toArray();
+        if (a.size() < 7)
+            continue;
+        CodexDayRecord r;
+        r.date = QDate::fromString(a.at(0).toString(), Qt::ISODate);
+        r.model = a.at(1).toString();
+        r.in = qint64(a.at(2).toDouble());
+        r.out = qint64(a.at(3).toDouble());
+        r.cache = qint64(a.at(4).toDouble());
+        r.reason = qint64(a.at(5).toDouble());
+        r.requests = qint64(a.at(6).toDouble());
+        if (!r.date.isValid())
+            continue;
+        st.records.append(r);
+    }
+    return st;
+}
+
+// Parses appended bytes of one Codex CLI rollout. cumulative token_count totals
+// are converted to deltas and attributed to the event timestamp's local day.
+void parseCodexChunk(QFile &f, CodexFileState &st, const QDate &fallbackDate,
+                     qint64 startOffset)
+{
+    if (!f.seek(startOffset))
+        return;
+    const QByteArray data = f.readAll();
+    qint64 pos = 0;
+    const qint64 total = data.size();
+    while (pos < total) {
+        const int nl = data.indexOf('\n', int(pos));
+        if (nl < 0)
+            break; // incomplete trailing line
+        const QByteArray line = data.mid(int(pos), nl - int(pos)).trimmed();
+        pos = qint64(nl) + 1;
+        if (line.isEmpty())
+            continue;
+        const QJsonDocument doc = QJsonDocument::fromJson(line);
+        if (!doc.isObject())
+            continue;
+        const QJsonObject o = doc.object();
+        const QJsonObject payload = o.value(QStringLiteral("payload")).toObject();
+        if (o.value(QStringLiteral("type")).toString() == QLatin1String("session_meta")) {
+            const QString m = payload.value(QStringLiteral("model")).toString();
+            if (!m.isEmpty())
+                st.model = m;
+        } else if (payload.value(QStringLiteral("type")).toString() == QLatin1String("token_count")) {
+            const QJsonObject info = payload.value(QStringLiteral("info")).toObject();
+            QJsonObject totals = info.value(QStringLiteral("total_token_usage")).toObject();
+            if (totals.isEmpty())
+                totals = payload.value(QStringLiteral("total_token_usage")).toObject();
+            if (totals.isEmpty())
+                continue;
+            const qint64 curIn = qint64(jsonNumber(totals.value(QStringLiteral("input_tokens"))));
+            const qint64 curOut = qint64(jsonNumber(totals.value(QStringLiteral("output_tokens"))));
+            const qint64 curCache = qint64(jsonNumber(totals.value(QStringLiteral("cached_input_tokens"))));
+            const qint64 curReason = qint64(jsonNumber(totals.value(QStringLiteral("reasoning_output_tokens"))));
+            const qint64 curSum = curIn + curOut + curCache + curReason;
+            const qint64 lastSum = st.lastIn + st.lastOut + st.lastCache + st.lastReason;
+            qint64 dIn = 0, dOut = 0, dCache = 0, dReason = 0;
+            if (!st.baseline || curSum < lastSum) {
+                // first event (or a fresh cumulative baseline) counts in full
+                dIn = curIn;
+                dOut = curOut;
+                dCache = curCache;
+                dReason = curReason;
+            } else {
+                dIn = qMax<qint64>(0, curIn - st.lastIn);
+                dOut = qMax<qint64>(0, curOut - st.lastOut);
+                dCache = qMax<qint64>(0, curCache - st.lastCache);
+                dReason = qMax<qint64>(0, curReason - st.lastReason);
+            }
+            st.baseline = true;
+            st.lastIn = curIn;
+            st.lastOut = curOut;
+            st.lastCache = curCache;
+            st.lastReason = curReason;
+            if (dIn + dOut + dCache + dReason <= 0)
+                continue;
+            const QDateTime ts = parseIso(o.value(QStringLiteral("timestamp")).toString());
+            const QDate day = ts.isValid() ? ts.toLocalTime().date() : fallbackDate;
+            const QString model = st.model.isEmpty() ? QStringLiteral("codex") : st.model;
+            CodexDayRecord *rec = nullptr;
+            for (CodexDayRecord &r : st.records) {
+                if (r.date == day && r.model == model) {
+                    rec = &r;
+                    break;
+                }
+            }
+            if (!rec) {
+                st.records.append(CodexDayRecord{});
+                rec = &st.records.last();
+                rec->date = day;
+                rec->model = model;
+            }
+            rec->in += dIn;
+            rec->out += dOut;
+            rec->cache += dCache;
+            rec->reason += dReason;
+            rec->requests += 1;
+        }
+    }
+    st.offset = startOffset + pos;
+}
+
+void readCodexSessions(const QString &dir, const QString &cacheDirOverride,
+                       ProviderSnapshot &snap, QString &note)
 {
     if (!QDir(dir).exists()) {
         note = QStringLiteral("no Codex CLI session logs found at %1").arg(dir);
         return;
     }
-    QMap<QDate, DailyPoint> daily;
-    qint64 totalIn = 0, totalOut = 0, totalCache = 0, totalReason = 0;
-    int files = 0;
+    const QString cacheDir = localstats::logCacheDir(cacheDirOverride);
+    const QString cachePath = QDir(cacheDir).filePath(QStringLiteral("codex-local-cache.json"));
+    QJsonObject cacheRoot;
+    const bool hadCache = localstats::loadJsonCache(cachePath, cacheRoot);
+    const QJsonObject cachedFiles = cacheRoot.value(QStringLiteral("files")).toObject();
+    QHash<QString, CodexFileState> states;
+    for (auto it = cachedFiles.constBegin(); it != cachedFiles.constEnd(); ++it)
+        states.insert(it.key(), codexFileFromJson(it.value().toObject()));
+
+    QMap<QString, CodexFileState> files;
+    bool dirty = !hadCache;
+    int fileCount = 0;
     QDirIterator it(dir, {"*.jsonl"}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
-        const QString path = it.next();
+        const QString path = QFileInfo(it.next()).absoluteFilePath();
+        const QFileInfo fi(path);
+        const qint64 mtimeMs = fi.lastModified().toMSecsSinceEpoch();
+        const qint64 size = fi.size();
+        const qint64 birthMs = fi.birthTime().toMSecsSinceEpoch();
+        CodexFileState st;
+        auto old = states.constFind(path);
+        if (old != states.constEnd()) {
+            st = old.value();
+            const bool sameIdentity = (st.birthMs == 0 || birthMs == 0 || st.birthMs == birthMs);
+            if (sameIdentity && size == st.size && mtimeMs == st.mtimeMs) {
+                // unchanged: reuse cached aggregates without opening the file
+                files.insert(path, st);
+                ++fileCount;
+                continue;
+            }
+            if (!(sameIdentity && size > st.size && st.offset <= st.size)) {
+                // replaced or rewritten in place: reparse from scratch
+                st = CodexFileState{};
+            }
+        }
         QFile f(path);
         if (!f.open(QIODevice::ReadOnly))
             continue;
-        const QDateTime modified = QFileInfo(path).lastModified();
-        ++files;
-        qint64 fileIn = 0, fileOut = 0, fileCache = 0, fileReason = 0;
-        QString model = QStringLiteral("codex");
-        while (!f.atEnd()) {
-            const QByteArray line = f.readLine().trimmed();
-            if (line.isEmpty())
-                continue;
-            const QJsonDocument doc = QJsonDocument::fromJson(line);
-            if (!doc.isObject())
-                continue;
-            const QJsonObject o = doc.object();
-            const QJsonObject payload = o.value(QStringLiteral("payload")).toObject();
-            if (o.value(QStringLiteral("type")).toString() == QLatin1String("session_meta")) {
-                const QString m = payload.value(QStringLiteral("model")).toString();
-                if (!m.isEmpty())
-                    model = m;
-            } else if (payload.value(QStringLiteral("type")).toString() == QLatin1String("token_count")) {
-                const QJsonObject info = payload.value(QStringLiteral("info")).toObject();
-                QJsonObject total = info.value(QStringLiteral("total_token_usage")).toObject();
-                if (total.isEmpty())
-                    total = payload.value(QStringLiteral("total_token_usage")).toObject();
-                if (!total.isEmpty()) {
-                    fileIn = qMax(fileIn, qint64(jsonNumber(total.value(QStringLiteral("input_tokens")))));
-                    fileOut = qMax(fileOut, qint64(jsonNumber(total.value(QStringLiteral("output_tokens")))));
-                    fileCache = qMax(fileCache, qint64(jsonNumber(total.value(QStringLiteral("cached_input_tokens")))));
-                    fileReason = qMax(fileReason, qint64(jsonNumber(total.value(QStringLiteral("reasoning_output_tokens")))));
-                }
+        ++fileCount;
+        const QDate fallbackDate = fi.lastModified().toLocalTime().date();
+        dirty = true;
+        parseCodexChunk(f, st, fallbackDate, st.offset);
+        st.mtimeMs = mtimeMs;
+        st.size = size;
+        st.birthMs = birthMs;
+        files.insert(path, st);
+    }
+    for (auto it = states.constBegin(); it != states.constEnd(); ++it) {
+        if (!files.contains(it.key()))
+            dirty = true;
+    }
+
+    QMap<QString, DailyPoint> byDay;
+    qint64 totalIn = 0, totalOut = 0, totalCache = 0, totalReason = 0, totalRequests = 0;
+    for (auto fit = files.constBegin(); fit != files.constEnd(); ++fit) {
+        for (const CodexDayRecord &r : fit.value().records) {
+            totalIn += r.in;
+            totalOut += r.out;
+            totalCache += r.cache;
+            totalReason += r.reason;
+            totalRequests += r.requests;
+            const QString key = r.date.toString(Qt::ISODate) + QLatin1Char('|') + r.model;
+            DailyPoint &d = byDay[key];
+            if (!d.date.isValid()) {
+                d.date = r.date;
+                d.model = r.model;
             }
-        }
-        if (fileIn + fileOut > 0) {
-            totalIn += fileIn;
-            totalOut += fileOut;
-            totalCache += fileCache;
-            totalReason += fileReason;
-            DailyPoint &d = daily[modified.date()];
-            d.date = modified.date();
-            d.model = model;
-            d.inputTokens += fileIn;
-            d.outputTokens += fileOut;
-            d.requests += 1;
+            d.inputTokens += r.in;
+            d.outputTokens += r.out;
+            d.requests += r.requests;
         }
     }
-    if (files == 0) {
+    if (dirty) {
+        QJsonObject outFiles;
+        for (auto fit = files.constBegin(); fit != files.constEnd(); ++fit)
+            outFiles.insert(fit.key(), codexFileToJson(fit.value()));
+        QJsonObject root{
+            {QStringLiteral("version"), 1},
+            {QStringLiteral("files"), outFiles},
+        };
+        localstats::saveJsonCache(cachePath, root);
+    }
+    if (fileCount == 0) {
         note = QStringLiteral("no Codex CLI session logs found at %1").arg(dir);
         return;
     }
@@ -189,20 +386,28 @@ void readCodexSessions(const QString &dir, ProviderSnapshot &snap, QString &note
         note = QStringLiteral("Codex session logs contain no token_count events");
         return;
     }
+    QList<DailyPoint> dailyList;
+    for (const auto &d : byDay)
+        dailyList.append(d);
+    std::sort(dailyList.begin(), dailyList.end(), [](const DailyPoint &a, const DailyPoint &b) {
+        if (a.date != b.date)
+            return a.date < b.date;
+        return a.model < b.model;
+    });
+    for (const auto &d : dailyList)
+        snap.daily.append(d);
     snap.hasTokens = true;
     snap.inputTokens = totalIn;
     snap.outputTokens = totalOut;
     snap.cacheReadTokens = totalCache;
     snap.reasoningTokens = totalReason;
-    snap.requests = daily.size();
+    snap.requests = totalRequests;
     ModelUsage m;
     m.model = QStringLiteral("codex");
     m.inputTokens = totalIn;
     m.outputTokens = totalOut;
-    m.requests = daily.size();
+    m.requests = totalRequests;
     snap.models.append(m);
-    for (const auto &d : daily)
-        snap.daily.append(d);
     snap.details.append(QStringLiteral("Local Codex CLI session logs: %1 tokens (medium confidence, derived from rollouts; not quota usage)")
                             .arg(totalIn + totalOut));
     snap.extras.insert(QStringLiteral("tokensScope"), QStringLiteral("local-logs"));
@@ -296,6 +501,7 @@ void CodexProvider::fetch(Done done)
     snap.extras.insert(QStringLiteral("tokensScope"), QStringLiteral("local-logs"));
     QString localNote;
     readCodexSessions(expandPath(optionString(QStringLiteral("sessionsDir"), QStringLiteral("~/.codex/sessions"))),
+                      expandPath(optionString(QStringLiteral("cacheDir"))),
                       snap, localNote);
     if (!localNote.isEmpty())
         markUnavailable(snap, QStringLiteral("local stats"), localNote);
