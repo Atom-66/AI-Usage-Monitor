@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.16
+Version:        0.5.17
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.17-1
+- Subscriptions UI: shared validation for manual subscription name, price, currency and dates; calendar dates are stored as noon UTC and rendered as the same day in every timezone; inline field errors block invalid saves; Settings advanced editor uses the same logic and links to the Subscriptions tab; provider selection stays in sync with the provider list.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.16-1
 - History UI: token chart uses a single token scale (cost never inflates the max), reloads on snapshot changes and when the tab/window returns, shows a localized empty state instead of zero tiles, formats costs per currency without mixing, and keeps 90-day charts and long names readable with scrolling and label thinning.
 

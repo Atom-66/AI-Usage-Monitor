@@ -183,7 +183,9 @@ QVector<NotificationEvent> NotificationEngine::evaluate(const ProviderSnapshot &
     if (wantRenewals && snap.subscription.renewsAt.isValid()) {
         const qint64 secs = QDateTime::currentDateTimeUtc().secsTo(snap.subscription.renewsAt);
         if (secs >= 0 && secs <= 3 * 86400) {
-            const QString renewsAt = snap.subscription.renewsAt.toLocalTime().toString(dateFormat);
+            // Calendar date formatted in UTC: manual subscription dates are stored as noon UTC
+            // and must read as the same day in every timezone.
+            const QString renewsAt = snap.subscription.renewsAt.toUTC().toString(dateFormat);
             emitOnce(QStringLiteral("renewal:%1:%2").arg(snap.id, snap.subscription.renewsAt.toUTC().toString(Qt::ISODate)),
                      "renewal",
                      notificationText(lang, QStringLiteral("notifRenewalTitle"), {providerName}),

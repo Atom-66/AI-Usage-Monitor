@@ -302,6 +302,53 @@ private slots:
         QVERIFY(goodManual.validate(&err));
     }
 
+    void manualSubscriptionCalendarDatesValidateAndRoundTrip()
+    {
+        // Date-only values are interpreted as a noon UTC calendar date.
+        const QDateTime d = parseIso(QStringLiteral("2027-01-15"));
+        QVERIFY(d.isValid());
+        QCOMPARE(d.toUTC().toString(Qt::ISODate), QStringLiteral("2027-01-15T12:00:00Z"));
+        QVERIFY(!parseIso(QStringLiteral("2027-02-30")).isValid());
+        QVERIFY(!parseIso(QStringLiteral("2027-13-01")).isValid());
+
+        AppSettings cfg;
+        ProviderConfig p;
+        p.id = QStringLiteral("p1");
+        p.type = QStringLiteral("openai");
+        p.name = QStringLiteral("Keys");
+        p.manualSubscription = QJsonObject{
+            {QStringLiteral("name"), QStringLiteral("Pro")},
+            {QStringLiteral("price"), 19.99},
+            {QStringLiteral("currency"), QStringLiteral("EUR")},
+            {QStringLiteral("billingPeriod"), QStringLiteral("yearly")},
+            {QStringLiteral("renewsAt"), QStringLiteral("2027-01-15T12:00:00Z")},
+            {QStringLiteral("expiresAt"), QStringLiteral("2027-02-01T12:00:00Z")},
+            {QStringLiteral("enabled"), true}
+        };
+        cfg.providers.append(p);
+        QString err;
+        QVERIFY2(cfg.validate(&err), qPrintable(err));
+        const AppSettings reloaded = AppSettings::fromJson(cfg.toJson());
+        QCOMPARE(reloaded.providers.size(), 1);
+        const QJsonObject ms = reloaded.providers[0].manualSubscription;
+        QCOMPARE(ms.value(QStringLiteral("renewsAt")).toString(), QStringLiteral("2027-01-15T12:00:00Z"));
+        QCOMPARE(ms.value(QStringLiteral("expiresAt")).toString(), QStringLiteral("2027-02-01T12:00:00Z"));
+        QCOMPARE(ms.value(QStringLiteral("price")).toDouble(), 19.99);
+        QCOMPARE(ms.value(QStringLiteral("currency")).toString(), QStringLiteral("EUR"));
+
+        // Date-only config values are accepted and normalised to noon UTC when parsed.
+        AppSettings dateOnlyCfg;
+        ProviderConfig p2 = p;
+        p2.id = QStringLiteral("p2");
+        p2.manualSubscription.insert(QStringLiteral("renewsAt"), QStringLiteral("2027-01-15"));
+        p2.manualSubscription.remove(QStringLiteral("expiresAt"));
+        dateOnlyCfg.providers.append(p2);
+        QVERIFY2(dateOnlyCfg.validate(&err), qPrintable(err));
+        const QDateTime parsed = parseIso(dateOnlyCfg.providers[0].manualSubscription.value(QStringLiteral("renewsAt")).toString());
+        QCOMPARE(parsed.toUTC().date(), QDate(2027, 1, 15));
+        QCOMPARE(parsed.toUTC().time(), QTime(12, 0));
+    }
+
     void settingsStoreMissingFileReturnsDefaults()
     {
         QTemporaryDir dir;

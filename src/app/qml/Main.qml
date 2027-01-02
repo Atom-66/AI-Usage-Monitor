@@ -575,6 +575,7 @@ ApplicationWindow {
                 loginProviderId: window.loginProviderId
                 onBrowserLoginRequested: function (id, type) { window.startBrowserLogin(id, type) }
                 onCancelLoginRequested: { window.cancelBrowserLogin() }
+                onOpenSubscriptionsRequested: { window.selectedProvider = ""; window.view = 1 }
                 onSaveSettings: function (obj) {
                     window.settingsSaving = true;
                     window.setStatus(t("savingSettings"), false, true);

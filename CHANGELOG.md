@@ -2,6 +2,18 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.17 — 2027-01-02
+
+### Fixed
+- **Manual subscription dates no longer shift by timezone.** Shared `subscriptions.js` accepts strict `YYYY-MM-DD` calendar dates, validates real calendar days and stores them as noon UTC (`...T12:00:00Z`) instead of midnight UTC; `helpers.formatDate` renders the stored UTC calendar day and renewal notifications format the date in UTC, so `2027-01-15` reads as the same day in Warsaw, New York and every other zone.
+- **Invalid manual subscription data is rejected with field errors.** Empty names, non-numeric or negative prices, invalid currencies, malformed/impossible dates and expiry earlier than renewal are rejected before any save in `SubscriptionsView`, `SettingsView` (advanced manual editor) and `WizardView` (subscription step); each editor shows a localized error at the offending field (Settings also keeps the status message and an inline manual error) and never writes partial data.
+- **One shared validation/date implementation.** `src/app/qml/subscriptions.js` is the single source for manual subscription validation, date normalization and form round-tripping used by all three editors; `SettingsView` links to the canonical Subscriptions tab with a shared-logic hint, so the two editors can no longer diverge.
+- **Provider selection stays in sync.** `SubscriptionsView` tracks the selected provider by id, refreshes the ComboBox index when the provider list changes (including provider removal and reordering), re-loads the selected provider's data when settings/snapshot arrive while the form is untouched and never clobbers mid-edit input.
+- Backend `parseIso` accepts date-only `YYYY-MM-DD` as a noon UTC calendar date and `AppSettings::validate` round-trips the normalized manual subscription unchanged.
+
+### Added
+- Tests: `test_localtime::subscriptionDatesValidateAndKeepCalendarDay` (JS validation of dates/prices/names/order/currency, noon UTC storage, reload round-trip, timezone-independent formatting), `test_model::manualSubscriptionCalendarDatesValidateAndRoundTrip`, `test_loginflow::subscriptionsEditorValidationAndProviderSync` and `test_loginflow::settingsManualSubscriptionSharesDateLogic` (inline errors, blocked saves, noon UTC payload, reload, provider-list sync, shared-logic link).
+
 ## 0.5.16 — 2027-01-02
 
 ### Fixed

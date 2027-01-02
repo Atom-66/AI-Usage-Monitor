@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "helpers.js" as H
+import "subscriptions.js" as Sub
 
 Rectangle {
     id: root
@@ -15,7 +16,16 @@ Rectangle {
     signal updateProvider(string providerId, var patch)
 
     property string editProviderId: ""
-    property var editForm: ({ name: "", price: "", currency: "USD", billingPeriod: "monthly", renewsAt: "", expiresAt: "", status: "active", enabled: true })
+    property var editForm: Sub.formFromManual({})
+    property var formErrors: ({})
+    property string saveStatus: ""
+    property bool formDirty: false
+
+    function providerIndex(id) {
+        for (var i = 0; i < root.providers.length; ++i)
+            if (root.providers[i].id === id) return i;
+        return -1;
+    }
 
     function loadForm(providerId) {
         root.editProviderId = providerId;
@@ -24,36 +34,69 @@ Rectangle {
         for (var i = 0; i < settingsProviders.length; ++i)
             if (settingsProviders[i].id === providerId) found = settingsProviders[i];
         var msRaw = (found && found.manualSubscription) ? found.manualSubscription : {};
-        var ms = {
-            name: msRaw.name || "",
-            price: msRaw.price !== undefined && msRaw.price !== null ? String(msRaw.price) : "",
-            currency: msRaw.currency || "USD",
-            billingPeriod: msRaw.billingPeriod || "monthly",
-            renewsAt: msRaw.renewsAt ? String(msRaw.renewsAt).substring(0, 10) : "",
-            expiresAt: msRaw.expiresAt ? String(msRaw.expiresAt).substring(0, 10) : "",
-            status: msRaw.status || "active",
-            enabled: msRaw.enabled !== undefined ? msRaw.enabled === true : !!msRaw.name
-        };
-        root.editForm = ms;
-        for (var j = 0; j < root.providers.length; ++j)
-            if (root.providers[j].id === providerId) providerCombo.currentIndex = j;
+        root.editForm = Sub.formFromManual(msRaw);
+        root.formErrors = ({});
+        root.saveStatus = "";
+        root.formDirty = false;
+        providerCombo.currentIndex = root.providerIndex(providerId);
         if (formLoader.item) formLoader.item.reloadFromForm();
+    }
+
+    function syncProviderSelection() {
+        if (root.providers.length === 0) {
+            root.editProviderId = "";
+            root.editForm = Sub.formFromManual({});
+            root.formErrors = ({});
+            root.saveStatus = "";
+            root.formDirty = false;
+            providerCombo.currentIndex = -1;
+            if (formLoader.item) formLoader.item.reloadFromForm();
+            return;
+        }
+        var idx = root.providerIndex(root.editProviderId);
+        if (idx < 0) {
+            root.loadForm(root.providers[0].id);
+            return;
+        }
+        if (!root.formDirty) {
+            // Refresh from the latest settings/snapshot (e.g. settings arrive after the
+            // provider list) unless the user is mid-edit.
+            root.loadForm(root.editProviderId);
+            return;
+        }
+        providerCombo.currentIndex = idx;
+    }
+
+    function fieldError(field) { return (root.formErrors && root.formErrors[field]) || ""; }
+
+    function clearFieldError(field) {
+        if (!root.formErrors || !root.formErrors[field]) return;
+        var copy = {};
+        for (var k in root.formErrors)
+            if (k !== field) copy[k] = root.formErrors[k];
+        root.formErrors = copy;
+    }
+
+    function localizeErrors(errors) {
+        var out = {};
+        for (var k in errors) out[k] = H.t(root.strings, errors[k]);
+        return out;
     }
 
     function saveForm() {
         if (root.editProviderId === "") return;
-        var f = root.editForm;
-        var ms = {
-            name: f.name,
-            currency: (f.currency || "USD").toUpperCase(),
-            billingPeriod: f.billingPeriod,
-            status: f.status,
-            enabled: f.enabled,
-            renewsAt: f.renewsAt ? (f.renewsAt.length === 10 ? f.renewsAt + "T00:00:00Z" : f.renewsAt) : "",
-            expiresAt: f.expiresAt ? (f.expiresAt.length === 10 ? f.expiresAt + "T00:00:00Z" : f.expiresAt) : ""
-        };
-        if (f.price !== "" && !isNaN(Number(f.price)))
-            ms.price = Number(f.price);
+        var result = Sub.buildManualSubscription(root.editForm);
+        if (!result.ok) {
+            root.formErrors = root.localizeErrors(result.errors);
+            root.saveStatus = "";
+            return;
+        }
+        root.formErrors = ({});
+        var ms = result.value;
+        root.editForm = Sub.formFromManual(ms);
+        root.formDirty = false;
+        root.saveStatus = H.t(root.strings, "manualSubscriptionSaved");
+        if (formLoader.item) formLoader.item.reloadFromForm();
         root.updateProvider(root.editProviderId, { manualSubscription: ms });
     }
 
@@ -202,6 +245,7 @@ Rectangle {
                         Label { text: H.t(root.strings, "manualSubscriptionHint"); color: root.theme.muted; font.pixelSize: 10; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                         ComboBox {
                             id: providerCombo
+                            objectName: "providerCombo"
                             Layout.fillWidth: true
                             model: root.providers.map(function (p) { return p.name || p.id; })
                             onActivated: {
@@ -212,6 +256,7 @@ Rectangle {
                         Loader {
                             id: formLoader
                             Layout.fillWidth: true
+                            onLoaded: if (formLoader.item) formLoader.item.reloadFromForm()
                             sourceComponent: Component {
                                 ColumnLayout {
                                     id: formRoot
@@ -224,62 +269,104 @@ Rectangle {
                                         fRenews.text = root.editForm.renewsAt || "";
                                         fExpires.text = root.editForm.expiresAt || "";
                                         fEnabled.checked = root.editForm.enabled !== false;
-                                        for (var i = 0; i < fPeriod.count; ++i)
-                                            if (fPeriod.textAt(i) === root.editForm.billingPeriod) fPeriod.currentIndex = i;
+                                        fPeriod.currentIndex = root.editForm.billingPeriod === "yearly" ? 1 : 0;
                                     }
                                     GridLayout {
-                                        columns: 2; columnSpacing: 8; rowSpacing: 5; Layout.fillWidth: true
+                                        columns: 2; columnSpacing: 8; rowSpacing: 4; Layout.fillWidth: true
                                         Label { text: H.t(root.strings, "name"); color: root.theme.muted; font.pixelSize: 11 }
                                         TextField {
-                                            id: fName; Layout.fillWidth: true
+                                            id: fName; objectName: "subNameField"; Layout.fillWidth: true
                                             placeholderText: "OpenCode Go"
-                                            onTextEdited: root.editForm.name = text
+                                            onTextEdited: { root.editForm.name = text; root.formDirty = true; root.clearFieldError("name"); }
+                                        }
+                                        Label {
+                                            objectName: "subErrName"
+                                            visible: root.fieldError("name").length > 0
+                                            text: root.fieldError("name")
+                                            color: root.theme.red; font.pixelSize: 10; wrapMode: Text.WordWrap
+                                            Layout.columnSpan: 2; Layout.fillWidth: true
                                         }
                                         Label { text: H.t(root.strings, "price"); color: root.theme.muted; font.pixelSize: 11 }
                                         TextField {
-                                            id: fPrice; Layout.fillWidth: true
+                                            id: fPrice; objectName: "subPriceField"; Layout.fillWidth: true
                                             placeholderText: "10.00"
                                             validator: RegularExpressionValidator { regularExpression: /^[0-9]*([.,][0-9]{0,2})?$/ }
-                                            onTextEdited: root.editForm.price = text.replace(",", ".")
+                                            onTextEdited: { root.editForm.price = text.replace(",", "."); root.formDirty = true; root.clearFieldError("price"); }
+                                        }
+                                        Label {
+                                            objectName: "subErrPrice"
+                                            visible: root.fieldError("price").length > 0
+                                            text: root.fieldError("price")
+                                            color: root.theme.red; font.pixelSize: 10; wrapMode: Text.WordWrap
+                                            Layout.columnSpan: 2; Layout.fillWidth: true
                                         }
                                         Label { text: H.t(root.strings, "currency"); color: root.theme.muted; font.pixelSize: 11 }
                                         TextField {
-                                            id: fCurrency; Layout.fillWidth: true
+                                            id: fCurrency; objectName: "subCurrencyField"; Layout.fillWidth: true
                                             placeholderText: "USD"
-                                            onTextEdited: root.editForm.currency = text.toUpperCase()
+                                            onTextEdited: { root.editForm.currency = text.toUpperCase(); root.formDirty = true; root.clearFieldError("currency"); }
+                                        }
+                                        Label {
+                                            objectName: "subErrCurrency"
+                                            visible: root.fieldError("currency").length > 0
+                                            text: root.fieldError("currency")
+                                            color: root.theme.red; font.pixelSize: 10; wrapMode: Text.WordWrap
+                                            Layout.columnSpan: 2; Layout.fillWidth: true
                                         }
                                         Label { text: H.t(root.strings, "billingPeriod"); color: root.theme.muted; font.pixelSize: 11 }
                                         ComboBox {
                                             id: fPeriod
                                             Layout.fillWidth: true
                                             model: ["monthly", "yearly"]
-                                            onActivated: root.editForm.billingPeriod = currentText
+                                            onActivated: { root.editForm.billingPeriod = currentIndex === 1 ? "yearly" : "monthly"; root.formDirty = true; }
                                         }
                                         Label { text: H.t(root.strings, "renewalDate"); color: root.theme.muted; font.pixelSize: 11 }
                                         TextField {
-                                            id: fRenews; Layout.fillWidth: true
+                                            id: fRenews; objectName: "subRenewsField"; Layout.fillWidth: true
                                             placeholderText: "YYYY-MM-DD"
-                                            onTextEdited: root.editForm.renewsAt = text
+                                            onTextEdited: { root.editForm.renewsAt = text; root.formDirty = true; root.clearFieldError("renewsAt"); }
+                                        }
+                                        Label {
+                                            objectName: "subErrRenews"
+                                            visible: root.fieldError("renewsAt").length > 0
+                                            text: root.fieldError("renewsAt")
+                                            color: root.theme.red; font.pixelSize: 10; wrapMode: Text.WordWrap
+                                            Layout.columnSpan: 2; Layout.fillWidth: true
                                         }
                                         Label { text: H.t(root.strings, "expiryDate"); color: root.theme.muted; font.pixelSize: 11 }
                                         TextField {
-                                            id: fExpires; Layout.fillWidth: true
+                                            id: fExpires; objectName: "subExpiresField"; Layout.fillWidth: true
                                             placeholderText: "YYYY-MM-DD"
-                                            onTextEdited: root.editForm.expiresAt = text
+                                            onTextEdited: { root.editForm.expiresAt = text; root.formDirty = true; root.clearFieldError("expiresAt"); }
+                                        }
+                                        Label {
+                                            objectName: "subErrExpires"
+                                            visible: root.fieldError("expiresAt").length > 0
+                                            text: root.fieldError("expiresAt")
+                                            color: root.theme.red; font.pixelSize: 10; wrapMode: Text.WordWrap
+                                            Layout.columnSpan: 2; Layout.fillWidth: true
                                         }
                                     }
                                     CheckBox {
                                         id: fEnabled
                                         text: H.t(root.strings, "enabled")
-                                        onToggled: root.editForm.enabled = checked
+                                        onToggled: { root.editForm.enabled = checked; root.formDirty = true; }
                                     }
                                     RowLayout {
+                                        Layout.fillWidth: true
                                         Button {
+                                            objectName: "subSaveButton"
                                             text: H.t(root.strings, "saveManualSubscription")
                                             enabled: root.editProviderId !== ""
                                             onClicked: root.saveForm()
                                         }
-                                        Item { Layout.fillWidth: true }
+                                        Label {
+                                            objectName: "subSaveStatus"
+                                            visible: root.saveStatus.length > 0
+                                            text: root.saveStatus
+                                            color: root.theme.green; font.pixelSize: 10; wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
                                     }
                                 }
                             }
@@ -291,11 +378,16 @@ Rectangle {
     }
 
     onProvidersChanged: {
-        if (root.editProviderId === "" && root.providers.length > 0)
-            root.loadForm(root.providers[0].id);
+        root.syncProviderSelection();
+        // The ComboBox model binding may update after this handler; re-apply the
+        // selection once the new model is in place so the combo never shows a stale row.
+        Qt.callLater(root.syncProviderSelection);
+    }
+    onSettingsChanged: {
+        if (!root.formDirty) root.syncProviderSelection();
     }
     Component.onCompleted: {
-        if (root.editProviderId === "" && root.providers.length > 0)
-            root.loadForm(root.providers[0].id);
+        root.syncProviderSelection();
+        Qt.callLater(root.syncProviderSelection);
     }
 }

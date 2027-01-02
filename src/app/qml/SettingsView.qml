@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "helpers.js" as H
+import "subscriptions.js" as Sub
 
 Rectangle {
     id: root
@@ -48,6 +49,7 @@ Rectangle {
     property bool pendingSecretOk: true
     property string pendingSecretMessage: ""
     property string pendingConnectProviderId: ""
+    property string manualError: ""
 
     signal saveSettings(var obj)
     signal addProvider(string type)
@@ -62,6 +64,7 @@ Rectangle {
     signal cancelLoginRequested()
     signal hermesBrowserLogin(string providerId, string baseUrl)
     signal disconnectProvider(string providerId)
+    signal openSubscriptionsRequested()
 
     property var draft: ({ providers: [] })
     property string selectedId: ""
@@ -187,10 +190,11 @@ Rectangle {
         msPriceField.text = ms.price !== undefined ? String(ms.price) : "";
         msCurrencyField.text = ms.currency || "USD";
         msPeriodCombo.currentIndex = ms.billingPeriod === "yearly" ? 1 : 0;
-        msRenewsField.text = ms.renewsAt ? String(ms.renewsAt).substring(0, 10) : "";
-        msExpiresField.text = ms.expiresAt ? String(ms.expiresAt).substring(0, 10) : "";
+        msRenewsField.text = Sub.dateInputFromIso(ms.renewsAt);
+        msExpiresField.text = Sub.dateInputFromIso(ms.expiresAt);
         msStatusField.text = ms.status || "active";
         msEnabledCheck.checked = ms.enabled !== undefined ? ms.enabled === true : (!!ms.name);
+        root.manualError = "";
         hiddenLimitsLabel.text = (p.hiddenLimits && p.hiddenLimits.length > 0) ? p.hiddenLimits.join(", ") : H.t(root.strings, "none");
         secretField.text = "";
         if (root.populatedProviderId !== root.selectedId) {
@@ -334,18 +338,8 @@ Rectangle {
         p.notifications.warnPercent = isNaN(nWarn) ? 80 : nWarn;
         p.notifications.criticalPercent = isNaN(nCrit) ? 95 : nCrit;
         p.notifications.budgetPercent = isNaN(nBudget) ? 80 : nBudget;
-        if (!p.manualSubscription) p.manualSubscription = {};
-        p.manualSubscription.name = msNameField.text;
-        p.manualSubscription.currency = (msCurrencyField.text || "USD").toUpperCase();
-        p.manualSubscription.billingPeriod = msPeriodCombo.currentIndex === 1 ? "yearly" : "monthly";
-        p.manualSubscription.renewsAt = msRenewsField.text ? (msRenewsField.text.length === 10 ? msRenewsField.text + "T00:00:00Z" : msRenewsField.text) : "";
-        p.manualSubscription.expiresAt = msExpiresField.text ? (msExpiresField.text.length === 10 ? msExpiresField.text + "T00:00:00Z" : msExpiresField.text) : "";
-        p.manualSubscription.status = msStatusField.text || "active";
-        p.manualSubscription.enabled = msEnabledCheck.checked;
-        if (msPriceField.text !== "" && !isNaN(Number(msPriceField.text)))
-            p.manualSubscription.price = Number(msPriceField.text);
-        else
-            delete p.manualSubscription.price;
+        var msResult = Sub.buildManualSubscription(root.manualFormFromFields());
+        if (msResult.ok) p.manualSubscription = msResult.value;
     }
     function setSecretStatus(text, isError) {
         root.secretStatus = text;
@@ -365,15 +359,18 @@ Rectangle {
     function isCurrencyCode(text) {
         return /^[A-Za-z]{3}$/.test(String(text).trim());
     }
-    function isValidDateText(text) {
-        var s = String(text).trim();
-        if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s)) return false;
-        var y = parseInt(s.substring(0, 4), 10);
-        var m = parseInt(s.substring(5, 7), 10);
-        var d = parseInt(s.substring(8, 10), 10);
-        if (m < 1 || m > 12 || d < 1 || d > 31) return false;
-        var dt = new Date(Date.UTC(y, m - 1, d));
-        return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+    function isValidDateText(text) { return Sub.isValidDateText(text); }
+    function manualFormFromFields() {
+        return {
+            name: msNameField.text,
+            price: msPriceField.text,
+            currency: msCurrencyField.text,
+            billingPeriod: msPeriodCombo.currentIndex === 1 ? "yearly" : "monthly",
+            renewsAt: msRenewsField.text,
+            expiresAt: msExpiresField.text,
+            status: msStatusField.text,
+            enabled: msEnabledCheck.checked
+        };
     }
     function validateGeneral() {
         var refresh = root.parseIntStrict(refreshField.text);
@@ -405,6 +402,7 @@ Rectangle {
     function validateProvider() {
         var p = root.currentProvider();
         if (!p) return "";
+        root.manualError = "";
         if (String(provNameField.text || "").trim().length === 0)
             return H.t(root.strings, "errNameRequired");
         var provRefresh = root.parseIntStrict(provRefreshField.text);
@@ -431,22 +429,13 @@ Rectangle {
             if (url.length > 0 && !/^https?:\/\/[^\s]+$/i.test(url))
                 return H.t(root.strings, "errUrl");
         }
-        var priceText = String(msPriceField.text || "").trim();
-        if (priceText.length > 0) {
-            var price = root.parseNumberStrict(priceText);
-            if (isNaN(price) || price < 0)
-                return H.t(root.strings, "errManualPrice");
+        var msCheck = Sub.validateManual(root.manualFormFromFields());
+        if (!msCheck.ok) {
+            var msErr = Sub.firstError(msCheck.errors, function (k) { return H.t(root.strings, k); });
+            root.manualError = msErr;
+            return msErr;
         }
-        if (!root.isCurrencyCode(msCurrencyField.text))
-            return H.t(root.strings, "errCurrency");
-        var renew = String(msRenewsField.text || "").trim();
-        var expires = String(msExpiresField.text || "").trim();
-        if (renew.length > 0 && !root.isValidDateText(renew))
-            return H.t(root.strings, "errDate");
-        if (expires.length > 0 && !root.isValidDateText(expires))
-            return H.t(root.strings, "errDate");
-        if (renew.length > 0 && expires.length > 0 && expires < renew)
-            return H.t(root.strings, "errDateOrder");
+        root.manualError = "";
         return "";
     }
     function doSave() {
@@ -1358,12 +1347,12 @@ Rectangle {
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "subscriptionName")
-                                        TextField { id: msNameField; Layout.fillWidth: true; implicitHeight: 30; placeholderText: H.t(root.strings, "subscriptionName") }
+                                        TextField { id: msNameField; objectName: "msNameField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: H.t(root.strings, "subscriptionName"); onTextEdited: root.manualError = "" }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "price")
-                                        TextField { id: msPriceField; objectName: "msPriceField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "10.00" }
-                                        TextField { id: msCurrencyField; Layout.preferredWidth: 62; implicitHeight: 30; placeholderText: "USD" }
+                                        TextField { id: msPriceField; objectName: "msPriceField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "10.00"; onTextEdited: root.manualError = "" }
+                                        TextField { id: msCurrencyField; objectName: "msCurrencyField"; Layout.preferredWidth: 62; implicitHeight: 30; placeholderText: "USD"; onTextEdited: root.manualError = "" }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "billingPeriod")
@@ -1371,17 +1360,40 @@ Rectangle {
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "renewalDate")
-                                        TextField { id: msRenewsField; objectName: "msRenewsField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "YYYY-MM-DD" }
+                                        TextField { id: msRenewsField; objectName: "msRenewsField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "YYYY-MM-DD"; onTextEdited: root.manualError = "" }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "expiryDate")
-                                        TextField { id: msExpiresField; objectName: "msExpiresField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "YYYY-MM-DD" }
+                                        TextField { id: msExpiresField; objectName: "msExpiresField"; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "YYYY-MM-DD"; onTextEdited: root.manualError = "" }
                                     }
                                     FormRow {
                                         label: H.t(root.strings, "status")
                                         TextField { id: msStatusField; Layout.fillWidth: true; implicitHeight: 30; placeholderText: "active" }
                                     }
-                                    CheckBox { id: msEnabledCheck; text: H.t(root.strings, "manualSubscriptionEnabled"); font.pixelSize: 11 }
+                                    CheckBox { id: msEnabledCheck; objectName: "msEnabledCheck"; text: H.t(root.strings, "manualSubscriptionEnabled"); font.pixelSize: 11 }
+                                    Label {
+                                        objectName: "manualSubscriptionError"
+                                        text: root.manualError
+                                        visible: text.length > 0
+                                        color: root.theme.red
+                                        font.pixelSize: 10
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: H.t(root.strings, "manualSubscriptionSharedHint")
+                                        color: root.theme.muted
+                                        font.pixelSize: 10
+                                        wrapMode: Text.WordWrap
+                                    }
+                                    Button {
+                                        objectName: "openSubscriptionsButton"
+                                        text: H.t(root.strings, "openSubscriptions")
+                                        flat: true
+                                        font.pixelSize: 10
+                                        onClicked: root.openSubscriptionsRequested()
+                                    }
 
                                     Label {
                                         Layout.topMargin: 3

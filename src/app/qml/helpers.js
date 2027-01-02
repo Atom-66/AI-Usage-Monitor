@@ -118,10 +118,14 @@ function countdown(iso, strings, tick) {
 
 function formatDate(iso) {
     if (!iso) return "—";
-    var d = new Date(iso);
+    var s = String(iso).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    var d = new Date(s);
     if (isNaN(d.getTime())) return "—";
     var pad = function (n) { return (n < 10 ? "0" : "") + n; };
-    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+    // Subscription dates are stored as noon UTC calendar dates; render the UTC
+    // calendar day so every timezone shows the same day.
+    return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
 }
 
 function formatDateTime(iso) {

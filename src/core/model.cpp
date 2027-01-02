@@ -2,6 +2,7 @@
 
 #include <QJsonDocument>
 #include <QLocale>
+#include <QRegularExpression>
 #include <QTimeZone>
 #include <cmath>
 
@@ -539,6 +540,15 @@ QDateTime parseIso(const QString &s)
     const QString trimmed = s.trimmed();
     if (trimmed.isEmpty())
         return {};
+    // Calendar dates (YYYY-MM-DD) are stored as noon UTC so the same calendar day is
+    // shown in every timezone and re-editing never shifts the day.
+    static const QRegularExpression dateOnly(QStringLiteral("^\\d{4}-\\d{2}-\\d{2}$"));
+    if (dateOnly.match(trimmed).hasMatch()) {
+        const QDate d = QDate::fromString(trimmed, Qt::ISODate);
+        if (!d.isValid())
+            return {};
+        return QDateTime(d, QTime(12, 0), QTimeZone::utc());
+    }
     QDateTime dt = QDateTime::fromString(trimmed, Qt::ISODateWithMs);
     if (!dt.isValid())
         dt = QDateTime::fromString(trimmed, Qt::ISODate);

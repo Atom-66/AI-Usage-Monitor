@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AIUsageMonitor VERSION 0.5.16 LANGUAGES CXX)
+project(AIUsageMonitor VERSION 0.5.17 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,6 +67,7 @@ set(AIUM_QML_FILES
     src/app/qml/Components.qml
     src/app/qml/PrimaryButton.qml
     src/app/qml/helpers.js
+    src/app/qml/subscriptions.js
 )
 set(AIUM_ICON_FILES
     assets/icons/ai-usage-monitor.svg

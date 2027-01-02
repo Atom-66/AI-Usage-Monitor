@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "helpers.js" as H
+import "subscriptions.js" as Sub
 
 Rectangle {
     id: root
@@ -45,6 +46,7 @@ Rectangle {
     property string pendingConnectSecretMessage: ""
     property var wizardMessages: ({})
     property var wizardErrors: ({})
+    property var subErrors: ({})
 
     signal saveSettings(var obj)
     signal setSecret(string providerId, string secret)
@@ -208,36 +210,66 @@ Rectangle {
         for (var i = 0; i < types.length; ++i) {
             var p = ensureProvider(types[i]);
             var ms = p.manualSubscription || {};
+            var f = Sub.formFromManual(ms);
             rows.push({
                 type: types[i], providerId: p.id,
-                name: ms.name || (metaFor(types[i]).name || types[i]),
-                price: (ms.price !== undefined && ms.price !== null) ? String(ms.price) : "",
-                currency: ms.currency || "USD",
-                renewal: ms.renewsAt ? String(ms.renewsAt).substring(0, 10) : "",
-                period: ms.billingPeriod === "yearly" ? "yearly" : "monthly"
+                name: f.name || (metaFor(types[i]).name || types[i]),
+                price: f.price,
+                currency: f.currency,
+                renewal: f.renewsAt,
+                period: f.billingPeriod
             });
         }
         root.subRows = rows;
+        root.subErrors = ({});
     }
+    function subErrorFor(providerId) { return (root.subErrors && root.subErrors[providerId]) || ""; }
+    function firstSubError() {
+        for (var k in (root.subErrors || {}))
+            if (root.subErrors[k]) return root.subErrors[k];
+        return "";
+    }
+    function clearSubError(providerId) {
+        if (!root.subErrors || !root.subErrors[providerId]) return;
+        var copy = {};
+        for (var k in root.subErrors)
+            if (k !== providerId) copy[k] = root.subErrors[k];
+        root.subErrors = copy;
+        if (root.saveError.length > 0) root.saveError = "";
+    }
+    // Validates and applies every subscription row. Returns false and records
+    // localized per-row errors without touching the draft when any row is invalid.
     function applySubRows() {
         var rows = root.subRows || [];
+        var built = [];
+        var errors = {};
         for (var i = 0; i < rows.length; ++i) {
             var r = rows[i];
             var p = null;
             for (var j = 0; j < root.draft.providers.length; ++j)
                 if (root.draft.providers[j].id === r.providerId) p = root.draft.providers[j];
             if (!p) continue;
-            var ms = p.manualSubscription || {};
-            ms.name = r.name;
-            ms.currency = (r.currency || "USD").toUpperCase();
-            ms.billingPeriod = r.period === "yearly" ? "yearly" : "monthly";
-            ms.renewsAt = r.renewal ? (r.renewal.length === 10 ? r.renewal + "T00:00:00Z" : r.renewal) : "";
-            ms.status = "active";
-            ms.enabled = !!(r.name || r.price || r.renewal);
-            if (r.price !== "" && !isNaN(Number(r.price))) ms.price = Number(r.price);
-            else delete ms.price;
-            p.manualSubscription = ms;
+            var existing = p.manualSubscription || {};
+            var hasAny = Sub.trim(r.name).length > 0 || Sub.trim(r.price).length > 0 || Sub.trim(r.renewal).length > 0;
+            var res = Sub.buildManualSubscription({
+                name: r.name, price: r.price, currency: r.currency,
+                billingPeriod: r.period, renewsAt: r.renewal,
+                expiresAt: Sub.dateInputFromIso(existing.expiresAt),
+                status: existing.status || "active",
+                enabled: hasAny
+            });
+            if (!res.ok) {
+                errors[p.id] = Sub.firstError(res.errors, function (k) { return H.t(root.strings, k); });
+                continue;
+            }
+            built.push({ provider: p, ms: res.value });
         }
+        root.subErrors = errors;
+        for (var k in errors)
+            if (errors[k]) return false;
+        for (var b = 0; b < built.length; ++b)
+            built[b].provider.manualSubscription = built[b].ms;
+        return true;
     }
     function applySelectionAndSave() {
         var keys = typeKeys();
@@ -246,16 +278,22 @@ Rectangle {
             var p = providerForType(t);
             if (p) p.enabled = root.selectedMap[t] === true;
         }
-        root.applySubRows();
+        if (!root.applySubRows()) {
+            root.saveError = root.firstSubError() || H.t(root.strings, "errSubscriptionName");
+            return;
+        }
         root.draft.onboardingComplete = true;
         root.finishPending = true;
         root.saveError = "";
         root.saveSettings(root.draft);
     }
     function skipSetup() {
+        if (!root.applySubRows()) {
+            root.saveError = root.firstSubError() || H.t(root.strings, "errSubscriptionName");
+            return;
+        }
         root.finishPending = true;
         root.saveError = "";
-        root.applySubRows();
         root.draft.onboardingComplete = true;
         root.saveSettings(root.draft);
     }
@@ -949,13 +987,13 @@ Rectangle {
                                 GridLayout {
                                     columns: 2; columnSpacing: 8; rowSpacing: 4; Layout.fillWidth: true
                                     Label { text: H.t(root.strings, "subscriptionName"); color: root.theme.muted; font.pixelSize: 10 }
-                                    TextField { Layout.fillWidth: true; text: modelData.name; onTextEdited: modelData.name = text }
+                                    TextField { objectName: "wizardSubName"; Layout.fillWidth: true; text: modelData.name; onTextEdited: { modelData.name = text; root.clearSubError(modelData.providerId); } }
                                     Label { text: H.t(root.strings, "subscriptionPrice"); color: root.theme.muted; font.pixelSize: 10 }
-                                    TextField { Layout.fillWidth: true; text: modelData.price; placeholderText: H.t(root.strings, "wizardOptional"); onTextEdited: modelData.price = text }
+                                    TextField { objectName: "wizardSubPrice"; Layout.fillWidth: true; text: modelData.price; placeholderText: H.t(root.strings, "wizardOptional"); onTextEdited: { modelData.price = text; root.clearSubError(modelData.providerId); } }
                                     Label { text: H.t(root.strings, "currency"); color: root.theme.muted; font.pixelSize: 10 }
-                                    TextField { Layout.fillWidth: true; text: modelData.currency; onTextEdited: modelData.currency = text }
+                                    TextField { objectName: "wizardSubCurrency"; Layout.fillWidth: true; text: modelData.currency; onTextEdited: { modelData.currency = text; root.clearSubError(modelData.providerId); } }
                                     Label { text: H.t(root.strings, "subscriptionRenewal"); color: root.theme.muted; font.pixelSize: 10 }
-                                    TextField { Layout.fillWidth: true; text: modelData.renewal; placeholderText: "YYYY-MM-DD"; onTextEdited: modelData.renewal = text }
+                                    TextField { objectName: "wizardSubRenewal"; Layout.fillWidth: true; text: modelData.renewal; placeholderText: "YYYY-MM-DD"; onTextEdited: { modelData.renewal = text; root.clearSubError(modelData.providerId); } }
                                     Label { text: H.t(root.strings, "subscriptionPeriod"); color: root.theme.muted; font.pixelSize: 10 }
                                     ComboBox {
                                         Layout.fillWidth: true
@@ -963,6 +1001,13 @@ Rectangle {
                                         currentIndex: modelData.period === "yearly" ? 1 : 0
                                         onActivated: modelData.period = currentIndex === 1 ? "yearly" : "monthly"
                                     }
+                                }
+                                Label {
+                                    objectName: "wizardSubError"
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    visible: root.subErrorFor(modelData.providerId).length > 0
+                                    text: root.subErrorFor(modelData.providerId)
+                                    color: root.theme.red; font.pixelSize: 10
                                 }
                             }
                         }
@@ -1077,7 +1122,7 @@ Rectangle {
                         } else if (root.step === 1) {
                             root.buildSubRows();
                         } else if (root.step === 2) {
-                            root.applySubRows();
+                            if (!root.applySubRows()) return;
                         }
                         root.step += 1;
                     }

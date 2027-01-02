@@ -18,4 +18,6 @@ private slots:
     void providerRowCountdownFollowsTick();
     void providerDetailCountdownFollowsTick();
     void historyRefreshEmptyStateCurrenciesAndChartScale();
+    void subscriptionsEditorValidationAndProviderSync();
+    void settingsManualSubscriptionSharesDateLogic();
 };

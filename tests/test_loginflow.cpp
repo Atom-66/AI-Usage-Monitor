@@ -1887,5 +1887,261 @@ void TestLoginFlow::historyRefreshEmptyStateCurrenciesAndChartScale()
     QVERIFY(!emptyState->property("visible").toBool());
 }
 
+static QVariantMap subscriptionTestSettings()
+{
+    const QString json = QStringLiteral(
+        "{\"language\":\"en\",\"theme\":\"dark\",\"refreshSeconds\":300,"
+        "\"historyRetentionDays\":90,\"warnThreshold\":60,\"highThreshold\":80,"
+        "\"criticalThreshold\":95,\"notificationsEnabled\":true,\"exchangeRates\":{},"
+        "\"onboardingComplete\":true,\"providers\":["
+        "{\"id\":\"p1\",\"type\":\"openai\",\"name\":\"OpenAI Keys\",\"enabled\":true,"
+        "\"refreshSeconds\":0,\"monthlyBudget\":0,\"budgetCurrency\":\"USD\",\"lowBalanceThreshold\":0,"
+        "\"notifications\":{},\"manualSubscription\":{},\"options\":{}},"
+        "{\"id\":\"p2\",\"type\":\"anthropic\",\"name\":\"Claude\",\"enabled\":true,"
+        "\"refreshSeconds\":0,\"monthlyBudget\":0,\"budgetCurrency\":\"USD\",\"lowBalanceThreshold\":0,"
+        "\"notifications\":{},\"manualSubscription\":{\"name\":\"Second Pro\",\"price\":20,"
+        "\"currency\":\"EUR\",\"billingPeriod\":\"monthly\",\"renewsAt\":\"2026-05-01T12:00:00Z\","
+        "\"expiresAt\":\"2026-06-01T12:00:00Z\",\"status\":\"active\",\"enabled\":true},\"options\":{}},"
+        "{\"id\":\"p3\",\"type\":\"deepseek\",\"name\":\"DeepSeek\",\"enabled\":true,"
+        "\"refreshSeconds\":0,\"monthlyBudget\":0,\"budgetCurrency\":\"USD\",\"lowBalanceThreshold\":0,"
+        "\"notifications\":{},\"manualSubscription\":{},\"options\":{}}]}");
+    return QJsonDocument::fromJson(json.toUtf8()).toVariant().toMap();
+}
+
+void TestLoginFlow::subscriptionsEditorValidationAndProviderSync()
+{
+    const QVariantMap strings = readJsonMap(QStringLiteral(AIUM_SOURCE_DIR "/i18n/en.json"));
+    QVERIFY(!strings.isEmpty());
+    FakeUiController controller;
+    QQmlEngine engine;
+    const QVariantMap settings = subscriptionTestSettings();
+    const QVariantList providers{
+        QVariantMap{{"id", "p1"}, {"name", "OpenAI Keys"}},
+        QVariantMap{{"id", "p2"}, {"name", "Claude"}},
+        QVariantMap{{"id", "p3"}, {"name", "DeepSeek"}}
+    };
+    QVariantMap initial{
+        {"theme", testThemeMap()}, {"strings", strings}, {"settings", settings},
+        {"providers", providers},
+        {"subscriptions", QVariantMap{{"entries", QVariantList{}}, {"totalsByCurrency", QVariantList{}}}}
+    };
+    QString qmlError;
+    QScopedPointer<QObject> view(createViewFromQml(engine, controller, QStringLiteral("SubscriptionsView.qml"),
+                                                  initial, &qmlError));
+    QVERIFY2(view, qPrintable(qmlError));
+    view->setProperty("width", 420);
+    view->setProperty("height", 800);
+
+    // The selector tracks the edited provider and loads the first one initially.
+    QCOMPARE(view->property("editProviderId").toString(), QStringLiteral("p1"));
+    auto *combo = findOneByName(view.data(), QStringLiteral("providerCombo"));
+    QVERIFY(combo);
+    QTRY_COMPARE_WITH_TIMEOUT(combo->property("currentIndex").toInt(), 0, 2000);
+
+    // Loading a provider right after creation (before the Loader item is ready) still
+    // populates the form fields once the editor is instantiated.
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "loadForm", Q_ARG(QVariant, QStringLiteral("p2"))));
+    auto *renewsFieldEarly = findOneByName(view.data(), QStringLiteral("subRenewsField"));
+    QTRY_VERIFY_WITH_TIMEOUT(renewsFieldEarly != nullptr, 2000);
+    QTRY_COMPARE_WITH_TIMEOUT(renewsFieldEarly->property("text").toString(), QStringLiteral("2026-05-01"), 2000);
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "loadForm", Q_ARG(QVariant, QStringLiteral("p1"))));
+
+    QSignalSpy updates(view.data(), SIGNAL(updateProvider(QString, QVariant)));
+    QVERIFY(updates.isValid());
+
+    auto setForm = [&](const QVariantMap &form) { view->setProperty("editForm", form); };
+    auto formWith = [&](const QString &name, const QString &price, const QString &currency,
+                        const QString &renews, const QString &expires) {
+        return QVariantMap{{"name", name}, {"price", price}, {"currency", currency},
+                           {"billingPeriod", "monthly"}, {"renewsAt", renews}, {"expiresAt", expires},
+                           {"status", "active"}, {"enabled", true}};
+    };
+
+    // Invalid calendar date: rejected with a field-level error, nothing saved.
+    setForm(formWith("Pro", "19.99", "EUR", "2027-02-30", ""));
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "saveForm"));
+    QCOMPARE(updates.count(), 0);
+    auto *errRenews = findOneByName(view.data(), QStringLiteral("subErrRenews"));
+    QVERIFY(errRenews);
+    QTRY_VERIFY_WITH_TIMEOUT(errRenews->property("visible").toBool(), 2000);
+    QVERIFY2(errRenews->property("text").toString().contains(QStringLiteral("valid date")),
+             qPrintable(errRenews->property("text").toString()));
+    QVERIFY(!findOneByName(view.data(), QStringLiteral("subErrPrice"))->property("visible").toBool());
+
+    // Invalid price: rejected at the price field.
+    setForm(formWith("Pro", "-3", "EUR", "2027-01-15", ""));
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "saveForm"));
+    QCOMPARE(updates.count(), 0);
+    auto *errPrice = findOneByName(view.data(), QStringLiteral("subErrPrice"));
+    QTRY_VERIFY_WITH_TIMEOUT(errPrice->property("visible").toBool(), 2000);
+    QVERIFY2(errPrice->property("text").toString().contains(QStringLiteral("non-negative")),
+             qPrintable(errPrice->property("text").toString()));
+
+    // Missing name with other manual data: rejected with the name error.
+    setForm(formWith("", "", "USD", "2027-01-15", ""));
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "saveForm"));
+    QCOMPARE(updates.count(), 0);
+    auto *errName = findOneByName(view.data(), QStringLiteral("subErrName"));
+    QTRY_VERIFY_WITH_TIMEOUT(errName->property("visible").toBool(), 2000);
+    QVERIFY2(errName->property("text").toString().contains(QStringLiteral("name is required")),
+             qPrintable(errName->property("text").toString()));
+
+    // Expiry before renewal is rejected at the expiry field.
+    setForm(formWith("Pro", "10", "USD", "2027-02-01", "2027-01-15"));
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "saveForm"));
+    QCOMPARE(updates.count(), 0);
+    auto *errExpires = findOneByName(view.data(), QStringLiteral("subErrExpires"));
+    QTRY_VERIFY_WITH_TIMEOUT(errExpires->property("visible").toBool(), 2000);
+    QVERIFY(errExpires->property("text").toString().contains(QStringLiteral("earlier")));
+
+    // Valid form is saved as noon UTC calendar dates (no timezone shift) and confirmed.
+    setForm(formWith("Pro", "19,99", "eur", "2027-01-15", "2027-02-01"));
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "saveForm"));
+    QCOMPARE(updates.count(), 1);
+    auto *status = findOneByName(view.data(), QStringLiteral("subSaveStatus"));
+    QVERIFY(status);
+    QTRY_VERIFY_WITH_TIMEOUT(status->property("visible").toBool(), 2000);
+    QCOMPARE(status->property("text").toString(), strings.value(QStringLiteral("manualSubscriptionSaved")).toString());
+    QVERIFY(!findOneByName(view.data(), QStringLiteral("subErrRenews"))->property("visible").toBool());
+    const QList<QVariant> args = updates.takeFirst();
+    QCOMPARE(args.at(0).toString(), QStringLiteral("p1"));
+    const QVariantMap patch = args.at(1).toMap();
+    const QVariantMap ms = patch.value(QStringLiteral("manualSubscription")).toMap();
+    QCOMPARE(ms.value(QStringLiteral("renewsAt")).toString(), QStringLiteral("2027-01-15T12:00:00Z"));
+    QCOMPARE(ms.value(QStringLiteral("expiresAt")).toString(), QStringLiteral("2027-02-01T12:00:00Z"));
+    QCOMPARE(ms.value(QStringLiteral("price")).toDouble(), 19.99);
+    QCOMPARE(ms.value(QStringLiteral("currency")).toString(), QStringLiteral("EUR"));
+    QCOMPARE(ms.value(QStringLiteral("name")).toString(), QStringLiteral("Pro"));
+
+    // Saving and reloading the stored settings shows the same calendar dates.
+    QVariantMap updatedSettings = subscriptionTestSettings();
+    QVariantList savedProviders = updatedSettings.value(QStringLiteral("providers")).toList();
+    QVariantMap p1 = savedProviders.at(0).toMap();
+    p1.insert(QStringLiteral("manualSubscription"), ms);
+    savedProviders[0] = p1;
+    updatedSettings.insert(QStringLiteral("providers"), savedProviders);
+    view->setProperty("settings", updatedSettings);
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "loadForm", Q_ARG(QVariant, QStringLiteral("p1"))));
+    const QVariantMap reloadedForm = view->property("editForm").toMap();
+    QCOMPARE(reloadedForm.value(QStringLiteral("renewsAt")).toString(), QStringLiteral("2027-01-15"));
+    QCOMPARE(reloadedForm.value(QStringLiteral("expiresAt")).toString(), QStringLiteral("2027-02-01"));
+    QCOMPARE(reloadedForm.value(QStringLiteral("price")).toString(), QStringLiteral("19.99"));
+    auto *renewsField = findOneByName(view.data(), QStringLiteral("subRenewsField"));
+    QVERIFY(renewsField);
+    QTRY_COMPARE_WITH_TIMEOUT(renewsField->property("text").toString(), QStringLiteral("2027-01-15"), 2000);
+    QCOMPARE(findOneByName(view.data(), QStringLiteral("subExpiresField"))->property("text").toString(),
+             QStringLiteral("2027-02-01"));
+
+    // Selecting another provider loads its stored subscription and updates the combo.
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "loadForm", Q_ARG(QVariant, QStringLiteral("p2"))));
+    QCOMPARE(view->property("editProviderId").toString(), QStringLiteral("p2"));
+    QTRY_COMPARE_WITH_TIMEOUT(combo->property("currentIndex").toInt(), 1, 2000);
+    const QVariantMap p2Form = view->property("editForm").toMap();
+    QCOMPARE(p2Form.value(QStringLiteral("name")).toString(), QStringLiteral("Second Pro"));
+    QCOMPARE(p2Form.value(QStringLiteral("renewsAt")).toString(), QStringLiteral("2026-05-01"));
+    QTRY_COMPARE_WITH_TIMEOUT(renewsField->property("text").toString(), QStringLiteral("2026-05-01"), 2000);
+
+    // When the provider list changes the selection stays in sync: a removed provider
+    // falls back to the first available one and the combo index follows.
+    view->setProperty("providers", QVariantList{
+        QVariantMap{{"id", "p3"}, {"name", "DeepSeek"}},
+        QVariantMap{{"id", "p2"}, {"name", "Claude"}}
+    });
+    QCOMPARE(view->property("editProviderId").toString(), QStringLiteral("p2"));
+    QTRY_COMPARE_WITH_TIMEOUT(combo->property("currentIndex").toInt(), 1, 2000);
+
+    view->setProperty("providers", QVariantList{
+        QVariantMap{{"id", "p3"}, {"name", "DeepSeek"}}
+    });
+    QTRY_COMPARE_WITH_TIMEOUT(view->property("editProviderId").toString(), QStringLiteral("p3"), 2000);
+    QTRY_COMPARE_WITH_TIMEOUT(combo->property("currentIndex").toInt(), 0, 2000);
+    QCOMPARE(view->property("editForm").toMap().value(QStringLiteral("name")).toString(), QString());
+}
+
+void TestLoginFlow::settingsManualSubscriptionSharesDateLogic()
+{
+    const QVariantMap strings = readJsonMap(QStringLiteral(AIUM_SOURCE_DIR "/i18n/en.json"));
+    QVERIFY(!strings.isEmpty());
+    FakeUiController controller;
+    QQmlEngine engine;
+    QVariantMap initial{
+        {"theme", testThemeMap()}, {"strings", strings},
+        {"settings", subscriptionTestSettings()},
+        {"providerTypes", QVariantMap{{"openai", QVariantMap{{"name", "OpenAI"}}}}},
+        {"providersData", QVariantList{}}, {"setupInfo", QVariantMap{}}
+    };
+    QString qmlError;
+    QScopedPointer<QObject> view(createViewFromQml(engine, controller, QStringLiteral("SettingsView.qml"),
+                                                  initial, &qmlError));
+    QVERIFY2(view, qPrintable(qmlError));
+    QVERIFY(QObject::connect(view.data(), SIGNAL(saveSettings(QVariant)),
+                             &controller, SLOT(handleSaveSettings(QVariant))));
+    view->setProperty("advancedOpen", true);
+
+    auto *nameField = view->findChild<QObject *>(QStringLiteral("msNameField"));
+    auto *priceField = view->findChild<QObject *>(QStringLiteral("msPriceField"));
+    auto *currencyField = view->findChild<QObject *>(QStringLiteral("msCurrencyField"));
+    auto *renewsField = view->findChild<QObject *>(QStringLiteral("msRenewsField"));
+    auto *expiresField = view->findChild<QObject *>(QStringLiteral("msExpiresField"));
+    auto *enabledCheck = view->findChild<QObject *>(QStringLiteral("msEnabledCheck"));
+    auto *statusLabel = view->findChild<QObject *>(QStringLiteral("secretStatusLabel"));
+    auto *manualError = view->findChild<QObject *>(QStringLiteral("manualSubscriptionError"));
+    auto *linkButton = view->findChild<QObject *>(QStringLiteral("openSubscriptionsButton"));
+    QVERIFY2(nameField, "msNameField");
+    QVERIFY2(priceField, "msPriceField");
+    QVERIFY2(currencyField, "msCurrencyField");
+    QVERIFY2(renewsField, "msRenewsField");
+    QVERIFY2(expiresField, "msExpiresField");
+    QVERIFY2(enabledCheck, "msEnabledCheck");
+    QVERIFY2(statusLabel, "secretStatusLabel");
+    QVERIFY2(manualError, "manualSubscriptionError");
+    QVERIFY2(linkButton, "openSubscriptionsButton");
+
+    // Shared validation rejects invalid price/date before any controller call.
+    nameField->setProperty("text", "Pro");
+    priceField->setProperty("text", "abc");
+    currencyField->setProperty("text", "EUR");
+    renewsField->setProperty("text", "2027-01-15");
+    expiresField->setProperty("text", "2027-02-01");
+    enabledCheck->setProperty("checked", true);
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "doSaveAndTest"));
+    QCOMPARE(controller.saveCalls, 0);
+    QVERIFY(manualError->property("visible").toBool());
+    QVERIFY2(manualError->property("text").toString().contains(QStringLiteral("non-negative")),
+             qPrintable(manualError->property("text").toString()));
+
+    priceField->setProperty("text", "19,99");
+    renewsField->setProperty("text", "2027-02-30");
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "doSaveAndTest"));
+    QCOMPARE(controller.saveCalls, 0);
+    QVERIFY2(statusLabel->property("text").toString().contains(QStringLiteral("valid date")),
+             qPrintable(statusLabel->property("text").toString()));
+
+    // Valid values save noon UTC calendar dates shared with SubscriptionsView.
+    renewsField->setProperty("text", "2027-01-15");
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "doSaveAndTest"));
+    QCOMPARE(controller.saveCalls, 1);
+    const QJsonObject saved = QJsonDocument::fromJson(controller.lastSettingsJson.toUtf8()).object();
+    const QJsonObject ms = saved.value("providers").toArray().at(0).toObject()
+                               .value("manualSubscription").toObject();
+    QCOMPARE(ms.value("renewsAt").toString(), QStringLiteral("2027-01-15T12:00:00Z"));
+    QCOMPARE(ms.value("expiresAt").toString(), QStringLiteral("2027-02-01T12:00:00Z"));
+    QCOMPARE(ms.value("price").toDouble(), 19.99);
+    QCOMPARE(ms.value("currency").toString(), QStringLiteral("EUR"));
+    emit controller.settingsSaveFinished(true, QStringLiteral("OK"));
+
+    // Reloading the saved settings populates the same dates back into the fields.
+    view->setProperty("settings", saved.toVariantMap());
+    QTRY_COMPARE_WITH_TIMEOUT(renewsField->property("text").toString(), QStringLiteral("2027-01-15"), 2000);
+    QCOMPARE(expiresField->property("text").toString(), QStringLiteral("2027-02-01"));
+
+    // The shared-logic hint and link to the canonical Subscriptions tab are present.
+    QSignalSpy linkSpy(view.data(), SIGNAL(openSubscriptionsRequested()));
+    QVERIFY(linkSpy.isValid());
+    QVERIFY(linkButton->property("text").toString().contains(QStringLiteral("Subscriptions")));
+    QVERIFY(QMetaObject::invokeMethod(linkButton, "clicked"));
+    QCOMPARE(linkSpy.count(), 1);
+}
+
 QTEST_MAIN(TestLoginFlow)
 #include "test_loginflow.moc"
