@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.1
+Version:        0.5.2
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.2-1
+- History: only genuine provider daily series are stored in daily_usage; cumulative per-model totals (e.g. GitHub Copilot month-to-date) no longer overwrite today's row, and all-zero/partial snapshot rows are ignored.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.1-1
 - Deterministic OpenAI/Anthropic cost parsing tests with injectable reference date and month-boundary regression coverage.
 

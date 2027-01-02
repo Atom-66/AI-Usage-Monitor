@@ -2,6 +2,15 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.2 — 2027-01-02
+
+### Fixed
+- **History no longer records cumulative per-model totals as today's usage.** `HistoryStore::recordSnapshot` now writes only genuine provider-reported daily series (`snapshot.daily` with a valid date) into `daily_usage`. Providers without a daily series (for example GitHub Copilot, whose billing API only exposes a month-to-date aggregate) previously had their whole month written into today's row on every poll, inflating history and losing days. Monthly usage stays in the snapshot (`models`, `costMonth`).
+- **Zero/partial snapshots can no longer wipe history.** All-zero daily rows and rows with an invalid date are skipped, so a failed or partial snapshot never overwrites an existing day's tokens/costs.
+
+### Added
+- Regression tests in `tests/test_history.cpp`: cumulative model totals without a daily series write no `daily_usage` row, a Copilot `parseAiCreditUsage` snapshot keeps `hasTokens`/`costMonth` with no daily history, and a real daily point still upserts the same day while all-zero/invalid rows are ignored.
+
 ## 0.5.1 — 2027-01-02
 
 ### Fixed

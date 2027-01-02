@@ -127,22 +127,15 @@ void HistoryStore::recordSnapshot(const ProviderSnapshot &snap)
                "ON CONFLICT(provider_id, day, model) DO UPDATE SET "
                "input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens, "
                "requests=excluded.requests, cost=excluded.cost, currency=excluded.currency");
-    QVector<DailyPoint> points = snap.daily;
-    if (points.isEmpty() && snap.hasTokens && !snap.models.isEmpty()) {
-        for (const auto &m : snap.models) {
-            DailyPoint d;
-            d.date = QDate::currentDate();
-            d.model = m.model;
-            d.inputTokens = m.inputTokens;
-            d.outputTokens = m.outputTokens;
-            d.requests = m.requests;
-            d.cost = m.cost;
-            d.currency = m.currency;
-            points.append(d);
-        }
-    }
-    for (const auto &d : points) {
+    // Persist only a genuine provider-reported daily series. Per-model totals in
+    // snap.models are cumulative (e.g. month-to-date billing aggregates such as
+    // GitHub Copilot) and carry no day, so they must never be written into
+    // daily_usage as if they were today's usage.
+    for (const auto &d : snap.daily) {
         if (!d.date.isValid())
+            continue;
+        // Never let an all-zero row (failed/partial snapshot) overwrite real history.
+        if (d.inputTokens == 0 && d.outputTokens == 0 && d.requests == 0 && d.cost == 0.0)
             continue;
         dq.addBindValue(snap.id);
         dq.addBindValue(d.date.toString(Qt::ISODate));

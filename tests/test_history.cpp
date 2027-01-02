@@ -2,6 +2,7 @@
 #include "core/notifications.h"
 #include "core/model.h"
 #include "providers/helpers.h"
+#include "providers/providers.h"
 
 #include <QFile>
 #include <QJsonDocument>
@@ -158,6 +159,151 @@ private slots:
         QCOMPARE(fc.size(), 1);
         QCOMPARE(fc.first().toObject().value("estimated").toBool(), true);
         QVERIFY(fc.first().toObject().value("estimatedExhaustionAt").toString().startsWith("20"));
+    }
+
+    void cumulativeModelTotalsAreNotDailyUsage()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/history.db";
+        HistoryStore store(path);
+        QVERIFY(store.open());
+
+        // Month-to-date per-model aggregates with no real daily series (Copilot-like providers).
+        ProviderSnapshot s;
+        s.id = "github-copilot";
+        s.type = "copilot";
+        s.name = "GitHub Copilot";
+        s.hasTokens = true;
+        s.inputTokens = 5000;
+        s.outputTokens = 9000;
+        s.hasCosts = true;
+        s.costMonth = 4.20;
+        ModelUsage m1;
+        m1.model = "GPT-5";
+        m1.inputTokens = 2000;
+        m1.outputTokens = 3000;
+        m1.requests = 7;
+        m1.cost = 1.20;
+        m1.currency = "USD";
+        ModelUsage m2;
+        m2.model = "Claude Sonnet";
+        m2.inputTokens = 3000;
+        m2.outputTokens = 6000;
+        m2.requests = 9;
+        m2.cost = 3.00;
+        m2.currency = "USD";
+        s.models = {m1, m2};
+        QVERIFY(s.daily.isEmpty());
+
+        store.recordSnapshot(s);
+
+        // Nothing may be written into daily_usage, and historyStats().daily stays empty.
+        QSqlQuery check(QSqlDatabase::database("aium_history"));
+        QVERIFY(check.exec("SELECT COUNT(*) FROM daily_usage"));
+        QVERIFY(check.next());
+        QCOMPARE(check.value(0).toInt(), 0);
+        const QJsonObject stats = store.historyStats(30);
+        QCOMPARE(stats.value("daily").toArray().size(), 0);
+        QCOMPARE(stats.value("providers").toArray().size(), 0);
+        QCOMPARE(stats.value("models").toArray().size(), 0);
+    }
+
+    void copilotSnapshotHasNoDailyUsage()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/history.db";
+        HistoryStore store(path);
+        QVERIFY(store.open());
+
+        ProviderSnapshot s;
+        s.id = "github-copilot";
+        s.type = "copilot";
+        s.name = "GitHub Copilot";
+        const QJsonDocument doc = QJsonDocument::fromJson(R"({"timePeriod":{"year":2026,"month":12},
+            "usageItems":[
+              {"product":"Copilot","sku":"Copilot AI Credits","model":"GPT-5","unitType":"ai-credits",
+               "grossQuantity":2.5,"grossAmount":0.025,"netAmount":0.015,
+               "tokenInput":100,"tokenOutput":400,"tokenCacheRead":50},
+              {"product":"Copilot","sku":"Copilot AI Credits","model":"Claude Sonnet","unitType":"ai-credits",
+               "grossQuantity":1.5,"grossAmount":0.015,"netAmount":0.005,
+               "tokenInput":10,"tokenOutput":20}]})");
+        CopilotProvider::parseAiCreditUsage(doc, s);
+        // Snapshot metadata is preserved even though no daily series exists.
+        QVERIFY(s.hasTokens);
+        QCOMPARE(s.inputTokens, qint64(110));
+        QCOMPARE(s.outputTokens, qint64(420));
+        QVERIFY(s.hasCosts);
+        QVERIFY(qAbs(s.costMonth - 0.02) < 1e-9);
+        QCOMPARE(s.models.size(), 2);
+        QVERIFY(s.daily.isEmpty());
+
+        store.recordSnapshot(s);
+        store.recordSnapshot(s); // repeated polling must not accumulate rows
+
+        QSqlQuery check(QSqlDatabase::database("aium_history"));
+        QVERIFY(check.exec("SELECT COUNT(*) FROM daily_usage"));
+        QVERIFY(check.next());
+        QCOMPARE(check.value(0).toInt(), 0);
+        QCOMPARE(store.historyStats(30).value("daily").toArray().size(), 0);
+    }
+
+    void realDailyOverwritesSameDayAndZeroRowsIgnored()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/history.db";
+        HistoryStore store(path);
+        QVERIFY(store.open());
+
+        const QDate today = QDate::currentDate();
+        ProviderSnapshot s;
+        s.id = "opencode-go";
+        s.type = "opencode-go";
+        s.name = "OpenCode Go";
+        DailyPoint d;
+        d.date = today;
+        d.model = "deepseek-v4.1-flash";
+        d.inputTokens = 1000;
+        d.outputTokens = 200;
+        d.requests = 5;
+        d.cost = 0.25;
+        d.currency = "USD";
+        s.daily = {d};
+        store.recordSnapshot(s);
+        QCOMPARE(store.historyStats(30).value("daily").toArray().first().toObject()
+                     .value("inputTokens").toDouble(), 1000.0);
+
+        // Same day, refreshed values: UPSERT replaces the row.
+        s.daily[0].inputTokens = 1500;
+        s.daily[0].outputTokens = 300;
+        s.daily[0].requests = 8;
+        s.daily[0].cost = 0.40;
+        store.recordSnapshot(s);
+        const QJsonArray daily = store.historyStats(30).value("daily").toArray();
+        QCOMPARE(daily.size(), 1);
+        QCOMPARE(daily.first().toObject().value("inputTokens").toDouble(), 1500.0);
+        QCOMPARE(daily.first().toObject().value("outputTokens").toDouble(), 300.0);
+        QCOMPARE(daily.first().toObject().value("cost").toDouble(), 0.40);
+
+        // An all-zero / invalid-date snapshot must not wipe the existing day.
+        ProviderSnapshot bogus;
+        bogus.id = "opencode-go";
+        bogus.type = "opencode-go";
+        DailyPoint zero;
+        zero.date = today;
+        zero.model = "deepseek-v4.1-flash";
+        DailyPoint invalid;
+        invalid.date = QDate();
+        invalid.model = "deepseek-v4.1-flash";
+        invalid.inputTokens = 999;
+        bogus.daily = {zero, invalid};
+        store.recordSnapshot(bogus);
+        const QJsonArray after = store.historyStats(30).value("daily").toArray();
+        QCOMPARE(after.size(), 1);
+        QCOMPARE(after.first().toObject().value("inputTokens").toDouble(), 1500.0);
+        QSqlQuery check(QSqlDatabase::database("aium_history"));
+        QVERIFY(check.exec("SELECT COUNT(*) FROM daily_usage"));
+        QVERIFY(check.next());
+        QCOMPARE(check.value(0).toInt(), 1);
     }
 
     void pruneOldRows()
