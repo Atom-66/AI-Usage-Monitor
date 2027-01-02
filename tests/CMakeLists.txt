@@ -23,10 +23,14 @@ target_compile_definitions(test_localtime PRIVATE AIUM_SOURCE_DIR="${CMAKE_SOURC
 add_test(NAME test_localtime COMMAND test_localtime)
 set_tests_properties(test_localtime PROPERTIES ENVIRONMENT "TZ=Europe/Warsaw")
 
+add_executable(aium_slow_daemon slow_daemon.cpp)
+target_link_libraries(aium_slow_daemon PRIVATE Qt6::Core Qt6::DBus)
+
 add_executable(test_loginflow test_loginflow.cpp test_loginflow.h urlcatcher.h ../src/app/appcontroller.cpp)
 target_link_libraries(test_loginflow PRIVATE aium_core Qt6::Test Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg Qt6::Widgets)
 target_include_directories(test_loginflow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/../src/app)
-target_compile_definitions(test_loginflow PRIVATE QT_WIDGETS_LIB)
+target_compile_definitions(test_loginflow PRIVATE QT_WIDGETS_LIB AIUM_SLOW_DAEMON_PATH="$<TARGET_FILE:aium_slow_daemon>")
+add_dependencies(test_loginflow aium_slow_daemon)
 qt_add_resources(test_loginflow "test_loginflow_resources"
     PREFIX "/"
     BASE "${CMAKE_SOURCE_DIR}"

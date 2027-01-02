@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <functional>
 #include <memory>
 
 class QProcess;
@@ -55,24 +56,24 @@ public:
 
     Q_INVOKABLE void reload();
     Q_INVOKABLE void refreshAll();
-    Q_INVOKABLE QString refreshProvider(const QString &id);
-    Q_INVOKABLE QString saveSettings(const QString &settingsJson);
-    Q_INVOKABLE QString addProvider(const QString &type);
-    Q_INVOKABLE QString removeProvider(const QString &id);
+    Q_INVOKABLE void refreshProvider(const QString &id);
+    Q_INVOKABLE void saveSettings(const QString &settingsJson);
+    Q_INVOKABLE void addProvider(const QString &type);
+    Q_INVOKABLE void removeProvider(const QString &id);
     Q_INVOKABLE void refreshSetupInfo();
-    Q_INVOKABLE QString useExistingAuth(const QString &providerId);
-    Q_INVOKABLE QString disconnectProvider(const QString &providerId);
+    Q_INVOKABLE void useExistingAuth(const QString &providerId);
+    Q_INVOKABLE void disconnectProvider(const QString &providerId);
     Q_INVOKABLE QString installComponent(const QString &component);
     Q_INVOKABLE QString startCliLogin(const QString &providerType);
     Q_INVOKABLE QString startHermesLogin(const QString &providerId, const QString &baseUrl);
     Q_INVOKABLE QString startBrowserLogin(const QString &providerId, const QString &providerType);
     Q_INVOKABLE void cancelBrowserLogin();
-    Q_INVOKABLE QString setSecret(const QString &providerId, const QString &secret);
-    Q_INVOKABLE QString clearSecret(const QString &providerId);
-    Q_INVOKABLE QString history(int days);
-    Q_INVOKABLE QString diagnostics();
-    Q_INVOKABLE QString exportHistory(int days, const QString &path);
-    Q_INVOKABLE QString exportHistoryDefault(int days);
+    Q_INVOKABLE void setSecret(const QString &providerId, const QString &secret);
+    Q_INVOKABLE void clearSecret(const QString &providerId);
+    Q_INVOKABLE void history(int days);
+    Q_INVOKABLE void diagnostics();
+    Q_INVOKABLE void exportHistory(int days, const QString &path);
+    Q_INVOKABLE void exportHistoryDefault(int days);
     Q_INVOKABLE void triggerTrayActivation();
 
 signals:
@@ -87,19 +88,33 @@ signals:
     void loginFinished(bool success, const QString &providerId, const QString &message);
     void settingsRequested(int section, bool advanced, const QString &providerId);
     void wizardRequested();
+    void historyReady(int days, const QString &json, const QString &error);
+    void diagnosticsReady(const QString &json, const QString &error);
+    void exportHistoryFinished(bool success, const QString &message);
+    void settingsSaveFinished(bool success, const QString &message);
+    void secretOperationFinished(const QString &operation, const QString &providerId, bool success,
+                                 const QString &message);
+    void providerOperationFinished(const QString &operation, const QString &providerId, bool success,
+                                   const QString &message);
+    void daemonError(const QString &operation, const QString &message);
 
 private slots:
     void onSnapshotChanged();
     void onDaemonSnapshotSignal();
 
 private:
+    using DaemonCallback = std::function<void(const QString &result, const QString &error)>;
     void connectToBackend();
-    bool daemonCallBool(const QString &method);
-    QString daemonCall(const QString &method, const QVariantList &args = {}, int timeoutMs = 3000);
+    void startLocalBackend();
+    void daemonCallAsync(const QString &method, const QVariantList &args, int timeoutMs, DaemonCallback callback);
+    void storeSecretAsync(const QString &providerId, const QString &secret,
+                          std::function<void(bool success, const QString &message)> callback);
+    void setProviderBaseUrlAsync(const QString &providerId, const QString &baseUrl,
+                                 std::function<void(bool success)> callback);
+    void beginHermesLogin(const QString &providerId, const QString &baseUrl);
     void loadStrings(const QString &language);
     void syncAutostart(bool enabled);
     void updateTray();
-    bool setProviderBaseUrl(const QString &providerId, const QString &baseUrl);
     void cleanupHermesLogin();
     void failHermesLogin(const QString &message);
     void handleHermesCallback(const QByteArray &requestData);
@@ -121,6 +136,7 @@ private:
     QString m_language = "en";
     bool m_daemonConnected = false;
     bool m_useLocal = false;
+    bool m_daemonSignalConnected = false;
     bool m_stringsLoaded = false;
     std::unique_ptr<Monitor> m_local;
     QSystemTrayIcon *m_tray = nullptr;

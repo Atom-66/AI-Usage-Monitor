@@ -2,6 +2,16 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.13 — 2027-01-02
+
+### Fixed
+- **The app window no longer freezes on a slow, busy or unreachable daemon.** `AppController` now performs all daemon D-Bus calls asynchronously with `QDBusPendingCallWatcher` instead of blocking the GUI thread with `QDBus::Block` (previously up to 8 seconds for `exportHistory`, 3–4 seconds for `history`/`diagnostics`/`saveSettings`/`setSecret`, 2.5 seconds in the constructor). Every QML-facing operation (`history`, `diagnostics`, `exportHistory`, `saveSettings`, `setSecret`, `clearSecret`, `refreshProvider`, `addProvider`, `removeProvider`, `useExistingAuth`, `disconnectProvider`, `refreshSetupInfo`, `reload`) returns immediately and delivers its result or error through dedicated Qt signals.
+- **Startup does not wait for the daemon.** `connectToBackend` probes the daemon asynchronously with a short timeout (1.2 s) and falls back to the in-process monitor explicitly when the service is not registered; the window appears immediately even when a mock daemon sleeps for seconds. QML bridges (login flows, settings saves and provider actions) follow the same asynchronous pattern.
+- **QML shows loading and error states.** History shows a busy indicator and load error, diagnostics shows a spinner and error instead of silently rendering `{}`, JSON export shows an exporting state and failure message, and settings/key operations show saving/testing states with error feedback. Daemon failures are surfaced via signals rather than silently returning empty or `{}`; `diagnostics()` no longer creates a temporary writable `Monitor` and never writes config in a fallback.
+
+### Added
+- Regression tests in `tests/test_loginflow.cpp` with a private session bus and a slow mock D-Bus daemon (`tests/slow_daemon.cpp`): every Q_INVOKABLE returns in under 150 ms while the daemon sleeps 250 ms per call, results arrive via signals, startup stays under 200 ms, unavailable daemon uses the local backend without blocking, and daemon errors are emitted explicitly instead of an empty `{}` fallback.
+
 ## 0.5.12 — 2027-01-02
 
 ### Fixed

@@ -10,17 +10,49 @@ Rectangle {
     property var theme
     property var strings
     property var settings: ({})
-    property var historyLoader: function (days) { return ({}) }
     property int days: 30
     property var historyData: ({})
     property var dailyChart: []
     property string costTotalText: "$0.00"
     property string exportStatus: ""
+    property bool exportError: false
+    property bool exporting: false
+    property bool loading: false
+    property string errorText: ""
 
     function reload() {
-        root.historyData = root.historyLoader(root.days) || ({});
-        root.dailyChart = root.buildDailyChart();
-        root.costTotalText = root.buildCostTotalText();
+        root.loading = true;
+        root.errorText = "";
+        controller.history(root.days);
+    }
+
+    Connections {
+        target: controller
+        function onHistoryReady(days, json, error) {
+            if (days !== root.days) return;
+            root.loading = false;
+            if (error && error.length > 0) {
+                root.errorText = H.t(root.strings, "historyLoadFailed") + error;
+                root.historyData = ({});
+                root.dailyChart = [];
+                root.costTotalText = root.buildCostTotalText();
+                return;
+            }
+            root.errorText = "";
+            try {
+                root.historyData = JSON.parse(json || "{}");
+            } catch (e) {
+                root.historyData = ({});
+                root.errorText = H.t(root.strings, "historyLoadFailed") + String(e);
+            }
+            root.dailyChart = root.buildDailyChart();
+            root.costTotalText = root.buildCostTotalText();
+        }
+        function onExportHistoryFinished(success, message) {
+            root.exporting = false;
+            root.exportError = !success;
+            root.exportStatus = message;
+        }
     }
     function sumField(arr, field) {
         var t = 0;
@@ -110,6 +142,13 @@ Rectangle {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                     }
+                    BusyIndicator {
+                        visible: root.loading
+                        running: root.loading
+                        Layout.preferredWidth: 18
+                        Layout.preferredHeight: 18
+                        padding: 0
+                    }
                     ComboBox {
                         model: [7, 30, 90]
                         currentIndex: 1
@@ -126,6 +165,15 @@ Rectangle {
                         ToolTip.text: H.t(root.strings, "refresh")
                         onClicked: { root.reload(); root.exportStatus = ""; }
                     }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.errorText.length > 0
+                    wrapMode: Text.WordWrap
+                    text: root.errorText
+                    color: root.theme.red
+                    font.pixelSize: 10
                 }
     
                 // Totals
@@ -348,12 +396,27 @@ Rectangle {
                     Layout.fillWidth: true
                     Button {
                         text: H.t(root.strings, "exportHistory")
-                        onClicked: root.exportStatus = controller.exportHistoryDefault(root.days)
+                        enabled: !root.exporting
+                        onClicked: {
+                            if (root.exporting) return;
+                            root.exporting = true;
+                            root.exportError = false;
+                            root.exportStatus = H.t(root.strings, "exportingHistory");
+                            controller.exportHistoryDefault(root.days);
+                        }
+                    }
+                    BusyIndicator {
+                        visible: root.exporting
+                        running: root.exporting
+                        Layout.preferredWidth: 18
+                        Layout.preferredHeight: 18
+                        padding: 0
                     }
                     Label {
                         Layout.fillWidth: true; wrapMode: Text.WordWrap
+                        visible: text.length > 0
                         text: root.exportStatus
-                        color: root.exportStatus.indexOf("ERROR") === 0 ? root.theme.red : root.theme.muted
+                        color: root.exportError ? root.theme.red : root.theme.muted
                         font.pixelSize: 10
                     }
                 }

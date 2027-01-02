@@ -4,8 +4,12 @@
 #include "appcontroller.h"
 #include "core/settings.h"
 
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusError>
 #include <QDesktopServices>
 #include <QDir>
+#include <QProcess>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -272,6 +276,88 @@ bool providerIsOnlineAuthorized(const AppController &controller, const QString &
     const QJsonObject p = providerSnapshotFromController(controller, providerId);
     return p.value("authStatus").toString() == QLatin1String("authorized")
            && p.value("connection").toString() == QLatin1String("online");
+}
+
+struct PrivateBus {
+    QProcess daemon;
+    QString address;
+    bool start()
+    {
+        daemon.start(QStringLiteral("dbus-daemon"),
+                     {QStringLiteral("--session"), QStringLiteral("--nofork"), QStringLiteral("--print-address")});
+        if (!daemon.waitForStarted(3000))
+            return false;
+        QByteArray out;
+        for (int i = 0; i < 50 && !out.contains('\n'); ++i) {
+            if (daemon.waitForReadyRead(200))
+                out += daemon.readAllStandardOutput();
+        }
+        address = QString::fromUtf8(out).trimmed();
+        return !address.isEmpty();
+    }
+    ~PrivateBus()
+    {
+        QDBusConnection::disconnectFromBus(QStringLiteral("session"));
+        daemon.terminate();
+        if (!daemon.waitForFinished(2000))
+            daemon.kill();
+    }
+};
+
+struct SlowDaemonProcess {
+    QProcess process;
+    bool start(const QString &busAddress, int delayMs, bool errorMethods)
+    {
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), busAddress);
+        process.setProcessEnvironment(env);
+        QStringList args{QStringLiteral("--delay-ms"), QString::number(delayMs)};
+        if (errorMethods)
+            args << QStringLiteral("--error-methods");
+        process.start(QStringLiteral(AIUM_SLOW_DAEMON_PATH), args);
+        if (!process.waitForStarted(3000))
+            return false;
+        QByteArray out;
+        for (int i = 0; i < 50 && !out.contains("READY"); ++i) {
+            if (process.waitForReadyRead(200))
+                out += process.readAllStandardOutput();
+        }
+        return out.contains("READY");
+    }
+    ~SlowDaemonProcess()
+    {
+        process.terminate();
+        if (!process.waitForFinished(2000))
+            process.kill();
+    }
+};
+
+void writeIsolatedAppConfig(const QTemporaryDir &tmp)
+{
+    QJsonObject cfg{
+        {"language", "en"},
+        {"theme", "dark"},
+        {"refreshSeconds", 3600},
+        {"historyRetentionDays", 30},
+        {"notificationsEnabled", false},
+        {"onboardingComplete", true},
+        {"providers", QJsonArray{
+            QJsonObject{
+                {"id", "disabled-provider"}, {"type", "openai"}, {"name", "Disabled"},
+                {"enabled", false}, {"secretKey", "disabled-key"},
+            },
+        }},
+    };
+    writeFile(tmp.filePath("config.json"), QJsonDocument(cfg).toJson(QJsonDocument::Compact));
+}
+
+void isolateAppDirs(const QTemporaryDir &tmp)
+{
+    qputenv("AIUM_CONFIG", tmp.filePath("config.json").toUtf8());
+    qputenv("AIUM_DATA_DIR", tmp.filePath("data").toUtf8());
+    qputenv("AIUM_CACHE_DIR", tmp.filePath("cache").toUtf8());
+    qputenv("AIUM_ALLOW_MEMORY_SECRETS", "1");
+    qputenv("XDG_DATA_HOME", tmp.filePath("xdg").toUtf8());
 }
 
 } // namespace
@@ -691,6 +777,271 @@ void TestLoginFlow::activationSignals()
 
     controller.activateFromCommandLine({});
     QCOMPARE(showSpy.count(), 1);
+}
+
+void TestLoginFlow::slowDaemonCallsAreAsyncAndReportResults()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    PrivateBus bus;
+    QVERIFY2(bus.start(), "could not start private dbus-daemon");
+
+    EnvVar xdg("XDG_DATA_HOME");
+    EnvVar configEnv("AIUM_CONFIG");
+    EnvVar dataEnv("AIUM_DATA_DIR");
+    EnvVar cacheEnv("AIUM_CACHE_DIR");
+    EnvVar secretsEnv("AIUM_ALLOW_MEMORY_SECRETS");
+    EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+    EnvVar forceLocalEnv("AIUM_FORCE_LOCAL");
+    forceLocalEnv.unset();
+    busEnv.set(bus.address.toUtf8());
+    QDBusConnection::disconnectFromBus(QStringLiteral("session"));
+    QVERIFY2(QDBusConnection::sessionBus().isConnected(),
+             qPrintable(QStringLiteral("private test bus not reachable: addr=%1 env=%2 err=%3")
+                            .arg(bus.address, QString::fromLocal8Bit(qgetenv("DBUS_SESSION_BUS_ADDRESS")),
+                                 QDBusConnection::sessionBus().lastError().message())));
+    writeIsolatedAppConfig(tmp);
+    isolateAppDirs(tmp);
+
+    auto timedCall = [](std::function<void()> call) {
+        QElapsedTimer timer;
+        timer.start();
+        call();
+        return timer.elapsed();
+    };
+
+    // 1. Slow daemon: every call must return immediately and deliver results via signals.
+    {
+        SlowDaemonProcess slow;
+        QVERIFY2(slow.start(bus.address, 250, false),
+                 qPrintable(QString::fromUtf8(slow.process.readAllStandardError())));
+
+        QElapsedTimer ctorTimer;
+        ctorTimer.start();
+        AppController controller;
+        const qint64 ctorMs = ctorTimer.elapsed();
+        QVERIFY2(ctorMs < 200, qPrintable(QStringLiteral("AppController constructor blocked %1 ms").arg(ctorMs)));
+        QVERIFY(!controller.daemonConnected());
+
+        QSignalSpy snapshotSpy(&controller, &AppController::snapshotChanged);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.daemonConnected()
+                                     && controller.snapshotJson().contains(QStringLiteral("slowDaemon")),
+                                 4000);
+        QVERIFY(snapshotSpy.count() >= 1);
+
+        QSignalSpy historySpy(&controller, &AppController::historyReady);
+        QVERIFY2(timedCall([&]() { controller.history(30); }) < 150, "history() blocked the GUI thread");
+        QCOMPARE(historySpy.count(), 0); // result must arrive asynchronously
+        QTRY_COMPARE_WITH_TIMEOUT(historySpy.count(), 1, 4000);
+        {
+            const QList<QVariant> args = historySpy.takeFirst();
+            QCOMPARE(args.at(0).toInt(), 30);
+            QVERIFY(args.at(2).toString().isEmpty());
+            QVERIFY(args.at(1).toString().contains(QStringLiteral("slowDaemon")));
+        }
+
+        QSignalSpy diagnosticsSpy(&controller, &AppController::diagnosticsReady);
+        QVERIFY2(timedCall([&]() { controller.diagnostics(); }) < 150, "diagnostics() blocked the GUI thread");
+        QCOMPARE(diagnosticsSpy.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(diagnosticsSpy.count(), 1, 4000);
+        {
+            const QList<QVariant> args = diagnosticsSpy.takeFirst();
+            QVERIFY(args.at(1).toString().isEmpty());
+            QVERIFY(args.at(0).toString().contains(QStringLiteral("slowDaemon")));
+        }
+
+        QSignalSpy exportSpy(&controller, &AppController::exportHistoryFinished);
+        const QString exportPath = tmp.filePath("export.json");
+        QVERIFY2(timedCall([&]() { controller.exportHistory(30, exportPath); }) < 150,
+                 "exportHistory() blocked the GUI thread");
+        QCOMPARE(exportSpy.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(exportSpy.count(), 1, 4000);
+        {
+            const QList<QVariant> args = exportSpy.takeFirst();
+            QVERIFY(args.at(0).toBool());
+            QVERIFY(args.at(1).toString().contains(exportPath));
+        }
+
+        QSignalSpy settingsSpy(&controller, &AppController::settingsSaveFinished);
+        QVERIFY2(timedCall([&]() { controller.saveSettings(QStringLiteral("{\"language\":\"en\"}")); }) < 150,
+                 "saveSettings() blocked the GUI thread");
+        QCOMPARE(settingsSpy.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(settingsSpy.count(), 1, 4000);
+        {
+            const QList<QVariant> args = settingsSpy.takeFirst();
+            QVERIFY(args.at(0).toBool());
+            QCOMPARE(args.at(1).toString(), QStringLiteral("OK"));
+        }
+
+        QSignalSpy secretSpy(&controller, &AppController::secretOperationFinished);
+        QVERIFY2(timedCall([&]() { controller.setSecret(QStringLiteral("opencode-go"), QStringLiteral("s3cret")); }) < 150,
+                 "setSecret() blocked the GUI thread");
+        QCOMPARE(secretSpy.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(secretSpy.count(), 1, 4000);
+        {
+            const QList<QVariant> args = secretSpy.takeFirst();
+            QCOMPARE(args.at(0).toString(), QStringLiteral("setSecret"));
+            QCOMPARE(args.at(1).toString(), QStringLiteral("opencode-go"));
+            QVERIFY(args.at(2).toBool());
+        }
+        QVERIFY2(timedCall([&]() { controller.clearSecret(QStringLiteral("opencode-go")); }) < 150,
+                 "clearSecret() blocked the GUI thread");
+        QTRY_COMPARE_WITH_TIMEOUT(secretSpy.count(), 1, 4000);
+        {
+            const QList<QVariant> args = secretSpy.takeFirst();
+            QCOMPARE(args.at(0).toString(), QStringLiteral("clearSecret"));
+            QVERIFY(args.at(2).toBool());
+        }
+
+        QSignalSpy setupSpy(&controller, &AppController::setupInfoChanged);
+        QVERIFY2(timedCall([&]() { controller.refreshSetupInfo(); }) < 150,
+                 "refreshSetupInfo() blocked the GUI thread");
+        QCOMPARE(setupSpy.count(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(setupSpy.count() >= 1, 4000);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !QDBusConnection::sessionBus().interface()->isServiceRegistered(
+            QStringLiteral("io.github.atom66.AIUsageMonitor")),
+        3000);
+
+    // 2. Daemon reports errors: results must surface errors instead of an empty {} fallback.
+    {
+        SlowDaemonProcess slow;
+        QVERIFY2(slow.start(bus.address, 0, true),
+                 qPrintable(QString::fromUtf8(slow.process.readAllStandardError())));
+        AppController controller;
+        QTRY_VERIFY_WITH_TIMEOUT(controller.daemonConnected(), 3000);
+
+        QSignalSpy historySpy(&controller, &AppController::historyReady);
+        controller.history(7);
+        QTRY_COMPARE_WITH_TIMEOUT(historySpy.count(), 1, 3000);
+        {
+            const QList<QVariant> args = historySpy.takeFirst();
+            QVERIFY(args.at(1).toString().isEmpty());
+            QVERIFY(args.at(2).toString().contains(QStringLiteral("simulated history failure")));
+            QVERIFY(args.at(2).toString() != QStringLiteral("{}"));
+        }
+
+        QSignalSpy diagnosticsSpy(&controller, &AppController::diagnosticsReady);
+        controller.diagnostics();
+        QTRY_COMPARE_WITH_TIMEOUT(diagnosticsSpy.count(), 1, 3000);
+        {
+            const QList<QVariant> args = diagnosticsSpy.takeFirst();
+            QVERIFY(args.at(0).toString().isEmpty());
+            QVERIFY(args.at(1).toString().contains(QStringLiteral("simulated diagnostics failure")));
+        }
+
+        QSignalSpy exportSpy(&controller, &AppController::exportHistoryFinished);
+        controller.exportHistory(7, tmp.filePath("fail.json"));
+        QTRY_COMPARE_WITH_TIMEOUT(exportSpy.count(), 1, 3000);
+        {
+            const QList<QVariant> args = exportSpy.takeFirst();
+            QVERIFY(!args.at(0).toBool());
+            QVERIFY(args.at(1).toString().startsWith(QStringLiteral("ERROR")));
+        }
+
+        QSignalSpy settingsSpy(&controller, &AppController::settingsSaveFinished);
+        controller.saveSettings(QStringLiteral("{\"language\":\"en\"}"));
+        QTRY_COMPARE_WITH_TIMEOUT(settingsSpy.count(), 1, 3000);
+        {
+            const QList<QVariant> args = settingsSpy.takeFirst();
+            QVERIFY(!args.at(0).toBool());
+            QVERIFY(args.at(1).toString().contains(QStringLiteral("simulated settings failure")));
+        }
+
+        QSignalSpy secretSpy(&controller, &AppController::secretOperationFinished);
+        controller.setSecret(QStringLiteral("opencode-go"), QStringLiteral("x"));
+        QTRY_COMPARE_WITH_TIMEOUT(secretSpy.count(), 1, 3000);
+        {
+            const QList<QVariant> args = secretSpy.takeFirst();
+            QVERIFY(!args.at(2).toBool());
+            QVERIFY(args.at(3).toString().contains(QStringLiteral("simulated secret failure")));
+        }
+    }
+}
+
+void TestLoginFlow::noDaemonCallsAreAsyncAndUseLocalBackend()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    EnvVar xdg("XDG_DATA_HOME");
+    EnvVar configEnv("AIUM_CONFIG");
+    EnvVar dataEnv("AIUM_DATA_DIR");
+    EnvVar cacheEnv("AIUM_CACHE_DIR");
+    EnvVar secretsEnv("AIUM_ALLOW_MEMORY_SECRETS");
+    EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+    EnvVar forceLocalEnv("AIUM_FORCE_LOCAL");
+    forceLocalEnv.unset();
+    busEnv.set(QByteArrayLiteral("unix:path=") + QFile::encodeName(tmp.filePath("no-session-bus")));
+    QDBusConnection::disconnectFromBus(QStringLiteral("session"));
+    writeIsolatedAppConfig(tmp);
+    isolateAppDirs(tmp);
+
+    QElapsedTimer ctorTimer;
+    ctorTimer.start();
+    AppController controller;
+    const qint64 ctorMs = ctorTimer.elapsed();
+    QVERIFY2(ctorMs < 200, qPrintable(QStringLiteral("AppController constructor blocked %1 ms without a daemon").arg(ctorMs)));
+    QVERIFY(!controller.daemonConnected());
+    QTRY_VERIFY_WITH_TIMEOUT(controller.snapshotJson().contains(QStringLiteral("disabled-provider")), 3000);
+
+    auto timedCall = [](std::function<void()> call) {
+        QElapsedTimer timer;
+        timer.start();
+        call();
+        return timer.elapsed();
+    };
+
+    QSignalSpy historySpy(&controller, &AppController::historyReady);
+    QVERIFY2(timedCall([&]() { controller.history(30); }) < 150, "local history() blocked the GUI thread");
+    QCOMPARE(historySpy.count(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(historySpy.count(), 1, 2000);
+    {
+        const QList<QVariant> args = historySpy.takeFirst();
+        QVERIFY(args.at(2).toString().isEmpty());
+        QVERIFY(!args.at(1).toString().isEmpty());
+        QVERIFY(args.at(1).toString().contains('{'));
+    }
+
+    QSignalSpy diagnosticsSpy(&controller, &AppController::diagnosticsReady);
+    QVERIFY2(timedCall([&]() { controller.diagnostics(); }) < 150, "local diagnostics() blocked the GUI thread");
+    QCOMPARE(diagnosticsSpy.count(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(diagnosticsSpy.count(), 1, 2000);
+    {
+        const QList<QVariant> args = diagnosticsSpy.takeFirst();
+        QVERIFY(args.at(1).toString().isEmpty());
+        QVERIFY(args.at(0).toString().contains(QStringLiteral("configPath")));
+    }
+
+    QSignalSpy exportSpy(&controller, &AppController::exportHistoryFinished);
+    const QString exportPath = tmp.filePath("local-export.json");
+    QVERIFY2(timedCall([&]() { controller.exportHistory(30, exportPath); }) < 150,
+             "local exportHistory() blocked the GUI thread");
+    QCOMPARE(exportSpy.count(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(exportSpy.count(), 1, 2000);
+    {
+        const QList<QVariant> args = exportSpy.takeFirst();
+        QVERIFY(args.at(0).toBool());
+        QVERIFY(args.at(1).toString().startsWith(QStringLiteral("OK: ")));
+        QVERIFY(QFileInfo::exists(exportPath));
+    }
+
+    const QJsonObject snap = QJsonDocument::fromJson(controller.snapshotJson().toUtf8()).object();
+    const QString settingsJson = QString::fromUtf8(
+        QJsonDocument(snap.value("settings").toObject()).toJson(QJsonDocument::Compact));
+    QSignalSpy settingsSpy(&controller, &AppController::settingsSaveFinished);
+    QVERIFY2(timedCall([&]() { controller.saveSettings(settingsJson); }) < 150,
+             "local saveSettings() blocked the GUI thread");
+    QCOMPARE(settingsSpy.count(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(settingsSpy.count(), 1, 2000);
+    QVERIFY(settingsSpy.takeFirst().at(0).toBool());
+
+    QSignalSpy secretSpy(&controller, &AppController::secretOperationFinished);
+    QVERIFY2(timedCall([&]() { controller.setSecret(QStringLiteral("disabled-provider"), QStringLiteral("k")); }) < 150,
+             "local setSecret() blocked the GUI thread");
+    QCOMPARE(secretSpy.count(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(secretSpy.count(), 1, 2000);
+    QVERIFY(secretSpy.takeFirst().at(2).toBool());
 }
 
 QTEST_MAIN(TestLoginFlow)

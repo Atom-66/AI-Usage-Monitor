@@ -90,6 +90,8 @@ ApplicationWindow {
     property bool loginBusy: false
     property string loginMessage: ""
     property string loginProviderId: ""
+    property bool settingsSaving: false
+    property string pendingDisconnectId: ""
 
     function t(key) { return H.t(window.tr, key) }
     function startBrowserLogin(providerId, providerType) {
@@ -157,11 +159,9 @@ ApplicationWindow {
     function patchSettings(mutator) {
         var s = JSON.parse(JSON.stringify(window.settings || {}));
         mutator(s);
-        var res = controller.saveSettings(JSON.stringify(s));
-        if (res !== "OK" && res !== "")
-            statusMessage.text = res;
-        else
-            statusMessage.text = "";
+        window.settingsSaving = true;
+        statusMessage.text = window.t("savingSettings");
+        controller.saveSettings(JSON.stringify(s));
     }
     Timer {
         id: refreshGuard
@@ -217,6 +217,50 @@ ApplicationWindow {
         }
         function onStringsChanged() { window.reloadStrings(); }
         function onSetupInfoChanged() { window.reloadSetupInfo(); }
+        function onSettingsSaveFinished(success, message) {
+            window.settingsSaving = false;
+            statusMessage.text = success ? "" : message;
+        }
+        function onSecretOperationFinished(operation, providerId, success, message) {
+            if (operation === "setSecret") {
+                var msg = success ? window.t("keyStored") : message;
+                settingsView.secretStatus = msg;
+                statusMessage.text = msg;
+            } else if (operation === "clearSecret") {
+                var msg = success ? window.t("keyCleared") : message;
+                settingsView.secretStatus = msg;
+                statusMessage.text = success ? "" : msg;
+                if (window.pendingDisconnectId === providerId) {
+                    var id = window.pendingDisconnectId;
+                    window.pendingDisconnectId = "";
+                    if (success) window.saveProviderPatch(id, { enabled: false });
+                }
+            } else if (operation === "useExistingAuth") {
+                var msg = success ? window.t("existingAuthUsed") : window.t("existingAuthFailed");
+                settingsView.secretStatus = msg;
+                statusMessage.text = msg;
+                if (success) controller.refreshSetupInfo();
+            } else if (operation === "disconnectProvider") {
+                var msg = success ? window.t("keyCleared") : message;
+                settingsView.secretStatus = msg;
+                statusMessage.text = success ? "" : msg;
+            }
+        }
+        function onProviderOperationFinished(operation, providerId, success, message) {
+            if (operation === "refreshProvider") {
+                settingsView.testing = false;
+                var msg = success
+                        ? (message.indexOf("rate limited") >= 0 ? message : window.t("connectionTestStarted"))
+                        : message;
+                settingsView.secretStatus = msg;
+                statusMessage.text = msg;
+            } else {
+                statusMessage.text = success ? "" : message;
+            }
+        }
+        function onDaemonError(operation, message) {
+            statusMessage.text = message;
+        }
         function onComponentInstallFinished(success, message) {
             window.installingComponent = false;
             window.componentInstallMessage = success ? H.t(window.tr, "wizardInstallDone") : (H.t(window.tr, "wizardInstallFailed") + (message ? ": " + message : ""));
@@ -442,7 +486,6 @@ ApplicationWindow {
                 id: histView
                 theme: window.theme
                 strings: window.tr
-                historyLoader: function (days) { return JSON.parse(controller.history(days) || "{}"); }
                 settings: window.settings
             }
 
@@ -461,7 +504,6 @@ ApplicationWindow {
                 cliLoginMessage: window.cliLoginMessage
                 hermesLoginBusy: window.hermesLoginBusy
                 hermesLoginMessage: window.hermesLoginMessage
-                diagnosticsLoader: function () { return controller.diagnostics(); }
                 initialSection: controller.startupSettingsSection
                 initialAdvanced: controller.startupSettingsAdvanced
                 initialProvider: controller.startupSettingsProvider
@@ -471,41 +513,34 @@ ApplicationWindow {
                 onBrowserLoginRequested: function (id, type) { window.startBrowserLogin(id, type) }
                 onCancelLoginRequested: { window.cancelBrowserLogin() }
                 onSaveSettings: function (obj) {
-                    var res = controller.saveSettings(JSON.stringify(obj));
-                    statusMessage.text = res === "OK" ? "" : res;
+                    window.settingsSaving = true;
+                    statusMessage.text = t("savingSettings");
+                    controller.saveSettings(JSON.stringify(obj));
                 }
                 onAddProvider: function (type) {
-                    var res = controller.addProvider(type);
-                    statusMessage.text = res.indexOf("ERROR") === 0 ? res : "";
+                    controller.addProvider(type);
                 }
                 onRemoveProvider: function (id) {
-                    var res = controller.removeProvider(id);
-                    statusMessage.text = res.indexOf("ERROR") === 0 ? res : "";
+                    controller.removeProvider(id);
                 }
                 onSetSecret: function (id, secret) {
-                    var res = controller.setSecret(id, secret);
-                    var msg = (res === "stored" || res === "OK") ? t("keyStored") : res;
-                    settingsView.secretStatus = msg;
-                    statusMessage.text = msg;
+                    settingsView.secretStatus = t("savingKey");
+                    statusMessage.text = t("savingKey");
+                    controller.setSecret(id, secret);
                 }
                 onClearSecret: function (id) {
-                    var res = controller.clearSecret(id);
-                    var msg = res === "OK" ? t("keyCleared") : res;
-                    settingsView.secretStatus = msg;
-                    statusMessage.text = res === "OK" ? "" : res;
+                    settingsView.secretStatus = t("testingConnection");
+                    controller.clearSecret(id);
                 }
                 onTestProvider: function (id) {
-                    var res = controller.refreshProvider(id);
-                    var msg = res.indexOf("rate limited") >= 0 ? res : t("connectionTestStarted");
-                    settingsView.secretStatus = msg;
-                    statusMessage.text = msg;
+                    settingsView.secretStatus = t("testingConnection");
+                    settingsView.testing = true;
+                    controller.refreshProvider(id);
                 }
                 onUseExistingAuth: function (id) {
-                    var res = controller.useExistingAuth(id);
-                    var msg = res.indexOf("OK") === 0 ? t("existingAuthUsed") : t("existingAuthFailed");
-                    settingsView.secretStatus = msg;
-                    statusMessage.text = msg;
-                    controller.refreshSetupInfo();
+                    settingsView.secretStatus = t("testingConnection");
+                    settingsView.testing = true;
+                    controller.useExistingAuth(id);
                 }
                 onInstallComponent: function (component) {
                     window.installingComponent = true;
@@ -534,15 +569,9 @@ ApplicationWindow {
                     }
                 }
                 onDisconnectProvider: function (id) {
-                    var res = controller.clearSecret(id);
-                    if (res === "OK") {
-                        window.saveProviderPatch(id, { enabled: false });
-                        settingsView.secretStatus = t("keyCleared");
-                        statusMessage.text = "";
-                    } else {
-                        settingsView.secretStatus = res;
-                        statusMessage.text = res;
-                    }
+                    settingsView.secretStatus = t("testingConnection");
+                    window.pendingDisconnectId = id;
+                    controller.clearSecret(id);
                 }
             }
         }
@@ -607,12 +636,12 @@ ApplicationWindow {
         onBrowserLoginRequested: function (id, type) { window.startBrowserLogin(id, type) }
         firstRun: window.wizardFirstRun
         onSaveSettings: function (obj) {
-            var res = controller.saveSettings(JSON.stringify(obj));
-            if (res !== "OK" && res !== "")
-                statusMessage.text = res;
+            statusMessage.text = t("savingSettings");
+            controller.saveSettings(JSON.stringify(obj));
         }
         onSetSecret: function (id, secret) {
-            statusMessage.text = controller.setSecret(id, secret);
+            statusMessage.text = t("savingKey");
+            controller.setSecret(id, secret);
         }
         onTestProvider: function (id) { controller.refreshProvider(id); }
         onUseExistingAuth: function (id) { controller.useExistingAuth(id); }

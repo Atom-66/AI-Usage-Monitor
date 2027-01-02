@@ -363,5 +363,11 @@
   "notifAuthTitle": "%1 authorization lost",
   "notifAuthBody": "Re-authenticate %1 to resume monitoring.",
   "notifDateFormat": "yyyy-MM-dd HH:mm",
-  "notifPercentFormat": "%1%"
+  "notifPercentFormat": "%1%",
+  "loadingHistory": "Loading history…",
+  "historyLoadFailed": "Could not load history: ",
+  "exportingHistory": "Exporting…",
+  "savingSettings": "Saving…",
+  "savingKey": "Storing key…",
+  "diagnosticsLoadFailed": "Could not load diagnostics: "
 }

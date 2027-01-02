@@ -32,7 +32,9 @@ Rectangle {
     property int initialSection: 0
     property bool initialAdvanced: false
     property string initialProvider: ""
-    property var diagnosticsLoader: function () { return "{}" }
+    property string diagError: ""
+    property bool saveBusy: false
+    property string pendingSaveTarget: ""
 
     signal saveSettings(var obj)
     signal addProvider(string type)
@@ -320,13 +322,17 @@ Rectangle {
     function doSave() {
         syncGeneral();
         syncProvider();
+        root.saveBusy = true;
+        root.pendingSaveTarget = "provider";
+        root.secretStatus = H.t(root.strings, "savingSettings");
         root.saveSettings(root.draft);
-        root.secretStatus = H.t(root.strings, "settingsSaved");
     }
     function saveGeneral() {
         syncGeneral();
+        root.saveBusy = true;
+        root.pendingSaveTarget = "general";
+        root.generalStatus = H.t(root.strings, "savingSettings");
         root.saveSettings(root.draft);
-        root.generalStatus = H.t(root.strings, "settingsSaved");
     }
     function doSaveAndTest() {
         if (root.loginBusy && root.loginProviderId === root.selectedId)
@@ -387,9 +393,32 @@ Rectangle {
             root.addProvider(keys[addTypeCombo.currentIndex]);
     }
     function runDiagnostics() {
+        if (root.diagLoading) return;
         root.diagLoading = true;
-        root.diagText = String(root.diagnosticsLoader() || "{}");
-        root.diagLoading = false;
+        root.diagError = "";
+        controller.diagnostics();
+    }
+
+    Connections {
+        target: controller
+        function onDiagnosticsReady(json, error) {
+            root.diagLoading = false;
+            if (error && error.length > 0) {
+                root.diagError = H.t(root.strings, "diagnosticsLoadFailed") + error;
+                return;
+            }
+            root.diagError = "";
+            root.diagText = String(json || "{}");
+        }
+        function onSettingsSaveFinished(success, message) {
+            root.saveBusy = false;
+            var text = success ? H.t(root.strings, "settingsSaved") : message;
+            if (root.pendingSaveTarget === "general")
+                root.generalStatus = text;
+            else if (root.pendingSaveTarget === "provider")
+                root.secretStatus = text;
+            root.pendingSaveTarget = "";
+        }
     }
     function providerIssues() {
         var out = [];
@@ -1417,12 +1446,20 @@ Rectangle {
                         spacing: 8
                         AccentButton {
                             text: H.t(root.strings, "saveSettings")
+                            enabled: !root.saveBusy
                             onClicked: root.saveGeneral()
+                        }
+                        BusyIndicator {
+                            visible: root.saveBusy && root.pendingSaveTarget === "general"
+                            running: visible
+                            Layout.preferredWidth: 18
+                            Layout.preferredHeight: 18
+                            padding: 0
                         }
                         Label {
                             Layout.fillWidth: true
                             text: root.generalStatus
-                            color: root.theme.green
+                            color: root.generalStatus.indexOf("ERROR") === 0 ? root.theme.red : root.theme.green
                             font.pixelSize: 11
                             elide: Text.ElideRight
                         }
@@ -1556,6 +1593,13 @@ Rectangle {
                                         font.pixelSize: 12
                                         Layout.fillWidth: true
                                     }
+                                    BusyIndicator {
+                                        visible: root.diagLoading
+                                        running: root.diagLoading
+                                        Layout.preferredWidth: 18
+                                        Layout.preferredHeight: 18
+                                        padding: 0
+                                    }
                                     Button {
                                         text: root.diagLoading ? H.t(root.strings, "loadingDiagnostics") : H.t(root.strings, "refreshDiagnostics")
                                         flat: true
@@ -1564,6 +1608,14 @@ Rectangle {
                                         enabled: !root.diagLoading
                                         onClicked: root.runDiagnostics()
                                     }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: root.diagError.length > 0
+                                    wrapMode: Text.WordWrap
+                                    text: root.diagError
+                                    color: root.theme.red
+                                    font.pixelSize: 10
                                 }
                                 Rectangle {
                                     Layout.fillWidth: true

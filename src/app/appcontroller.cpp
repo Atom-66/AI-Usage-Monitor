@@ -11,6 +11,7 @@
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
 #include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -86,21 +87,44 @@ void AppController::connectToBackend()
     if (!forceLocal) {
         QDBusConnection bus = QDBusConnection::sessionBus();
         if (bus.isConnected() && bus.interface()->isServiceRegistered(kService)) {
-            QDBusInterface iface(kService, kPath, kIface, bus);
-            if (iface.isValid()) {
-                QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "snapshotJson");
-                const QDBusMessage reply = bus.call(msg, QDBus::Block, 2500);
-                if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+            // Never block the GUI thread waiting for a busy or hung daemon: probe
+            // asynchronously so the window appears immediately.
+            QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "snapshotJson");
+            const QDBusPendingCall pending = bus.asyncCall(msg, 1200);
+            auto *watcher = new QDBusPendingCallWatcher(pending, this);
+            connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+                w->deleteLater();
+                if (!w->isError() && w->reply().type() == QDBusMessage::ReplyMessage
+                    && !w->reply().arguments().isEmpty()) {
                     m_daemonConnected = true;
-                    m_snapshotJson = reply.arguments().constFirst().toString();
-                    bus.connect(kService, kPath, kIface, "snapshotChanged", this, SLOT(onDaemonSnapshotSignal()));
+                    m_useLocal = false;
+                    m_snapshotJson = w->reply().arguments().constFirst().toString();
+                    if (!m_daemonSignalConnected) {
+                        QDBusConnection::sessionBus().connect(kService, kPath, kIface, "snapshotChanged", this,
+                                                              SLOT(onDaemonSnapshotSignal()));
+                        m_daemonSignalConnected = true;
+                    }
+                    emit connectionChanged();
                     loadStrings(currentSettingsLanguage());
                     updateTray();
+                    emit snapshotChanged();
+                    refreshSetupInfo();
                     return;
                 }
-            }
+                const QString err = w->isError() ? w->error().message() : QStringLiteral("empty daemon reply");
+                emit daemonError(QStringLiteral("connect"), err);
+                QDBusConnection bus = QDBusConnection::sessionBus();
+                if (!bus.isConnected() || !bus.interface()->isServiceRegistered(kService))
+                    startLocalBackend();
+            });
+            return;
         }
     }
+    startLocalBackend();
+}
+
+void AppController::startLocalBackend()
+{
     m_daemonConnected = false;
     m_useLocal = true;
     m_local = std::make_unique<Monitor>();
@@ -108,9 +132,12 @@ void AppController::connectToBackend()
     if (m_local->initialize(&error)) {
         connect(m_local.get(), &Monitor::snapshotChanged, this, &AppController::onSnapshotChanged);
         m_local->start();
+        emit connectionChanged();
         onSnapshotChanged();
     } else {
+        m_local.reset();
         qWarning("aium-app: local monitor failed to initialize: %s", qPrintable(error));
+        emit daemonError(QStringLiteral("local"), error);
     }
 }
 
@@ -243,53 +270,71 @@ void AppController::activateFromCommandLine(const QStringList &args)
 
 void AppController::refreshSetupInfo()
 {
-    QString info;
-    if (m_useLocal && m_local) {
-        info = QString::fromUtf8(QJsonDocument(m_local->setupInfo()).toJson(QJsonDocument::Compact));
-    } else {
-        info = daemonCall(QStringLiteral("setupInfoJson"), {}, 3000);
-    }
-    if (!info.isEmpty()) {
+    if (m_useLocal) {
+        if (!m_local)
+            return;
+        const QString info = QString::fromUtf8(QJsonDocument(m_local->setupInfo()).toJson(QJsonDocument::Compact));
         m_setupInfoJson = info;
         emit setupInfoChanged();
+        return;
     }
+    daemonCallAsync(QStringLiteral("setupInfoJson"), {}, 1500,
+                    [this](const QString &result, const QString &error) {
+                        if (!error.isEmpty() || result.isEmpty()) {
+                            emit daemonError(QStringLiteral("setupInfo"),
+                                             error.isEmpty() ? QStringLiteral("empty daemon reply") : error);
+                            return;
+                        }
+                        m_setupInfoJson = result;
+                        emit setupInfoChanged();
+                    });
 }
 
-QString AppController::useExistingAuth(const QString &providerId)
+void AppController::useExistingAuth(const QString &providerId)
 {
-    QString res;
+    auto finish = [this, providerId](const QString &res, const QString &error) {
+        const bool ok = error.isEmpty() && res.startsWith(QLatin1String("OK"));
+        const QString msg = error.isEmpty() ? res : QStringLiteral("ERROR: ") + error;
+        emit secretOperationFinished(QStringLiteral("useExistingAuth"), providerId, ok, msg);
+        if (ok) {
+            refreshSetupInfo();
+            QTimer::singleShot(1500, this, &AppController::reload);
+        }
+    };
     if (m_useLocal && m_local) {
         QString err;
         const QString detail = m_local->useExistingAuth(providerId, &err);
-        res = detail.isEmpty() ? QStringLiteral("ERROR: ") + err : QStringLiteral("OK: ") + detail;
-    } else {
-        res = daemonCall(QStringLiteral("useExistingAuth"), {providerId}, 3000);
+        const QString res = detail.isEmpty() ? QStringLiteral("ERROR: ") + err : QStringLiteral("OK: ") + detail;
+        QTimer::singleShot(0, this, [finish, res]() { finish(res, QString()); });
+        return;
     }
-    if (res.startsWith(QStringLiteral("OK"))) {
-        refreshSetupInfo();
-        QTimer::singleShot(1500, this, &AppController::reload);
-    }
-    return res;
+    daemonCallAsync(QStringLiteral("useExistingAuth"), {providerId}, 3000, finish);
 }
 
-QString AppController::disconnectProvider(const QString &providerId)
+void AppController::disconnectProvider(const QString &providerId)
 {
-    QString res;
+    auto finish = [this, providerId](const QString &res, const QString &error) {
+        const bool ok = error.isEmpty()
+                        && (res == QLatin1String("OK") || res.startsWith(QLatin1String("OK")));
+        const QString msg = error.isEmpty()
+                                ? (res.isEmpty() ? QStringLiteral("ERROR: could not disconnect provider") : res)
+                                : QStringLiteral("ERROR: ") + error;
+        emit secretOperationFinished(QStringLiteral("disconnectProvider"), providerId, ok, msg);
+        if (ok) {
+            refreshSetupInfo();
+            reload();
+            QTimer::singleShot(1200, this, &AppController::reload);
+        }
+    };
     if (m_useLocal && m_local) {
         QString err;
-        if (!m_local->disconnectProvider(providerId, &err))
-            return err.isEmpty() ? QStringLiteral("ERROR: could not disconnect provider") : err;
-        res = QStringLiteral("OK");
-    } else {
-        res = daemonCall(QStringLiteral("disconnectProvider"), {providerId}, 4000);
+        const bool ok = m_local->disconnectProvider(providerId, &err);
+        const QString res = ok ? QStringLiteral("OK")
+                               : (err.isEmpty() ? QStringLiteral("ERROR: could not disconnect provider") : err);
+        QTimer::singleShot(0, this, [finish, res]() { finish(res, QString()); });
+        return;
     }
-    if (res == QLatin1String("OK") || res.startsWith(QLatin1String("OK"))) {
-        refreshSetupInfo();
-        reload();
-        QTimer::singleShot(1200, this, &AppController::reload);
-        return QStringLiteral("OK");
-    }
-    return res.isEmpty() ? QStringLiteral("ERROR: could not disconnect provider") : res;
+    daemonCallAsync(QStringLiteral("disconnectProvider"), {providerId}, 4000, finish);
 }
 
 QString AppController::installComponent(const QString &component)
@@ -330,52 +375,67 @@ QString b64url(const QByteArray &data)
 
 } // namespace
 
-bool AppController::setProviderBaseUrl(const QString &providerId, const QString &baseUrl)
+void AppController::setProviderBaseUrlAsync(const QString &providerId, const QString &baseUrl,
+                                            std::function<void(bool)> callback)
 {
     const QString trimmed = baseUrl.trimmed();
-    if (!trimmed.isEmpty() && !serviceUrlAllowed(trimmed))
-        return false;
-    if (m_useLocal && m_local) {
-        QJsonObject settings = m_local->settings().toJson();
+    if (!trimmed.isEmpty() && !serviceUrlAllowed(trimmed)) {
+        QTimer::singleShot(0, this, [callback]() { callback(false); });
+        return;
+    }
+    auto apply = [](const QJsonObject &settings, const QString &id, const QString &url, bool *found) {
         QJsonArray providers = settings.value("providers").toArray();
-        bool found = false;
+        *found = false;
         for (int i = 0; i < providers.size(); ++i) {
             QJsonObject p = providers.at(i).toObject();
-            if (p.value("id").toString() == providerId) {
+            if (p.value("id").toString() == id) {
                 QJsonObject opts = p.value("options").toObject();
-                opts.insert("baseUrl", trimmed);
+                opts.insert("baseUrl", url);
                 p.insert("options", opts);
                 providers[i] = p;
-                found = true;
+                *found = true;
             }
         }
-        if (!found)
-            return false;
-        settings.insert("providers", providers);
-        QString err;
-        return m_local->updateSettings(settings, &err);
-    }
-    const QString json = daemonCall(QStringLiteral("settingsJson"));
-    const QJsonObject settings = QJsonDocument::fromJson(json.toUtf8()).object();
-    QJsonArray providers = settings.value("providers").toArray();
-    bool found = false;
-    for (int i = 0; i < providers.size(); ++i) {
-        QJsonObject p = providers.at(i).toObject();
-        if (p.value("id").toString() == providerId) {
-            QJsonObject opts = p.value("options").toObject();
-            opts.insert("baseUrl", trimmed);
-            p.insert("options", opts);
-            providers[i] = p;
-            found = true;
+        QJsonObject updated = settings;
+        updated.insert("providers", providers);
+        return updated;
+    };
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [callback]() { callback(false); });
+            return;
         }
+        bool found = false;
+        const QJsonObject updated = apply(m_local->settings().toJson(), providerId, trimmed, &found);
+        if (!found) {
+            QTimer::singleShot(0, this, [callback]() { callback(false); });
+            return;
+        }
+        QString err;
+        const bool ok = m_local->updateSettings(updated, &err);
+        QTimer::singleShot(0, this, [callback, ok]() { callback(ok); });
+        return;
     }
-    if (!found)
-        return false;
-    QJsonObject updated = settings;
-    updated.insert("providers", providers);
-    const QString res = daemonCall(QStringLiteral("setSettingsJson"),
-                                   {QString::fromUtf8(QJsonDocument(updated).toJson(QJsonDocument::Compact))}, 4000);
-    return res == "OK" || res.startsWith("OK");
+    daemonCallAsync(QStringLiteral("settingsJson"), {}, 2500,
+                    [this, providerId, trimmed, apply, callback](const QString &json, const QString &error) {
+                        if (!error.isEmpty()) {
+                            callback(false);
+                            return;
+                        }
+                        bool found = false;
+                        const QJsonObject updated =
+                            apply(QJsonDocument::fromJson(json.toUtf8()).object(), providerId, trimmed, &found);
+                        if (!found) {
+                            callback(false);
+                            return;
+                        }
+                        daemonCallAsync(QStringLiteral("setSettingsJson"),
+                                        {QString::fromUtf8(QJsonDocument(updated).toJson(QJsonDocument::Compact))},
+                                        4000,
+                                        [callback](const QString &res, const QString &err) {
+                                            callback(err.isEmpty() && (res == "OK" || res.startsWith("OK")));
+                                        });
+                    });
 }
 
 void AppController::cleanupHermesLogin()
@@ -416,28 +476,25 @@ void AppController::exchangeHermesCode(const QString &code)
                              }
                              const QJsonObject tokenSet = resp.json.object();
                              const QString tokenJson = QString::fromUtf8(QJsonDocument(tokenSet).toJson(QJsonDocument::Compact));
-                             QString res;
-                             if (m_useLocal && m_local) {
-                                 QString err;
-                                 res = m_local->setProviderSecret(providerId, tokenJson, &err);
-                                 if (res == "stored")
-                                     m_local->refreshProvider(providerId, false);
-                             } else {
-                                 res = daemonCall(QStringLiteral("setSecret"), {providerId, tokenJson}, 4000);
-                                 if (res.startsWith("stored")) {
-                                     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "refreshProvider");
-                                     msg.setArguments({providerId});
-                                     QDBusConnection::sessionBus().call(msg, QDBus::NoBlock);
-                                     QTimer::singleShot(2500, this, &AppController::reload);
+                             storeSecretAsync(providerId, tokenJson, [this, providerId](bool ok, const QString &res) {
+                                 if (ok) {
+                                     if (m_useLocal && m_local) {
+                                         m_local->refreshProvider(providerId, false);
+                                     } else {
+                                         QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, "refreshProvider");
+                                         msg.setArguments({providerId});
+                                         QDBusConnection::sessionBus().call(msg, QDBus::NoBlock);
+                                         QTimer::singleShot(2500, this, &AppController::reload);
+                                     }
                                  }
-                             }
-                             cleanupHermesLogin();
-                             if (res == "stored" || res.startsWith("stored") || res == "OK" || res.startsWith("OK")) {
-                                 emit hermesLoginFinished(true, QStringLiteral("Signed in to Hermes"));
-                                 reload();
-                             } else {
-                                 emit hermesLoginFinished(false, QStringLiteral("Could not save Hermes session: ") + res);
-                             }
+                                 cleanupHermesLogin();
+                                 if (ok) {
+                                     emit hermesLoginFinished(true, QStringLiteral("Signed in to Hermes"));
+                                     reload();
+                                 } else {
+                                     emit hermesLoginFinished(false, QStringLiteral("Could not save Hermes session: ") + res);
+                                 }
+                             });
                          });
 }
 
@@ -486,8 +543,18 @@ QString AppController::startHermesLogin(const QString &providerId, const QString
         return QStringLiteral("ERROR: server URL must be https:// (or http:// on localhost/private LAN)");
     cleanupHermesLogin();
     cleanupBrowserLogin();
-    if (!setProviderBaseUrl(providerId, base))
-        return QStringLiteral("ERROR: cannot save Hermes server URL");
+    setProviderBaseUrlAsync(providerId, base, [this, providerId, base](bool ok) {
+        if (!ok) {
+            failHermesLogin(QStringLiteral("cannot save Hermes server URL"));
+            return;
+        }
+        beginHermesLogin(providerId, base);
+    });
+    return QStringLiteral("started");
+}
+
+void AppController::beginHermesLogin(const QString &providerId, const QString &base)
+{
     m_oauthBaseUrl = base;
     m_oauthProviderId = providerId;
     QByteArray verifierBytes(32, 0);
@@ -500,8 +567,8 @@ QString AppController::startHermesLogin(const QString &providerId, const QString
 
     m_oauthServer = new QTcpServer(this);
     if (!m_oauthServer->listen(QHostAddress::LocalHost, 0)) {
-        cleanupHermesLogin();
-        return QStringLiteral("ERROR: cannot start local sign-in listener");
+        failHermesLogin(QStringLiteral("ERROR: cannot start local sign-in listener"));
+        return;
     }
     connect(m_oauthServer, &QTcpServer::newConnection, this, [this]() {
         while (m_oauthServer && m_oauthServer->hasPendingConnections()) {
@@ -535,10 +602,9 @@ QString AppController::startHermesLogin(const QString &providerId, const QString
     });
     m_oauthTimer->start(180000);
     if (!QDesktopServices::openUrl(authorize)) {
-        cleanupHermesLogin();
-        return QStringLiteral("ERROR: could not open the system browser");
+        failHermesLogin(QStringLiteral("ERROR: could not open the system browser"));
+        return;
     }
-    return QStringLiteral("started");
 }
 
 void AppController::cleanupBrowserLogin()
@@ -653,9 +719,13 @@ void AppController::pollOpenCodeDevice(int generation, const QString &providerId
                     tokenSet.insert(QStringLiteral("org_id"), org);
                 const QString tokenJson = QString::fromUtf8(
                     QJsonDocument(tokenSet).toJson(QJsonDocument::Compact));
-                const QString res = setSecret(providerId, tokenJson);
-                if (res == QLatin1String("OK") || res.startsWith(QLatin1String("OK"))
-                    || res == QLatin1String("stored") || res.startsWith(QLatin1String("stored"))) {
+                storeSecretAsync(providerId, tokenJson, [this, providerId](bool ok, const QString &res) {
+                    if (!ok) {
+                        failBrowserLogin(providerId,
+                                         QStringLiteral("Could not save OpenCode Go authorization")
+                                             + (res.isEmpty() ? QString() : QStringLiteral(": ") + res));
+                        return;
+                    }
                     if (m_useLocal && m_local) {
                         QTimer::singleShot(0, this, [this, providerId]() {
                             if (m_useLocal && m_local)
@@ -669,9 +739,7 @@ void AppController::pollOpenCodeDevice(int generation, const QString &providerId
                     refreshSetupInfo();
                     QTimer::singleShot(1500, this, &AppController::reload);
                     finishBrowserLogin(providerId, QStringLiteral("Signed in to OpenCode Go"));
-                } else {
-                    failBrowserLogin(providerId, QStringLiteral("Could not save OpenCode Go authorization"));
-                }
+                });
                 return;
             }
             const QString err = o.value(QStringLiteral("error")).toString();
@@ -983,21 +1051,32 @@ void AppController::exchangeCodexCode(int generation, const QString &providerId,
                 }
             }
             const QString tokenJson = QString::fromUtf8(QJsonDocument(authDoc).toJson(QJsonDocument::Compact));
-            QString res;
-            QString err;
+            auto storeFinished = [this, providerId](bool ok, const QString &res) {
+                if (ok) {
+                    refreshSetupInfo();
+                    QTimer::singleShot(1200, this, &AppController::reload);
+                    finishBrowserLogin(providerId, QStringLiteral("Signed in to ChatGPT"));
+                } else {
+                    failBrowserLogin(providerId, QStringLiteral("Could not save ChatGPT session: ") + res);
+                }
+            };
             if (m_useLocal && m_local) {
-                res = m_local->setCodexAuth(providerId, tokenJson, &err);
+                QString err;
+                QString res = m_local->setCodexAuth(providerId, tokenJson, &err);
                 if (res != QLatin1String("stored"))
                     res = err.isEmpty() ? res : err;
+                const bool ok = res == QLatin1String("stored") || res.startsWith(QLatin1String("stored"));
+                QTimer::singleShot(0, this, [storeFinished, ok, res]() { storeFinished(ok, res); });
             } else {
-                res = daemonCall(QStringLiteral("setCodexAuth"), {providerId, tokenJson}, 5000);
-            }
-            if (res == QLatin1String("stored") || res.startsWith(QLatin1String("stored"))) {
-                refreshSetupInfo();
-                QTimer::singleShot(1200, this, &AppController::reload);
-                finishBrowserLogin(providerId, QStringLiteral("Signed in to ChatGPT"));
-            } else {
-                failBrowserLogin(providerId, QStringLiteral("Could not save ChatGPT session: ") + res);
+                daemonCallAsync(QStringLiteral("setCodexAuth"), {providerId, tokenJson}, 5000,
+                                [storeFinished](const QString &res, const QString &error) {
+                                    if (!error.isEmpty()) {
+                                        storeFinished(false, error);
+                                        return;
+                                    }
+                                    const bool ok = res == QLatin1String("stored") || res.startsWith(QLatin1String("stored"));
+                                    storeFinished(ok, res);
+                                });
             }
         });
 }
@@ -1052,39 +1131,88 @@ bool AppController::startMinimized() const
     return QCoreApplication::arguments().contains(QStringLiteral("--minimized"));
 }
 
-QString AppController::daemonCall(const QString &method, const QVariantList &args, int timeoutMs)
+void AppController::daemonCallAsync(const QString &method, const QVariantList &args, int timeoutMs,
+                                    DaemonCallback callback)
 {
+    if (m_useLocal) {
+        QTimer::singleShot(0, this, [callback]() { callback(QString(), QStringLiteral("daemon unavailable")); });
+        return;
+    }
     QDBusConnection bus = QDBusConnection::sessionBus();
-    if (!bus.isConnected())
-        return {};
+    if (!bus.isConnected()) {
+        QTimer::singleShot(0, this, [callback]() { callback(QString(), QStringLiteral("session D-Bus unavailable")); });
+        return;
+    }
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kIface, method);
     msg.setArguments(args);
-    const QDBusMessage reply = bus.call(msg, QDBus::Block, timeoutMs);
-    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
-        return {};
-    return reply.arguments().constFirst().toString();
+    const QDBusPendingCall pending = bus.asyncCall(msg, timeoutMs);
+    auto *watcher = new QDBusPendingCallWatcher(pending, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, callback]() {
+        watcher->deleteLater();
+        if (watcher->isError()) {
+            callback(QString(), watcher->error().message());
+            return;
+        }
+        const QDBusMessage reply = watcher->reply();
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
+            callback(QString(), QStringLiteral("empty daemon reply"));
+            return;
+        }
+        callback(reply.arguments().constFirst().toString(), QString());
+    });
 }
 
-bool AppController::daemonCallBool(const QString &method)
+void AppController::storeSecretAsync(const QString &providerId, const QString &secret,
+                                     std::function<void(bool, const QString &)> callback)
 {
-    return !daemonCall(method, {}, 1000).isEmpty();
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [callback]() { callback(false, QStringLiteral("monitor not ready")); });
+            return;
+        }
+        QString error;
+        const QString res = m_local->setProviderSecret(providerId, secret, &error);
+        const bool ok = res == QLatin1String("stored") || res == QLatin1String("OK")
+                        || res.startsWith(QLatin1String("stored"));
+        const QString msg = ok ? QStringLiteral("OK")
+                               : (res.isEmpty()
+                                      ? (error.isEmpty() ? QStringLiteral("could not store key") : error)
+                                      : res);
+        QTimer::singleShot(0, this, [callback, ok, msg]() { callback(ok, msg); });
+        return;
+    }
+    daemonCallAsync(QStringLiteral("setSecret"), {providerId, secret}, 3000,
+                    [callback](const QString &res, const QString &error) {
+                        const bool ok = error.isEmpty()
+                                        && (res == QLatin1String("stored") || res == QLatin1String("OK")
+                                            || res.startsWith(QLatin1String("stored")));
+                        const QString msg = ok ? QStringLiteral("OK")
+                                               : (error.isEmpty() ? res : QStringLiteral("ERROR: ") + error);
+                        callback(ok, msg);
+                    });
 }
 
 void AppController::reload()
 {
-    if (m_useLocal && m_local) {
-        onSnapshotChanged();
+    if (m_useLocal) {
+        if (m_local)
+            onSnapshotChanged();
         return;
     }
-    const QString json = daemonCall("snapshotJson");
-    if (!json.isEmpty()) {
-        m_snapshotJson = json;
-        const QString lang = currentSettingsLanguage();
-        if (!m_stringsLoaded || lang != m_language)
-            loadStrings(lang);
-        updateTray();
-        emit snapshotChanged();
-    }
+    daemonCallAsync(QStringLiteral("snapshotJson"), {}, 1500,
+                    [this](const QString &json, const QString &error) {
+                        if (!error.isEmpty() || json.isEmpty()) {
+                            emit daemonError(QStringLiteral("reload"),
+                                             error.isEmpty() ? QStringLiteral("empty daemon reply") : error);
+                            return;
+                        }
+                        m_snapshotJson = json;
+                        const QString lang = currentSettingsLanguage();
+                        if (!m_stringsLoaded || lang != m_language)
+                            loadStrings(lang);
+                        updateTray();
+                        emit snapshotChanged();
+                    });
 }
 
 void AppController::onSnapshotChanged()
@@ -1115,122 +1243,237 @@ void AppController::refreshAll()
     QTimer::singleShot(2500, this, &AppController::reload);
 }
 
-QString AppController::refreshProvider(const QString &id)
+void AppController::refreshProvider(const QString &id)
 {
-    if (m_useLocal && m_local)
-        return m_local->refreshProvider(id, true);
-    const QString res = daemonCall("refreshProvider", {id}, 1500);
-    QTimer::singleShot(2500, this, &AppController::reload);
-    return res;
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [this, id]() {
+                emit providerOperationFinished(QStringLiteral("refreshProvider"), id, false,
+                                               QStringLiteral("ERROR: monitor not ready"));
+            });
+            return;
+        }
+        const QString res = m_local->refreshProvider(id, true);
+        const bool ok = !res.startsWith(QLatin1String("ERROR"));
+        QTimer::singleShot(0, this, [this, id, ok, res]() {
+            emit providerOperationFinished(QStringLiteral("refreshProvider"), id, ok, res);
+        });
+        return;
+    }
+    daemonCallAsync(QStringLiteral("refreshProvider"), {id}, 1500,
+                    [this, id](const QString &res, const QString &error) {
+                        const bool ok = error.isEmpty() && !res.startsWith(QLatin1String("ERROR")) && !res.isEmpty();
+                        const QString msg = error.isEmpty()
+                                                ? (res.isEmpty() ? QStringLiteral("ERROR: empty daemon reply") : res)
+                                                : QStringLiteral("ERROR: ") + error;
+                        emit providerOperationFinished(QStringLiteral("refreshProvider"), id, ok, msg);
+                        QTimer::singleShot(2500, this, &AppController::reload);
+                    });
 }
 
-QString AppController::saveSettings(const QString &settingsJson)
+void AppController::saveSettings(const QString &settingsJson)
 {
     const QJsonDocument doc = QJsonDocument::fromJson(settingsJson.toUtf8());
-    if (!doc.isObject())
-        return QStringLiteral("ERROR: invalid JSON");
+    if (!doc.isObject()) {
+        QTimer::singleShot(0, this, [this]() {
+            emit settingsSaveFinished(false, QStringLiteral("ERROR: invalid JSON"));
+        });
+        return;
+    }
     const bool autostart = doc.object().value("autostart").toBool(false);
     syncAutostart(autostart);
-    QString result;
-    if (m_useLocal && m_local) {
+    auto finish = [this, doc](const QString &result, const QString &error) {
+        const bool ok = error.isEmpty() && (result == QLatin1String("OK") || result.startsWith(QLatin1String("OK")));
+        const QString msg = error.isEmpty()
+                                ? (result.isEmpty() ? QStringLiteral("ERROR: empty daemon reply") : result)
+                                : QStringLiteral("ERROR: ") + error;
+        if (ok) {
+            loadStrings(doc.object().value("language").toString("en"));
+            reload();
+            emit themeChanged();
+        }
+        emit settingsSaveFinished(ok, msg);
+    };
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [finish]() { finish(QString(), QStringLiteral("monitor not ready")); });
+            return;
+        }
         QString error;
-        result = m_local->updateSettings(doc.object(), &error) ? QStringLiteral("OK")
-                                                                : QStringLiteral("ERROR: ") + error;
-    } else {
-        result = daemonCall("setSettingsJson", {settingsJson}, 4000);
+        const QString result = m_local->updateSettings(doc.object(), &error)
+                                   ? QStringLiteral("OK")
+                                   : QStringLiteral("ERROR: ") + error;
+        QTimer::singleShot(0, this, [finish, result]() { finish(result, QString()); });
+        return;
     }
-    if (result == "OK") {
-        loadStrings(doc.object().value("language").toString("en"));
+    daemonCallAsync(QStringLiteral("setSettingsJson"), {settingsJson}, 4000, finish);
+}
+
+void AppController::addProvider(const QString &type)
+{
+    auto finish = [this, type](const QString &result, const QString &error) {
+        const bool ok = error.isEmpty() && !result.isEmpty() && !result.startsWith(QLatin1String("ERROR"));
+        const QString msg = error.isEmpty()
+                                ? (result.isEmpty() ? QStringLiteral("ERROR: empty daemon reply") : result)
+                                : QStringLiteral("ERROR: ") + error;
+        emit providerOperationFinished(QStringLiteral("addProvider"), type, ok, msg);
         reload();
-        emit themeChanged();
-    }
-    return result;
-}
-
-QString AppController::addProvider(const QString &type)
-{
-    QString result;
-    if (m_useLocal && m_local) {
+    };
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [finish]() { finish(QString(), QStringLiteral("monitor not ready")); });
+            return;
+        }
         QString error;
-        result = m_local->addProvider(type, &error);
-        if (result.isEmpty())
-            return QStringLiteral("ERROR: ") + error;
-    } else {
-        result = daemonCall("addProvider", {type}, 3000);
+        const QString result = m_local->addProvider(type, &error);
+        const QString msg = result.isEmpty() ? QStringLiteral("ERROR: ") + error : result;
+        QTimer::singleShot(0, this, [finish, msg]() { finish(msg, QString()); });
+        return;
     }
-    reload();
-    return result;
+    daemonCallAsync(QStringLiteral("addProvider"), {type}, 3000, finish);
 }
 
-QString AppController::removeProvider(const QString &id)
+void AppController::removeProvider(const QString &id)
 {
-    const QString result = m_useLocal && m_local
-                               ? (m_local->removeProvider(id) ? QStringLiteral("OK") : QStringLiteral("ERROR"))
-                               : daemonCall("removeProvider", {id}, 3000);
-    reload();
-    return result;
+    auto finish = [this, id](const QString &result, const QString &error) {
+        const bool ok = error.isEmpty() && (result == QLatin1String("OK") || result.startsWith(QLatin1String("OK")));
+        const QString msg = error.isEmpty()
+                                ? (result.isEmpty() ? QStringLiteral("ERROR: empty daemon reply") : result)
+                                : QStringLiteral("ERROR: ") + error;
+        emit providerOperationFinished(QStringLiteral("removeProvider"), id, ok, msg);
+        reload();
+    };
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [finish]() { finish(QString(), QStringLiteral("monitor not ready")); });
+            return;
+        }
+        const bool ok = m_local->removeProvider(id);
+        QTimer::singleShot(0, this, [finish, ok]() {
+            finish(ok ? QStringLiteral("OK") : QStringLiteral("ERROR: cannot remove provider"), QString());
+        });
+        return;
+    }
+    daemonCallAsync(QStringLiteral("removeProvider"), {id}, 3000, finish);
 }
 
-QString AppController::setSecret(const QString &providerId, const QString &secret)
+void AppController::setSecret(const QString &providerId, const QString &secret)
 {
-    if (m_useLocal && m_local) {
+    storeSecretAsync(providerId, secret, [this, providerId](bool ok, const QString &res) {
+        emit secretOperationFinished(QStringLiteral("setSecret"), providerId, ok,
+                                     ok ? QStringLiteral("OK") : res);
+    });
+}
+
+void AppController::clearSecret(const QString &providerId)
+{
+    auto finish = [this, providerId](const QString &res, const QString &error) {
+        const bool ok = error.isEmpty() && (res == QLatin1String("OK") || res.startsWith(QLatin1String("OK")));
+        const QString msg = error.isEmpty()
+                                ? (res.isEmpty() ? QStringLiteral("ERROR: could not clear key") : res)
+                                : QStringLiteral("ERROR: ") + error;
+        emit secretOperationFinished(QStringLiteral("clearSecret"), providerId, ok, msg);
+    };
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [finish]() { finish(QString(), QStringLiteral("monitor not ready")); });
+            return;
+        }
         QString error;
-        const QString res = m_local->setProviderSecret(providerId, secret, &error);
-        return res == "stored" ? "OK" : QStringLiteral("ERROR: ") + error;
+        const bool ok = m_local->removeProviderSecret(providerId, &error);
+        const QString msg = ok ? QStringLiteral("OK")
+                               : QStringLiteral("ERROR: ")
+                                     + (error.isEmpty() ? QStringLiteral("could not clear key") : error);
+        QTimer::singleShot(0, this, [finish, msg]() { finish(msg, QString()); });
+        return;
     }
-    return daemonCall("setSecret", {providerId, secret}, 3000);
+    daemonCallAsync(QStringLiteral("clearSecret"), {providerId}, 3000, finish);
 }
 
-QString AppController::clearSecret(const QString &providerId)
+void AppController::history(int days)
 {
-    if (m_useLocal && m_local) {
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [this, days]() {
+                emit historyReady(days, QString(), QStringLiteral("monitor not ready"));
+            });
+            return;
+        }
+        const QString json = QString::fromUtf8(
+            QJsonDocument(m_local->historyStats(days)).toJson(QJsonDocument::Indented));
+        QTimer::singleShot(0, this, [this, days, json]() { emit historyReady(days, json, QString()); });
+        return;
+    }
+    daemonCallAsync(QStringLiteral("historyJson"), {days}, 2500,
+                    [this, days](const QString &json, const QString &error) {
+                        if (!error.isEmpty() || json.isEmpty() || json.startsWith(QLatin1String("ERROR"))) {
+                            const QString msg = !error.isEmpty()
+                                                    ? error
+                                                    : (json.isEmpty() ? QStringLiteral("empty daemon reply") : json);
+                            emit historyReady(days, QString(), msg);
+                            return;
+                        }
+                        emit historyReady(days, json, QString());
+                    });
+}
+
+void AppController::diagnostics()
+{
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [this]() {
+                emit diagnosticsReady(QString(), QStringLiteral("monitor not ready"));
+            });
+            return;
+        }
+        const QString json = QString::fromUtf8(
+            QJsonDocument(m_local->diagnostics()).toJson(QJsonDocument::Indented));
+        QTimer::singleShot(0, this, [this, json]() { emit diagnosticsReady(json, QString()); });
+        return;
+    }
+    daemonCallAsync(QStringLiteral("diagnosticsJson"), {}, 2500,
+                    [this](const QString &json, const QString &error) {
+                        if (!error.isEmpty() || json.isEmpty() || json.startsWith(QLatin1String("ERROR"))) {
+                            const QString msg = !error.isEmpty()
+                                                    ? error
+                                                    : (json.isEmpty() ? QStringLiteral("empty daemon reply") : json);
+                            emit diagnosticsReady(QString(), msg);
+                            return;
+                        }
+                        emit diagnosticsReady(json, QString());
+                    });
+}
+
+void AppController::exportHistory(int days, const QString &path)
+{
+    if (m_useLocal) {
+        if (!m_local) {
+            QTimer::singleShot(0, this, [this]() {
+                emit exportHistoryFinished(false, QStringLiteral("ERROR: monitor not ready"));
+            });
+            return;
+        }
         QString error;
-        if (!m_local->removeProviderSecret(providerId, &error))
-            return QStringLiteral("ERROR: ") + (error.isEmpty() ? QStringLiteral("could not clear key") : error);
-        return QStringLiteral("OK");
+        const bool ok = m_local->exportHistory(path, days, &error);
+        const QString msg = ok ? QStringLiteral("OK: ") + path : QStringLiteral("ERROR: ") + error;
+        QTimer::singleShot(0, this, [this, ok, msg]() { emit exportHistoryFinished(ok, msg); });
+        return;
     }
-    return daemonCall("clearSecret", {providerId}, 3000);
+    daemonCallAsync(QStringLiteral("exportHistory"), {days, path}, 8000,
+                    [this](const QString &res, const QString &error) {
+                        const bool ok = error.isEmpty()
+                                        && (res == QLatin1String("OK") || res.startsWith(QLatin1String("OK")));
+                        const QString msg = error.isEmpty()
+                                                ? (res.isEmpty() ? QStringLiteral("ERROR: empty daemon reply") : res)
+                                                : QStringLiteral("ERROR: ") + error;
+                        emit exportHistoryFinished(ok, msg);
+                    });
 }
 
-QString AppController::history(int days)
-{
-    if (m_useLocal && m_local)
-        return QString::fromUtf8(QJsonDocument(m_local->historyStats(days)).toJson(QJsonDocument::Indented));
-    const QString json = daemonCall("historyJson", {days}, 3000);
-    if (!json.isEmpty())
-        return json;
-    HistoryStore store;
-    if (store.open())
-        return QString::fromUtf8(QJsonDocument(store.historyStats(days)).toJson(QJsonDocument::Indented));
-    return "{}";
-}
-
-QString AppController::diagnostics()
-{
-    if (m_useLocal && m_local)
-        return QString::fromUtf8(QJsonDocument(m_local->diagnostics()).toJson(QJsonDocument::Indented));
-    const QString json = daemonCall("diagnosticsJson", {}, 3000);
-    if (!json.isEmpty())
-        return json;
-    Monitor m;
-    QString err;
-    m.initialize(&err);
-    return QString::fromUtf8(QJsonDocument(m.diagnostics()).toJson(QJsonDocument::Indented));
-}
-
-QString AppController::exportHistory(int days, const QString &path)
-{
-    if (m_useLocal && m_local) {
-        QString error;
-        return m_local->exportHistory(path, days, &error) ? "OK: " + path : "ERROR: " + error;
-    }
-    return daemonCall("exportHistory", {days, path}, 8000);
-}
-
-QString AppController::exportHistoryDefault(int days)
+void AppController::exportHistoryDefault(int days)
 {
     const QString path = QDir::homePath() + QStringLiteral("/ai-usage-monitor-history-%1d.json").arg(days);
-    return exportHistory(days, path);
+    exportHistory(days, path);
 }
 
 void AppController::triggerTrayActivation()

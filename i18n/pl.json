@@ -363,5 +363,11 @@
   "notifAuthTitle": "%1: utracono autoryzację",
   "notifAuthBody": "Uwierzytelnij ponownie %1, aby wznowić monitorowanie.",
   "notifDateFormat": "dd.MM.yyyy HH:mm",
-  "notifPercentFormat": "%1%"
+  "notifPercentFormat": "%1%",
+  "loadingHistory": "Ładowanie historii…",
+  "historyLoadFailed": "Nie udało się wczytać historii: ",
+  "exportingHistory": "Eksportowanie…",
+  "savingSettings": "Zapisywanie…",
+  "savingKey": "Zapisywanie klucza…",
+  "diagnosticsLoadFailed": "Nie udało się wczytać diagnostyki: "
 }

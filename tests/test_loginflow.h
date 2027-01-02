@@ -5,6 +5,8 @@
 class TestLoginFlow : public QObject {
     Q_OBJECT
 private slots:
+    void slowDaemonCallsAreAsyncAndReportResults();
+    void noDaemonCallsAreAsyncAndUseLocalBackend();
     void openCodeBrowserLoginStoresOAuthAndRefreshes();
     void openCodeBrowserLoginRejectsInsecureConsoleUrl();
     void openCodeBrowserLoginRejectsForeignVerificationUri();
