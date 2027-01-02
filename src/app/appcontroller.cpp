@@ -115,13 +115,20 @@ void AppController::connectToBackend()
                 const QString err = w->isError() ? w->error().message() : QStringLiteral("empty daemon reply");
                 emit daemonError(QStringLiteral("connect"), err);
                 QDBusConnection bus = QDBusConnection::sessionBus();
-                if (!bus.isConnected() || !bus.interface()->isServiceRegistered(kService))
-                    startLocalBackend();
+                if (!bus.isConnected() || !bus.interface()->isServiceRegistered(kService)) {
+                    m_useLocal = true;
+                    m_daemonConnected = false;
+                    QTimer::singleShot(0, this, &AppController::startLocalBackend);
+                }
             });
             return;
         }
     }
-    startLocalBackend();
+    // Local fallback initialization touches config, SQLite history and the snapshot cache;
+    // defer it so the window and constructor never block on disk work.
+    m_useLocal = true;
+    m_daemonConnected = false;
+    QTimer::singleShot(0, this, &AppController::startLocalBackend);
 }
 
 void AppController::startLocalBackend()
@@ -135,6 +142,7 @@ void AppController::startLocalBackend()
         m_local->start();
         emit connectionChanged();
         onSnapshotChanged();
+        refreshSetupInfo();
     } else {
         m_local.reset();
         qWarning("aium-app: local monitor failed to initialize: %s", qPrintable(error));
