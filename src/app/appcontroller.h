@@ -54,6 +54,8 @@ public:
     int startupSettingsSection() const;
     bool startupSettingsAdvanced() const;
     QString startupSettingsProvider() const;
+    QStringList trayMenuLabels() const;
+    QString trayToolTipText() const { return m_trayTooltip; }
     void activateFromCommandLine(const QStringList &args);
 
     Q_INVOKABLE void reload();
@@ -117,6 +119,7 @@ private:
     void loadStrings(const QString &language);
     void syncAutostart(bool enabled);
     void updateTray();
+    void retranslateTray();
     void cleanupHermesLogin();
     void failHermesLogin(const QString &message);
     void handleHermesCallback(const QByteArray &requestData);
@@ -165,6 +168,10 @@ private:
     QString m_browserRedirectUri;
     QString m_browserTokenUrl;
     QMenu *m_menu = nullptr;
+    QAction *m_openAction = nullptr;
+    QAction *m_refreshAction = nullptr;
+    QAction *m_quitAction = nullptr;
+    QString m_trayTooltip;
 };
 
 } // namespace aium

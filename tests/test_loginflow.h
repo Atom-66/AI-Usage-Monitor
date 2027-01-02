@@ -20,4 +20,5 @@ private slots:
     void historyRefreshEmptyStateCurrenciesAndChartScale();
     void subscriptionsEditorValidationAndProviderSync();
     void settingsManualSubscriptionSharesDateLogic();
+    void trayMenuAndTooltipFollowLanguage();
 };

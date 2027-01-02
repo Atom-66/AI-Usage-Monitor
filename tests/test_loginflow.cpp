@@ -2143,5 +2143,64 @@ void TestLoginFlow::settingsManualSubscriptionSharesDateLogic()
     QCOMPARE(linkSpy.count(), 1);
 }
 
+void TestLoginFlow::trayMenuAndTooltipFollowLanguage()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    EnvVar xdg("XDG_DATA_HOME");
+    EnvVar configEnv("AIUM_CONFIG");
+    EnvVar dataEnv("AIUM_DATA_DIR");
+    EnvVar cacheEnv("AIUM_CACHE_DIR");
+    EnvVar secretsEnv("AIUM_ALLOW_MEMORY_SECRETS");
+    EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+    EnvVar forceLocalEnv("AIUM_FORCE_LOCAL");
+    xdg.set(tmp.filePath("xdg").toUtf8());
+    forceLocalEnv.set("1");
+    busEnv.set(QByteArrayLiteral("unix:path=") + QFile::encodeName(tmp.filePath("no-session-bus")));
+    QDBusConnection::disconnectFromBus(QStringLiteral("session"));
+    isolateAppDirs(tmp);
+
+    const QJsonObject cfg{
+        {"language", "pl"},
+        {"theme", "dark"},
+        {"refreshSeconds", 3600},
+        {"historyRetentionDays", 30},
+        {"notificationsEnabled", false},
+        {"onboardingComplete", true},
+        {"providers", QJsonArray{QJsonObject{
+            {"id", "disabled-provider"}, {"type", "openai"}, {"name", "Disabled"},
+            {"enabled", false}, {"secretKey", "disabled-key"},
+        }}},
+    };
+    writeFile(tmp.filePath("config.json"), QJsonDocument(cfg).toJson(QJsonDocument::Compact));
+
+    AppController controller;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QJsonDocument::fromJson(controller.snapshotJson().toUtf8()).object()
+                .value("settings").toObject().value("language").toString() == QLatin1String("pl"),
+        3000);
+
+    // language="pl": tray menu and fallback tooltip are Polish.
+    const QStringList polishLabels{QStringLiteral("Otwórz Monitor AI Usage"), QStringLiteral("Odśwież wszystkie"),
+                                   QStringLiteral("Zakończ")};
+    QCOMPARE(controller.trayMenuLabels(), polishLabels);
+    QCOMPARE(controller.trayToolTipText(), QStringLiteral("Monitor AI Usage"));
+    QVERIFY(controller.stringsJson().contains(QStringLiteral("Otwórz Monitor AI Usage")));
+
+    // Switching the language updates the already-created tray menu without a restart.
+    QJsonObject settings = QJsonDocument::fromJson(controller.snapshotJson().toUtf8()).object()
+                               .value("settings").toObject();
+    settings.insert("language", "en");
+    QSignalSpy saveSpy(&controller, &AppController::settingsSaveFinished);
+    controller.saveSettings(QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Compact)));
+    QTRY_COMPARE_WITH_TIMEOUT(saveSpy.count(), 1, 2000);
+    QVERIFY(saveSpy.takeFirst().at(0).toBool());
+    const QStringList englishLabels{QStringLiteral("Open AI Usage Monitor"), QStringLiteral("Refresh all"),
+                                    QStringLiteral("Quit")};
+    QTRY_COMPARE_WITH_TIMEOUT(controller.trayMenuLabels(), englishLabels, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.trayToolTipText(), QStringLiteral("AI Usage Monitor"), 3000);
+    QVERIFY(controller.stringsJson().contains(QStringLiteral("\"trayOpen\": \"Open AI Usage Monitor\"")));
+}
+
 QTEST_MAIN(TestLoginFlow)
 #include "test_loginflow.moc"

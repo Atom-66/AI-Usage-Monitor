@@ -1,4 +1,5 @@
 .pragma library
+.import "limitnames.js" as LimitNames
 
 function t(strings, key) {
     return (strings && strings[key]) ? strings[key] : key;
@@ -184,32 +185,10 @@ function badgeLabel(confidence, source, strings) {
     return t(strings, "badge_unavailable");
 }
 
-// Limit names are translated in i18n/{en,pl}.json; the applet map is generated
-// from the same keys by scripts/gen_applet_limitnames.py.
-var limitNameKeys = {
-    "5-hour limit": "limit5HourLimit",
-    "Weekly limit": "limitWeeklyLimit",
-    "Monthly allowance": "limitMonthlyAllowance",
-    "Daily limit": "limitDailyLimit",
-    "Monthly limit": "limitMonthlyLimit",
-    "API key spending limit": "limitApiKeySpendingLimit",
-    "Monthly budget": "limitMonthlyBudget",
-    "AI credits this month": "limitAiCreditsThisMonth",
-    "Premium requests this month": "limitPremiumRequestsThisMonth",
-    "Opus weekly limit": "limitOpusWeeklyLimit",
-    "Sonnet weekly limit": "limitSonnetWeeklyLimit",
-    "Extra usage this month": "limitExtraUsageThisMonth",
-    "Gemini Models — Weekly limit": "limitGeminiModelsWeekly",
-    "Gemini Models — 5-hour limit": "limitGeminiModels5Hour",
-    "Claude and GPT models — Weekly limit": "limitClaudeGptWeekly",
-    "Claude and GPT models — 5-hour limit": "limitClaudeGpt5Hour"
-};
-
+// Limit names are translated in i18n/{en,pl}.json; the key map is generated
+// from the same source by scripts/gen_applet_limitnames.py and shared with the applet.
 function limitName(name, strings) {
-    var key = limitNameKeys[name];
-    if (!key || !strings) return name;
-    var value = strings[key];
-    return (typeof value === "string" && value.length > 0) ? value : name;
+    return LimitNames.translate(name, strings);
 }
 
 function isConfigured(provider) {

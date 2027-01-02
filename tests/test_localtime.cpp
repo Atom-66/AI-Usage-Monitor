@@ -201,8 +201,12 @@ private slots:
 
         // Limit name map generated from i18n matches the application strings.
         QCOMPARE(limitTranslate(QStringLiteral("Weekly limit"), QStringLiteral("pl")), QStringLiteral("Limit tygodniowy"));
+        QCOMPARE(limitTranslate(QStringLiteral("Hourly limit"), QStringLiteral("pl")), QStringLiteral("Limit godzinowy"));
         QCOMPARE(limitTranslate(QStringLiteral("Claude and GPT models — 5-hour limit"), QStringLiteral("pl")),
                  QStringLiteral("Modele Claude i GPT — limit 5-godzinny"));
+        // Composite names with a dynamic window part translate both sides.
+        QCOMPARE(limitTranslate(QStringLiteral("Gemini Models — Hourly limit"), QStringLiteral("pl")),
+                 QStringLiteral("Modele Gemini — limit godzinowy"));
         QCOMPARE(limitTranslate(QStringLiteral("Weekly limit"), QStringLiteral("en")), QStringLiteral("Weekly limit"));
         QCOMPARE(limitTranslate(QStringLiteral("unknown limit"), QStringLiteral("pl")), QStringLiteral("unknown limit"));
     }

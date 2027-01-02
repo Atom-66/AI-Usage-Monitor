@@ -1,75 +1,15 @@
 #include "core/notifications.h"
 #include "core/historystore.h"
+#include "core/i18n.h"
 
-#include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDate>
-#include <QFile>
-#include <QHash>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QSet>
 
-static void aiumInitCoreResources()
-{
-    Q_INIT_RESOURCE(core_i18n);
-}
-
 namespace aium {
-
-namespace {
-
-const QHash<QString, QString> &translationCatalog(const QString &language)
-{
-    static QHash<QString, QHash<QString, QString>> cache;
-    const QString lang = language.startsWith(QLatin1String("pl"), Qt::CaseInsensitive)
-                             ? QStringLiteral("pl")
-                             : QStringLiteral("en");
-    auto it = cache.find(lang);
-    if (it != cache.end())
-        return it.value();
-    QHash<QString, QString> catalog;
-    static bool resourcesReady = false;
-    if (!resourcesReady) {
-        aiumInitCoreResources();
-        resourcesReady = true;
-    }
-    QFile file(QStringLiteral(":/aium-i18n/%1.json").arg(lang));
-    if (file.open(QIODevice::ReadOnly)) {
-        const QJsonObject obj = QJsonDocument::fromJson(file.readAll()).object();
-        for (auto it2 = obj.constBegin(); it2 != obj.constEnd(); ++it2)
-            catalog.insert(it2.key(), it2.value().toString());
-    }
-    return cache.insert(lang, catalog).value();
-}
-
-QString applyArgs(QString text, const QStringList &args)
-{
-    const int count = qMin(args.size(), 9);
-    for (int i = count - 1; i >= 0; --i) {
-        const QString placeholder = QStringLiteral("%") + QString::number(i + 1);
-        text.replace(placeholder, args.at(i));
-    }
-    return text;
-}
-
-} // namespace
-
-QString notificationText(const QString &language, const QString &key, const QStringList &args)
-{
-    const QHash<QString, QString> &catalog = translationCatalog(language);
-    QString text = catalog.value(key);
-    if (text.isEmpty() && !language.startsWith(QLatin1String("en"), Qt::CaseInsensitive)) {
-        const QHash<QString, QString> &fallback = translationCatalog(QStringLiteral("en"));
-        text = fallback.value(key);
-    }
-    if (text.isEmpty())
-        text = key;
-    return applyArgs(text, args);
-}
 
 NotificationEngine::NotificationEngine(HistoryStore *store) : m_store(store) {}
 
@@ -133,7 +73,7 @@ QVector<NotificationEvent> NotificationEngine::evaluate(const ProviderSnapshot &
         if (l.hidden || !l.hasPercent)
             continue;
         const qint64 re = resetEpoch(l);
-        const QString limitName = limitDisplayName(l);
+        const QString limitName = localizeLimitName(lang, limitDisplayName(l));
         const QString scopeTag = l.scope == "budget" ? "budget" : "limit";
         const double threshold = l.scope == "budget" ? budgetPct : warnPct;
         const double criticalThreshold = l.scope == "budget" ? 100.0 : critPct;

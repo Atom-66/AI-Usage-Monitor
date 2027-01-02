@@ -2,6 +2,19 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.19 — 2027-01-02
+
+### Fixed
+- **Tray menu and tooltip follow the application language.** `AppController` builds the tray menu actions through the shared core i18n catalog (`trayOpen`, `trayRefreshAll`, `trayQuit`) and retranslates them when the language changes; the tray tooltip uses the localized app title and translates limit names, so `language="pl"` shows Polish labels and `language="en"` shows English ones.
+- **User-visible backend messages are localized.** New core module `src/core/i18n.{h,cpp}` provides `translationText()`, `localizeLimitName()`, `localizeMessage()` and `localizeSnapshotPayload()`. Snapshot, applet payload and diagnostics payload translate provider `error`, `source`, `details`, `unavailable`, subscription/limit `note`, `conversionNote`, provider type descriptions/auth hints and limit names using the `msg*` catalog in `i18n/{en,pl}.json` (templates with `%1..%N`), while raw identifiers and on-disk values stay untouched and English output remains byte-identical.
+- **Notifications translate limit names.** `NotificationEngine` resolves `limitDisplayName()` through `localizeLimitName()` so Polish notifications contain e.g. “Limit tygodniowy” instead of the English name.
+- **Shared limit-name mechanism for app and applet.** `scripts/gen_applet_limitnames.py` now generates both `plasma-applet/package/contents/ui/limitnames.js` (Polish map) and `src/app/qml/limitnames.js` (key map used by `helpers.js`), covering `Hourly limit`, `Session limit`, `Additional limit` and dynamic Antigravity composite names (`<group> — <window limit>`), with the generator verified by `check_i18n.py`.
+- **Hardcoded QML text fixed.** `HistoryView` chart maximum label uses the new `chartMaxPrefix` key instead of the hardcoded `"max "` prefix.
+
+### Added
+- `tests/check_i18n.py` now scans translation call sites for missing keys, flags unused keys (with documented dynamic families: `msg*`, `limit*`, `src_*`), validates backend message templates/placeholders, verifies both generated limit-name maps, forbids new hardcoded user-visible strings in QML, and includes a self-test proving that a deliberately missing key, unused key, broken template or hardcoded QML string makes the check fail.
+- Tests: `test_monitor::localizedTrayNotificationsAndBackendMessages` covers EN/PL tray labels, backend message templates, payload localization, limit names (including composite names) and localized notification bodies; `test_loginflow::trayMenuAndTooltipFollowLanguage` verifies the real tray menu/tooltip in PL and live switching to EN; `test_localtime` covers the new generated limit names.
+
 ## 0.5.18 — 2027-01-02
 
 ### Fixed

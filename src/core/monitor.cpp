@@ -1,6 +1,7 @@
 #include "core/monitor.h"
 #include "core/codexauth.h"
 #include "core/detection.h"
+#include "core/i18n.h"
 #include "core/provider.h"
 #include "providers/providers.h"
 #include "providers/helpers.h"
@@ -771,7 +772,7 @@ QJsonObject Monitor::snapshotPayload() const
     o.insert("providers", providersPayload(&lastSync));
     o.insert("lastSync", lastSync.isValid() ? lastSync.toUTC().toString(Qt::ISODate) : QString());
     o.insert("subscriptions", subscriptionsView());
-    return o;
+    return localizeSnapshotPayload(o, m_settings.language);
 }
 
 QJsonObject Monitor::appletPayload() const
@@ -788,7 +789,7 @@ QJsonObject Monitor::appletPayload() const
     o.insert("settings", settings);
     o.insert("language", m_settings.language);
     o.insert("lastSync", lastSync.isValid() ? lastSync.toUTC().toString(Qt::ISODate) : QString());
-    return o;
+    return localizeSnapshotPayload(o, m_settings.language);
 }
 
 QString Monitor::snapshotJsonString() const
@@ -1003,7 +1004,7 @@ QJsonObject Monitor::diagnostics() const
         providers.append(p);
     }
     o.insert("providers", providers);
-    return o;
+    return localizeSnapshotPayload(o, m_settings.language);
 }
 
 QString Monitor::setProviderSecret(const QString &providerId, const QString &secret, QString *error)

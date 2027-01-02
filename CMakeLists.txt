@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AIUsageMonitor VERSION 0.5.18 LANGUAGES CXX)
+project(AIUsageMonitor VERSION 0.5.19 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,7 @@ add_library(aium_core STATIC
     src/core/codexauth.cpp
     src/core/historystore.cpp
     src/core/notifications.cpp
+    src/core/i18n.cpp
     src/core/core_i18n.qrc
     src/core/monitor.cpp
     src/core/detection.cpp
@@ -67,6 +68,7 @@ set(AIUM_QML_FILES
     src/app/qml/Components.qml
     src/app/qml/PrimaryButton.qml
     src/app/qml/helpers.js
+    src/app/qml/limitnames.js
     src/app/qml/subscriptions.js
 )
 set(AIUM_ICON_FILES

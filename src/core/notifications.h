@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/model.h"
+#include "core/i18n.h"
 
 #include <QObject>
 #include <QStringList>
@@ -18,9 +19,7 @@ struct NotificationEvent {
     QString body;
 };
 
-// Looks up a notification text key from the embedded i18n/<lang>.json catalog.
-// Unknown languages fall back to English; missing keys fall back to the key itself.
-QString notificationText(const QString &language, const QString &key, const QStringList &args = {});
+// Notification texts are looked up through translationText() in core/i18n.h.
 
 class NotificationEngine {
 public:

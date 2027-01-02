@@ -328,7 +328,7 @@ Rectangle {
                             }
                             Label {
                                 objectName: "chartMaxLabel"
-                                text: "max " + H.formatTokens(root.maxDaily())
+                                text: H.t(root.strings, "chartMaxPrefix") + H.formatTokens(root.maxDaily())
                                 color: root.theme.muted; font.pixelSize: 9
                             }
                         }

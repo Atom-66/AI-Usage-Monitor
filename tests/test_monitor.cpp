@@ -1,5 +1,6 @@
 #include "core/monitor.h"
 #include "core/codexauth.h"
+#include "core/i18n.h"
 #include "providers/helpers.h"
 
 #include <QDBusConnection>
@@ -175,6 +176,134 @@ private slots:
         QCOMPARE(polish.value("language").toString(), QStringLiteral("pl"));
         const QJsonObject parsedPolish = QJsonDocument::fromJson(m.appletJsonString().toUtf8()).object();
         QCOMPARE(parsedPolish.value("language").toString(), QStringLiteral("pl"));
+    }
+
+    void localizedTrayNotificationsAndBackendMessages()
+    {
+        // Tray menu labels come from the i18n catalog for the selected language.
+        QCOMPARE(translationText(QStringLiteral("pl"), QStringLiteral("trayOpen")), QStringLiteral("Otwórz Monitor AI Usage"));
+        QCOMPARE(translationText(QStringLiteral("pl"), QStringLiteral("trayRefreshAll")), QStringLiteral("Odśwież wszystkie"));
+        QCOMPARE(translationText(QStringLiteral("pl"), QStringLiteral("trayQuit")), QStringLiteral("Zakończ"));
+        QCOMPARE(translationText(QStringLiteral("en"), QStringLiteral("trayOpen")), QStringLiteral("Open AI Usage Monitor"));
+        QCOMPARE(translationText(QStringLiteral("en"), QStringLiteral("trayRefreshAll")), QStringLiteral("Refresh all"));
+        QCOMPARE(translationText(QStringLiteral("en"), QStringLiteral("trayQuit")), QStringLiteral("Quit"));
+
+        // Limit names are localized through the shared i18n keys, including composite names.
+        QCOMPARE(localizeLimitName(QStringLiteral("pl"), QStringLiteral("Weekly limit")), QStringLiteral("Limit tygodniowy"));
+        QCOMPARE(localizeLimitName(QStringLiteral("pl"), QStringLiteral("Hourly limit")), QStringLiteral("Limit godzinowy"));
+        QCOMPARE(localizeLimitName(QStringLiteral("pl"), QStringLiteral("Claude and GPT models — 5-hour limit")),
+                 QStringLiteral("Modele Claude i GPT — limit 5-godzinny"));
+        QCOMPARE(localizeLimitName(QStringLiteral("pl"), QStringLiteral("Gemini Models — Hourly limit")),
+                 QStringLiteral("Modele Gemini — limit godzinowy"));
+        QCOMPARE(localizeLimitName(QStringLiteral("pl"), QStringLiteral("unknown limit")), QStringLiteral("unknown limit"));
+        QCOMPARE(localizeLimitName(QStringLiteral("en"), QStringLiteral("Weekly limit")), QStringLiteral("Weekly limit"));
+
+        // Backend messages are matched against the msg* catalog and translated for PL.
+        QCOMPARE(localizeMessage(QStringLiteral("pl"), QStringLiteral("OpenCode Go authorization failed. Sign in again.")),
+                 QStringLiteral("Autoryzacja OpenCode Go nie powiodła się. Zaloguj się ponownie."));
+        QCOMPARE(localizeMessage(QStringLiteral("pl"), QStringLiteral("limit exhausted")), QStringLiteral("limit wyczerpany"));
+        QCOMPARE(localizeMessage(QStringLiteral("pl"),
+                                 QStringLiteral("usage: OpenCode Go API key is not configured (set OPENCODE_GO_API_KEY, a key file, or store it in KWallet)")),
+                 QStringLiteral("użycie: Klucz OpenCode Go API nie jest skonfigurowany (ustaw OPENCODE_GO_API_KEY, plik z kluczem lub zapisz go w KWallet)"));
+        QCOMPARE(localizeMessage(QStringLiteral("pl"), QStringLiteral("usage: API key not configured")),
+                 QStringLiteral("użycie: klucz API nie jest skonfigurowany"));
+        QCOMPARE(localizeMessage(QStringLiteral("pl"), QStringLiteral("unmapped backend message")),
+                 QStringLiteral("unmapped backend message"));
+        QCOMPARE(localizeMessage(QStringLiteral("en"), QStringLiteral("limit exhausted")), QStringLiteral("limit exhausted"));
+
+        // Snapshot payload localization covers visible backend fields but leaves raw identifiers.
+        const QJsonObject payload{
+            {"conversionNote", "Totals are kept per currency; configure exchange rates to convert"},
+            {"providerTypes", QJsonObject{{"opencode-go",
+                                           QJsonObject{{"type", "opencode-go"}, {"name", "OpenCode Go"},
+                                                       {"description", "Go subscription windows from the official usage endpoint + local OpenCode session statistics."},
+                                                       {"authHint", "Existing OpenCode CLI login, OPENCODE_GO_API_KEY or a key file"}}}}},
+            {"providers", QJsonArray{QJsonObject{
+                {"id", "opencode-go"}, {"type", "opencode-go"}, {"name", "OpenCode Go"},
+                {"error", "OpenCode Go authorization failed. Sign in again."},
+                {"source", "Go usage API + local OpenCode statistics"},
+                {"details", QJsonArray{"API key usage: $10.00 total, $1.00 today, $2.00 this week, $3.00 this month"}},
+                {"unavailable", QJsonArray{"usage: OpenCode Go API key is not configured (set OPENCODE_GO_API_KEY, a key file, or store it in KWallet)"}},
+                {"limits", QJsonArray{QJsonObject{{"id", "rolling"}, {"name", "Weekly limit"}, {"note", "limit exhausted"}}}},
+                {"subscription", QJsonObject{{"source", "auto"}, {"note", "Price and renewal date are not exposed by the Claude usage API"}}},
+            }}},
+            {"subscriptions", QJsonObject{
+                {"conversionNote", "Totals are kept per currency; configure exchange rates to convert"},
+                {"convertedUSD", QJsonValue::Null},
+            }},
+        };
+        const QJsonObject plPayload = localizeSnapshotPayload(payload, QStringLiteral("pl"));
+        QCOMPARE(plPayload.value("conversionNote").toString(),
+                 QStringLiteral("Sumy są przechowywane osobno dla każdej waluty; skonfiguruj kursy walut, aby je przeliczyć"));
+        const QJsonObject plMeta = plPayload.value("providerTypes").toObject().value("opencode-go").toObject();
+        QCOMPARE(plMeta.value("type").toString(), QStringLiteral("opencode-go"));
+        QCOMPARE(plMeta.value("name").toString(), QStringLiteral("OpenCode Go"));
+        QCOMPARE(plMeta.value("description").toString(),
+                 QStringLiteral("Okna subskrypcji Go z oficjalnego endpointu użycia + lokalne statystyki sesji OpenCode."));
+        QCOMPARE(plMeta.value("authHint").toString(),
+                 QStringLiteral("Istniejące logowanie OpenCode CLI, OPENCODE_GO_API_KEY lub plik z kluczem"));
+        const QJsonObject plProvider = plPayload.value("providers").toArray().at(0).toObject();
+        QCOMPARE(plProvider.value("id").toString(), QStringLiteral("opencode-go"));
+        QCOMPARE(plProvider.value("type").toString(), QStringLiteral("opencode-go"));
+        QCOMPARE(plProvider.value("error").toString(), QStringLiteral("Autoryzacja OpenCode Go nie powiodła się. Zaloguj się ponownie."));
+        QCOMPARE(plProvider.value("source").toString(), QStringLiteral("API użycia Go + lokalne statystyki OpenCode"));
+        QCOMPARE(plProvider.value("details").toArray().at(0).toString(),
+                 QStringLiteral("Użycie klucza API: łącznie $10.00, dziś $1.00, w tym tygodniu $2.00, w tym miesiącu $3.00"));
+        QCOMPARE(plProvider.value("unavailable").toArray().at(0).toString(),
+                 QStringLiteral("użycie: Klucz OpenCode Go API nie jest skonfigurowany (ustaw OPENCODE_GO_API_KEY, plik z kluczem lub zapisz go w KWallet)"));
+        const QJsonObject plLimit = plProvider.value("limits").toArray().at(0).toObject();
+        QCOMPARE(plLimit.value("id").toString(), QStringLiteral("rolling"));
+        QCOMPARE(plLimit.value("name").toString(), QStringLiteral("Limit tygodniowy"));
+        QCOMPARE(plLimit.value("note").toString(), QStringLiteral("limit wyczerpany"));
+        const QJsonObject plSub = plProvider.value("subscription").toObject();
+        QCOMPARE(plSub.value("source").toString(), QStringLiteral("auto"));
+        QCOMPARE(plSub.value("note").toString(), QStringLiteral("Cena i data odnowienia nie są udostępniane przez API użycia Claude"));
+        QCOMPARE(plPayload.value("subscriptions").toObject().value("conversionNote").toString(),
+                 QStringLiteral("Sumy są przechowywane osobno dla każdej waluty; skonfiguruj kursy walut, aby je przeliczyć"));
+        QCOMPARE(localizeSnapshotPayload(payload, QStringLiteral("en")), payload);
+
+        // Monitor emits the localized payload for the configured language (EN stays default).
+        ScopedTestEnv env;
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        QJsonObject settingsJson = m.settings().toJson();
+        settingsJson.insert("language", "pl");
+        QVERIFY2(m.updateSettings(settingsJson, &err), qPrintable(err));
+        const QJsonObject snap = m.snapshotPayload();
+        QCOMPARE(snap.value("settings").toObject().value("language").toString(), QStringLiteral("pl"));
+        QCOMPARE(snap.value("subscriptions").toObject().value("conversionNote").toString(),
+                 QStringLiteral("Sumy są przechowywane osobno dla każdej waluty; skonfiguruj kursy walut, aby je przeliczyć"));
+        QCOMPARE(snap.value("providerTypes").toObject().value("opencode-go").toObject().value("description").toString(),
+                 QStringLiteral("Okna subskrypcji Go z oficjalnego endpointu użycia + lokalne statystyki sesji OpenCode."));
+        QCOMPARE(m.appletPayload().value("language").toString(), QStringLiteral("pl"));
+
+        // Notifications also translate limit names inside the localized body.
+        ProviderSnapshot provider;
+        provider.id = QStringLiteral("codex");
+        provider.type = QStringLiteral("codex");
+        provider.name = QStringLiteral("ChatGPT");
+        provider.authStatus = QStringLiteral("authorized");
+        provider.connection = QStringLiteral("online");
+        provider.limits.append(percentLimit(QStringLiteral("weekly"), QStringLiteral("Weekly limit"),
+                                            QStringLiteral("subscription"), QStringLiteral("weekly"), 85, {}, QStringLiteral("live")));
+        ProviderConfig cfg;
+        cfg.id = provider.id;
+        cfg.type = provider.type;
+        AppSettings notifSettings;
+        notifSettings.notificationsEnabled = true;
+        notifSettings.language = QStringLiteral("pl");
+        NotificationEngine engine(nullptr);
+        const QVector<NotificationEvent> events = engine.evaluate(provider, cfg, notifSettings, nullptr);
+        QVERIFY(!events.isEmpty());
+        QVERIFY2(events.first().body.contains(QStringLiteral("Limit tygodniowy: wykorzystano 85%")), qPrintable(events.first().body));
+        QCOMPARE(events.first().title, QStringLiteral("ChatGPT: 85%"));
+
+        notifSettings.language = QStringLiteral("en");
+        NotificationEngine enEngine(nullptr);
+        const QVector<NotificationEvent> enEvents = enEngine.evaluate(provider, cfg, notifSettings, nullptr);
+        QVERIFY(!enEvents.isEmpty());
+        QVERIFY2(enEvents.first().body.contains(QStringLiteral("Weekly limit is at 85%")), qPrintable(enEvents.first().body));
     }
 
     void policyAndNotifications()

@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.18
+Version:        0.5.19
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.19-1
+- Localization EN/PL: tray menu and tooltips, notifications and user-visible backend messages (errors, details, unavailable reasons, notes, provider type descriptions, conversion notes) follow the application language; limit names are translated through a single i18n source shared by the app and the Plasma applet; check_i18n.py now detects missing/unused keys and hardcoded QML strings.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.18-1
 - Plasma 6 applet: panel and tooltip now follow the used/remaining mode like the popup (readable remaining/used label), the applet language comes from the application setting included in the applet payload with Qt.locale fallback, limit names are generated from i18n translations, and subscription renewal dates are formatted in local time.
 

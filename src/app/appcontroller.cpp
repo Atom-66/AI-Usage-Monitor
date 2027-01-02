@@ -33,6 +33,7 @@
 #include <QFileInfo>
 #include <QJsonParseError>
 #include <QStandardPaths>
+#include "core/i18n.h"
 
 namespace aium {
 
@@ -44,6 +45,15 @@ AppController::AppController(QObject *parent) : QObject(parent)
 {
     connectToBackend();
     refreshSetupInfo();
+    m_menu = new QMenu();
+    m_openAction = m_menu->addAction(QString());
+    connect(m_openAction, &QAction::triggered, this, &AppController::showWindowRequested);
+    m_refreshAction = m_menu->addAction(QString());
+    connect(m_refreshAction, &QAction::triggered, this, &AppController::refreshAll);
+    m_menu->addSeparator();
+    m_quitAction = m_menu->addAction(QString());
+    connect(m_quitAction, &QAction::triggered, qApp, &QApplication::quit);
+    retranslateTray();
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
         // Prefer the named symbolic icon so the StatusNotifierItem exposes IconName to
         // Plasma, which recolors symbolic icons for the current panel theme. The full-colour
@@ -51,14 +61,6 @@ AppController::AppController(QObject *parent) : QObject(parent)
         QIcon trayIcon = QIcon::fromTheme(QStringLiteral("ai-usage-monitor-symbolic"),
                                            QIcon(QStringLiteral(":/assets/icons/ai-usage-monitor.svg")));
         m_tray = new QSystemTrayIcon(trayIcon, this);
-        m_menu = new QMenu();
-        QAction *openAct = m_menu->addAction(QStringLiteral("Open AI Usage Monitor"));
-        connect(openAct, &QAction::triggered, this, &AppController::showWindowRequested);
-        QAction *refreshAct = m_menu->addAction(QStringLiteral("Refresh all"));
-        connect(refreshAct, &QAction::triggered, this, &AppController::refreshAll);
-        m_menu->addSeparator();
-        QAction *quitAct = m_menu->addAction(QStringLiteral("Quit"));
-        connect(quitAct, &QAction::triggered, qApp, &QApplication::quit);
         m_tray->setContextMenu(m_menu);
         connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
             if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
@@ -1522,8 +1524,7 @@ void AppController::syncAutostart(bool enabled)
 
 void AppController::updateTray()
 {
-    if (!m_tray)
-        return;
+    retranslateTray();
     const QJsonObject snap = QJsonDocument::fromJson(m_snapshotJson.toUtf8()).object();
     const QJsonObject settings = snap.value("settings").toObject();
     const QString panelProvider = settings.value("panelProviderId").toString();
@@ -1542,7 +1543,7 @@ void AppController::updateTray()
             if (!panelLimit.isEmpty() && l.value("id").toString() != panelLimit)
                 continue;
             lines.append(QStringLiteral("%1 — %2: %3%")
-                             .arg(pname, l.value("name").toString())
+                             .arg(pname, localizeLimitName(m_language, l.value("name").toString()))
                              .arg(l.value("percent").toDouble(), 0, 'f', 0));
             if (panelProvider.isEmpty()) {
                 if (lines.size() >= 4)
@@ -1557,8 +1558,34 @@ void AppController::updateTray()
             break;
     }
     if (lines.isEmpty())
-        lines.append("AI Usage Monitor");
-    m_tray->setToolTip(lines.join('\n'));
+        lines.append(translationText(m_language, QStringLiteral("appTitle")));
+    m_trayTooltip = lines.join('\n');
+    if (m_tray)
+        m_tray->setToolTip(m_trayTooltip);
+}
+
+void AppController::retranslateTray()
+{
+    if (!m_menu)
+        return;
+    if (m_openAction)
+        m_openAction->setText(translationText(m_language, QStringLiteral("trayOpen")));
+    if (m_refreshAction)
+        m_refreshAction->setText(translationText(m_language, QStringLiteral("trayRefreshAll")));
+    if (m_quitAction)
+        m_quitAction->setText(translationText(m_language, QStringLiteral("trayQuit")));
+}
+
+QStringList AppController::trayMenuLabels() const
+{
+    QStringList labels;
+    if (!m_menu)
+        return labels;
+    for (QAction *action : m_menu->actions()) {
+        if (!action->isSeparator())
+            labels.append(action->text());
+    }
+    return labels;
 }
 
 } // namespace aium
