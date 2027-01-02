@@ -74,6 +74,13 @@ function formatMoney(value, currency) {
     return v.toFixed(2) + " " + cur;
 }
 
+// Cost buckets that the provider does not report (e.g. Copilot only has monthly data)
+// must render as "—", never as a fake $0.00.
+function formatCost(value, currency, available) {
+    if (available === false) return "—";
+    return formatMoney(value, currency);
+}
+
 function formatNumber(value, digits) {
     if (value === null || value === undefined || isNaN(value)) return "—";
     return Number(value).toFixed(digits === undefined ? 1 : digits);

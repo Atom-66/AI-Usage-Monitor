@@ -16,6 +16,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QSharedPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -622,6 +623,45 @@ private slots:
         QCOMPARE(s.account, QString("sk-or-v1-abc"));
     }
 
+    void openRouterReportsKeyParseErrorAfterCreditsForbidden()
+    {
+        MockHttpServer mock;
+        mock.handler = [](const QByteArray &, const QByteArray &target,
+                          const QByteArray &, const QByteArray &) {
+            MockReply reply;
+            if (target == "/credits") {
+                reply.status = 403;
+                reply.body = R"({"error":{"message":"forbidden"}})";
+                return reply;
+            }
+            if (target == "/key") {
+                reply.body = "not-json{{{";
+                return reply;
+            }
+            reply.status = 404;
+            return reply;
+        };
+        QVERIFY(mock.start());
+        EnvVar keyEnv("AIUM_TEST_OPENROUTER_KEY");
+        qputenv("AIUM_TEST_OPENROUTER_KEY", "***");
+        ProviderConfig cfg;
+        cfg.id = "openrouter";
+        cfg.type = "openrouter";
+        cfg.name = "OpenRouter";
+        cfg.useEnvironment = true;
+        cfg.envVar = "AIUM_TEST_OPENROUTER_KEY";
+        cfg.options = QJsonObject{{"baseUrl", mock.baseUrl()}};
+        OpenRouterProvider p(cfg, nullptr);
+        const ProviderSnapshot out = runFetch(p);
+        const QString unavail = out.unavailable.join("\n");
+        QVERIFY2(unavail.contains("account balance"), qPrintable(unavail));
+        QVERIFY2(unavail.contains("HTTP 403"), qPrintable(unavail));
+        QVERIFY2(unavail.contains("key: invalid JSON response"), qPrintable(unavail));
+        QVERIFY(out.unavailable.size() >= 2);
+        QCOMPARE(out.authStatus, QString("authorized"));
+        QCOMPARE(out.connection, QString("degraded"));
+    }
+
     void antigravityGroups()
     {
         ProviderSnapshot s;
@@ -673,7 +713,22 @@ private slots:
         QCOMPARE(s.cacheReadTokens, qint64(50));
         QCOMPARE(s.models.size(), 2);
         QVERIFY(s.hasCosts);
+        // Monthly-only provider: today/week must be flagged unavailable, not $0.00.
+        QVERIFY(!s.hasCostToday);
+        QVERIFY(!s.hasCostWeek);
         QCOMPARE(s.costMonth, 0.015);
+        const QJsonObject j = s.toJson();
+        QVERIFY(j.value("costToday").isNull());
+        QVERIFY(j.value("costWeek").isNull());
+        QVERIFY(j.value("hasCostToday").isBool());
+        QCOMPARE(j.value("hasCostToday").toBool(), false);
+        QCOMPARE(j.value("hasCostWeek").toBool(), false);
+        QCOMPARE(j.value("costMonth").toDouble(), 0.015);
+        const ProviderSnapshot rt = ProviderSnapshot::fromJson(j);
+        QVERIFY(rt.hasCosts);
+        QVERIFY(!rt.hasCostToday);
+        QVERIFY(!rt.hasCostWeek);
+        QCOMPARE(rt.costMonth, 0.015);
         QCOMPARE(s.limits.size(), 1);
         QCOMPARE(s.limits[0].unit, QString("ai-credits"));
         QCOMPARE(s.limits[0].used, 4.0);
@@ -824,12 +879,141 @@ private slots:
         QCOMPARE(s.daily.size(), 3);
     }
 
+    void openAiCostsMixedCurrenciesAreNotSummed()
+    {
+        const QDate today(2027, 1, 12);
+        ProviderSnapshot s;
+        QString err;
+        QJsonArray data;
+        data.append(QJsonObject{
+            {"start_time", double(costBucketStart(today))},
+            {"results", QJsonArray{
+                QJsonObject{{"amount", QJsonObject{{"value", 0.12}, {"currency", "usd"}}}},
+                QJsonObject{{"amount", QJsonObject{{"value", 5.00}, {"currency", "eur"}}}},
+            }}});
+        data.append(QJsonObject{
+            {"start_time", double(costBucketStart(today.addDays(-1)))},
+            {"results", QJsonArray{
+                QJsonObject{{"amount", QJsonObject{{"value", 1.00}, {"currency", "usd"}}}},
+            }}});
+        const QJsonDocument doc(QJsonObject{{"data", data}});
+        QVERIFY(OpenAIProvider::parseCosts(doc, s, err, today));
+        QVERIFY(s.hasCosts);
+        // EUR total 5.00 dominates USD total 1.12: the scalar totals never become 6.12.
+        QCOMPARE(s.costCurrency, QString("EUR"));
+        QCOMPARE(s.costToday, 5.0);
+        QCOMPARE(s.costWeek, 5.0);
+        QCOMPARE(s.costMonth, 5.0);
+        QCOMPARE(s.daily.size(), 3);
+        QVERIFY2(s.unavailable.join(" ").contains("mixed currencies"),
+                 qPrintable(s.unavailable.join(" | ")));
+        QMap<QString, double> perCurrencyToday;
+        for (const DailyPoint &dp : s.daily)
+            if (dp.date == today)
+                perCurrencyToday[dp.currency] += dp.cost;
+        QCOMPARE(perCurrencyToday.value("USD"), 0.12);
+        QCOMPARE(perCurrencyToday.value("EUR"), 5.00);
+    }
+
+    void openAiAndAnthropicBucketDatesStayUtc()
+    {
+        const QDate today(2027, 1, 5);
+        const QDateTime midnight(today, QTime(0, 0), QTimeZone::utc());
+        ProviderSnapshot o;
+        QString err;
+        const QJsonDocument odoc(QJsonObject{
+            {"data", QJsonArray{QJsonObject{
+                 {"start_time", double(midnight.toSecsSinceEpoch())},
+                 {"results", QJsonArray{QJsonObject{
+                     {"amount", QJsonObject{{"value", 0.12}, {"currency", "usd"}}}}}}}}}});
+        QVERIFY(OpenAIProvider::parseCosts(odoc, o, err, today));
+        QCOMPARE(o.costToday, 0.12);
+        QCOMPARE(o.daily.size(), 1);
+        QCOMPARE(o.daily[0].date, today);
+
+        const QString start = midnight.date().toString(Qt::ISODate) + QStringLiteral("T00:00:00Z");
+        ProviderSnapshot a;
+        const QJsonDocument adoc = jd(QString(R"({"data":[{"starting_at":"%1","results":[{"amount":"0.40","currency":"USD"}]}]})")
+                                          .arg(start).toUtf8().constData());
+        QVERIFY(AnthropicProvider::parseCosts(adoc, a, err, today));
+        QCOMPARE(a.costToday, 0.4);
+        QCOMPARE(a.daily.size(), 1);
+        QCOMPARE(a.daily[0].date, today);
+    }
+
+    void anthropicCostsMixedCurrenciesAreNotSummed()
+    {
+        const QDate today(2027, 1, 5);
+        ProviderSnapshot s;
+        QString err;
+        const QString start = today.toString(Qt::ISODate) + QStringLiteral("T12:00:00Z");
+        const QJsonDocument doc = jd(QString(R"({"data":[
+            {"starting_at":"%1","results":[
+                {"amount":"3.00","currency":"USD"},
+                {"amount":"5.00","currency":"EUR"}]}]})").arg(start).toUtf8().constData());
+        QVERIFY(AnthropicProvider::parseCosts(doc, s, err, today));
+        QVERIFY(s.hasCosts);
+        QCOMPARE(s.costCurrency, QString("EUR"));
+        QCOMPARE(s.costToday, 5.0);
+        QCOMPARE(s.costMonth, 5.0);
+        QCOMPARE(s.daily.size(), 2);
+        QVERIFY2(s.unavailable.join(" ").contains("mixed currencies"),
+                 qPrintable(s.unavailable.join(" | ")));
+        QMap<QString, double> perCurrency;
+        for (const DailyPoint &dp : s.daily)
+            perCurrency[dp.currency] += dp.cost;
+        QCOMPARE(perCurrency.value("USD"), 3.0);
+        QCOMPARE(perCurrency.value("EUR"), 5.0);
+    }
+
+    void parseIsoNaiveTimestampUsesLocalZone()
+    {
+        if (qEnvironmentVariableIsSet("AIUM_TZ_PROBE")) {
+            const QString tz = qEnvironmentVariable("AIUM_TZ_PROBE");
+            const QTimeZone zone(tz.toUtf8());
+            QVERIFY2(zone.isValid(), qPrintable(tz));
+            const QDateTime expectedLocal(QDate(2027, 1, 15), QTime(12, 0), zone);
+            // Prove the child process really runs in the requested time zone.
+            QCOMPARE(QDateTime(QDate(2027, 1, 15), QTime(12, 0), QTimeZone::systemTimeZone()).toSecsSinceEpoch(),
+                     expectedLocal.toSecsSinceEpoch());
+            const QDateTime parsed = parseIso("2027-01-15T12:00:00");
+            QVERIFY(parsed.isValid());
+            QCOMPARE(parsed.timeSpec(), Qt::UTC);
+            QCOMPARE(parsed.toSecsSinceEpoch(), expectedLocal.toSecsSinceEpoch());
+            const int offsetHours = expectedLocal.offsetFromUtc() / 3600;
+            QVERIFY(offsetHours == 1 || offsetHours == -5);
+            QCOMPARE(parsed.time().hour(), 12 - offsetHours);
+            const QDateTime withMs = parseIso("2027-07-15T12:00:00.500");
+            QCOMPARE(withMs.timeSpec(), Qt::UTC);
+            const QDateTime expectedMs(QDate(2027, 7, 15), QTime(12, 0, 0, 500), zone);
+            QCOMPARE(withMs.toMSecsSinceEpoch(), expectedMs.toMSecsSinceEpoch());
+            return;
+        }
+        for (const char *tz : {"Europe/Warsaw", "America/New_York"}) {
+            QProcess proc;
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert("TZ", QString::fromLatin1(tz));
+            env.insert("AIUM_TZ_PROBE", QString::fromLatin1(tz));
+            proc.setProcessEnvironment(env);
+            proc.start(QCoreApplication::applicationFilePath(),
+                       {QStringLiteral("parseIsoNaiveTimestampUsesLocalZone")});
+            QVERIFY2(proc.waitForStarted(5000), tz);
+            QVERIFY2(proc.waitForFinished(15000), tz);
+            const QByteArray output = proc.readAllStandardOutput() + proc.readAllStandardError();
+            QVERIFY2(proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0,
+                     qPrintable(QStringLiteral("%1 failed (exit %2): %3")
+                                    .arg(QString::fromLatin1(tz))
+                                    .arg(proc.exitCode())
+                                    .arg(QString::fromUtf8(output))));
+        }
+    }
+
     void anthropicCosts()
     {
         const QDate today(2027, 1, 5);
         ProviderSnapshot s;
         QString err;
-        const QString start = QDateTime(today, QTime(12, 0), QTimeZone::utc()).toString(Qt::ISODate);
+        const QString start = today.toString(Qt::ISODate) + QStringLiteral("T12:00:00Z");
         const QJsonDocument doc = jd(QString(R"({"data":[
             {"starting_at":"%1","results":[{"amount":"0.40","currency":"USD"},{"amount":0.10,"currency":"USD"}]}]})")
                                         .arg(start).toUtf8().constData());

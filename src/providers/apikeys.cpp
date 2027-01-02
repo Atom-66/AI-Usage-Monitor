@@ -5,8 +5,108 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
+#include <QStringList>
+#include <algorithm>
 
 namespace aium {
+
+namespace {
+
+struct CostCurrencyTotals {
+    double today = 0.0;
+    double week = 0.0;
+    double month = 0.0;
+    QMap<QDate, double> daily;
+};
+
+struct CostAccumulator {
+    QMap<QString, CostCurrencyTotals> byCurrency;
+
+    void add(const QString &currency, double amount, const QDate &day, const QDate &today)
+    {
+        const QString cur = currency.trimmed().isEmpty() ? QStringLiteral("USD")
+                                                         : currency.trimmed().toUpper();
+        CostCurrencyTotals &t = byCurrency[cur];
+        t.daily[day] += amount;
+        if (day == today)
+            t.today += amount;
+        if (day >= today.addDays(-6))
+            t.week += amount;
+        if (day >= QDate(today.year(), today.month(), 1))
+            t.month += amount;
+    }
+};
+
+// Picks the currency with the largest total (ties broken by currency code) and sets the
+// scalar snapshot totals from that currency only: amounts in different currencies are never
+// summed together. Daily points keep one row per currency and the returned warning is
+// non-empty when more than one currency was present.
+QString applyCostTotals(const CostAccumulator &acc, ProviderSnapshot &snap,
+                        const QString &modelName, const QString &label)
+{
+    QString primary = QStringLiteral("USD");
+    double best = -1.0;
+    for (auto it = acc.byCurrency.constBegin(); it != acc.byCurrency.constEnd(); ++it) {
+        double sum = 0.0;
+        for (double v : it.value().daily)
+            sum += v;
+        if (sum > best) {
+            best = sum;
+            primary = it.key();
+        }
+    }
+    const CostCurrencyTotals totals = acc.byCurrency.value(primary);
+    snap.hasCosts = true;
+    snap.hasCostToday = true;
+    snap.hasCostWeek = true;
+    snap.costCurrency = primary;
+    snap.costToday = totals.today;
+    snap.costWeek = totals.week;
+    snap.costMonth = totals.month;
+    snap.confidence = "live";
+    for (auto it = acc.byCurrency.constBegin(); it != acc.byCurrency.constEnd(); ++it) {
+        for (auto dit = it.value().daily.constBegin(); dit != it.value().daily.constEnd(); ++dit) {
+            DailyPoint dp;
+            dp.date = dit.key();
+            dp.model = modelName;
+            dp.cost = dit.value();
+            dp.currency = it.key();
+            snap.daily.append(dp);
+        }
+    }
+    std::sort(snap.daily.begin(), snap.daily.end(), [](const DailyPoint &a, const DailyPoint &b) {
+        if (a.date != b.date)
+            return a.date < b.date;
+        if (a.currency != b.currency)
+            return a.currency < b.currency;
+        return a.model < b.model;
+    });
+    if (acc.byCurrency.size() > 1) {
+        const QString currencies = acc.byCurrency.keys().join(QStringLiteral(", "));
+        return QStringLiteral("costs: %1 returned mixed currencies (%2); totals are not summed and show %3 only")
+            .arg(label)
+            .arg(currencies)
+            .arg(primary);
+    }
+    return {};
+}
+
+QString costSummaryDetails(const QString &prefix, const QString &currency,
+                           double today, double week, double month)
+{
+    const auto amount = [&currency](double v) {
+        if (currency == QLatin1String("USD"))
+            return QStringLiteral("$%1").arg(v, 0, 'f', 2);
+        return QStringLiteral("%1 %2").arg(v, 0, 'f', 2).arg(currency);
+    };
+    return QStringLiteral("%1: %2 today, %3 last 7 days, %4 this month")
+        .arg(prefix)
+        .arg(amount(today))
+        .arg(amount(week))
+        .arg(amount(month));
+}
+
+} // namespace
 
 // ---------------------------------------------------------------- DeepSeek
 Capability DeepSeekProvider::declaredCapabilities() const
@@ -124,47 +224,25 @@ bool OpenAIProvider::parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap
         error = QStringLiteral("costs response contains no buckets");
         return false;
     }
-    const QDate weekStart = today.addDays(-6);
-    const QDate monthStart(today.year(), today.month(), 1);
-    double totalToday = 0, totalWeek = 0, totalMonth = 0;
-    QString currency = "USD";
-    QMap<QDate, double> daily;
+    CostAccumulator acc;
     for (const auto &bv : buckets) {
         const QJsonObject b = bv.toObject();
         const QDateTime start = parseResetValue(b.value("start_time"));
-        const QDate day = start.isValid() ? start.toLocalTime().date() : today;
-        double bucketTotal = 0;
+        // Cost buckets are UTC calendar days (start_time is UTC midnight); keep the UTC date.
+        const QDate day = start.isValid() ? start.toUTC().date() : today;
         for (const auto &rv : b.value("results").toArray()) {
             const QJsonObject amount = rv.toObject().value("amount").toObject();
-            bucketTotal += amount.value("value").toDouble();
-            const QString c = amount.value("currency").toString("usd").toUpper();
-            if (!c.isEmpty())
-                currency = c;
+            const QString c = amount.value("currency").toString("usd");
+            acc.add(c, amount.value("value").toDouble(), day, today);
         }
-        daily[day] += bucketTotal;
-        if (day == today)
-            totalToday += bucketTotal;
-        if (day >= weekStart)
-            totalWeek += bucketTotal;
-        if (day >= monthStart)
-            totalMonth += bucketTotal;
     }
-    snap.hasCosts = true;
-    snap.costCurrency = currency;
-    snap.costToday = totalToday;
-    snap.costWeek = totalWeek;
-    snap.costMonth = totalMonth;
-    snap.confidence = "live";
-    for (auto it = daily.begin(); it != daily.end(); ++it) {
-        DailyPoint dp;
-        dp.date = it.key();
-        dp.model = "OpenAI API";
-        dp.cost = it.value();
-        dp.currency = currency;
-        snap.daily.append(dp);
-    }
-    snap.details.append(QStringLiteral("Organization API costs: $%1 today, $%2 last 7 days, $%3 this month")
-                            .arg(totalToday, 0, 'f', 2).arg(totalWeek, 0, 'f', 2).arg(totalMonth, 0, 'f', 2));
+    const QString warning = applyCostTotals(acc, snap, "OpenAI API",
+                                            QStringLiteral("OpenAI costs"));
+    if (!warning.isEmpty())
+        snap.unavailable.append(warning);
+    snap.details.append(costSummaryDetails(QStringLiteral("Organization API costs"),
+                                           snap.costCurrency, snap.costToday, snap.costWeek,
+                                           snap.costMonth));
     return true;
 }
 
@@ -244,16 +322,12 @@ bool AnthropicProvider::parseCosts(const QJsonDocument &doc, ProviderSnapshot &s
         error = QStringLiteral("cost report contains no data buckets");
         return false;
     }
-    const QDate weekStart = today.addDays(-6);
-    const QDate monthStart(today.year(), today.month(), 1);
-    double totalToday = 0, totalWeek = 0, totalMonth = 0;
-    QString currency = "USD";
-    QMap<QDate, double> daily;
+    CostAccumulator acc;
     for (const auto &bv : buckets) {
         const QJsonObject b = bv.toObject();
         const QDateTime start = parseIso(b.value("starting_at").toString());
-        const QDate day = start.isValid() ? start.toLocalTime().date() : today;
-        double bucketTotal = 0;
+        // Cost buckets are UTC calendar days; keep the UTC date instead of shifting by local zone.
+        const QDate day = start.isValid() ? start.toUTC().date() : today;
         for (const auto &rv : b.value("results").toArray()) {
             const QJsonObject r = rv.toObject();
             double amount = 0;
@@ -263,35 +337,16 @@ bool AnthropicProvider::parseCosts(const QJsonDocument &doc, ProviderSnapshot &s
                 amount = r.value("amount").toDouble();
             else if (r.value("amount").isObject())
                 amount = r.value("amount").toObject().value("value").toDouble();
-            bucketTotal += amount;
-            const QString c = r.value("currency").toString("USD").toUpper();
-            if (!c.isEmpty())
-                currency = c;
+            acc.add(r.value("currency").toString("USD"), amount, day, today);
         }
-        daily[day] += bucketTotal;
-        if (day == today)
-            totalToday += bucketTotal;
-        if (day >= weekStart)
-            totalWeek += bucketTotal;
-        if (day >= monthStart)
-            totalMonth += bucketTotal;
     }
-    snap.hasCosts = true;
-    snap.costCurrency = currency;
-    snap.costToday = totalToday;
-    snap.costWeek = totalWeek;
-    snap.costMonth = totalMonth;
-    snap.confidence = "live";
-    for (auto it = daily.begin(); it != daily.end(); ++it) {
-        DailyPoint dp;
-        dp.date = it.key();
-        dp.model = "Anthropic API";
-        dp.cost = it.value();
-        dp.currency = currency;
-        snap.daily.append(dp);
-    }
-    snap.details.append(QStringLiteral("Organization API costs: $%1 today, $%2 last 7 days, $%3 this month")
-                            .arg(totalToday, 0, 'f', 2).arg(totalWeek, 0, 'f', 2).arg(totalMonth, 0, 'f', 2));
+    const QString warning = applyCostTotals(acc, snap, "Anthropic API",
+                                            QStringLiteral("Anthropic costs"));
+    if (!warning.isEmpty())
+        snap.unavailable.append(warning);
+    snap.details.append(costSummaryDetails(QStringLiteral("Organization API costs"),
+                                           snap.costCurrency, snap.costToday, snap.costWeek,
+                                           snap.costMonth));
     return true;
 }
 

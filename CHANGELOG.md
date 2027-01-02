@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.10 — 2027-01-02
+
+### Fixed
+- **Copilot monthly-only costs are no longer shown as $0.00 per day/week.** Snapshots carry `hasCostToday`/`hasCostWeek`; when the provider only reports monthly billing, `costToday`/`costWeek` are serialized as `null` and the app detail view and Plasma applet render `—` (or only "this month") instead of a fake zero. `costMonth`, credits and models are preserved.
+- **OpenRouter surfaces every parse error.** A malformed `/key` response is now reported in `unavailable` even when `/credits` already returned HTTP 403/404, so a broken payload is never hidden behind the expected management-key permission message.
+- **OpenAI and Anthropic cost parsers never sum mixed currencies.** Results are accumulated and grouped per currency; scalar today/week/month totals come from the dominant currency only, daily points keep one row per currency, and a mixed-currency warning is added to `unavailable`. Cost buckets are attributed to their UTC calendar date (matching the API's UTC day buckets) instead of shifting to a local date.
+- **Naive ISO timestamps are converted from local time to UTC.** `parseIso` rebuilds offset-less timestamps in the system time zone before converting to UTC (previously local components were reinterpreted as UTC), matching explicit-offset timestamps which are also normalized to UTC.
+
+### Added
+- Regression tests in `test_providers`: Copilot snapshot flags/serialization round-trip, OpenRouter 403 `/credits` + malformed `/key`, OpenAI/Anthropic mixed-currency grouping, UTC bucket dates at midnight, and naive ISO parsing in child processes under `TZ=Europe/Warsaw` and `TZ=America/New_York`.
+
 ## 0.5.9 — 2027-01-02
 
 ### Fixed

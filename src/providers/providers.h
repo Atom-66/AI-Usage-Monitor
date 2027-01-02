@@ -3,6 +3,7 @@
 #include "core/provider.h"
 #include "core/httpclient.h"
 
+#include <QDateTime>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -219,8 +220,9 @@ public:
     Capability declaredCapabilities() const override;
     void fetch(Done done) override;
 
+    // today defaults to the current UTC date because cost buckets are UTC calendar days.
     static bool parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error,
-                           const QDate &today = QDate::currentDate());
+                           const QDate &today = QDateTime::currentDateTimeUtc().date());
 
 private:
     HttpClient m_http;
@@ -237,7 +239,7 @@ public:
     void fetch(Done done) override;
 
     static bool parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error,
-                           const QDate &today = QDate::currentDate());
+                           const QDate &today = QDateTime::currentDateTimeUtc().date());
 
 private:
     HttpClient m_http;

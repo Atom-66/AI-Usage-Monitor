@@ -148,7 +148,7 @@ void OpenRouterProvider::fetch(Done done)
                 parseCredits(resp.json, *state, err);
             else
                 parseKey(resp.json, *state, err);
-            if (!err.isEmpty() && state->unavailable.isEmpty())
+            if (!err.isEmpty())
                 state->unavailable.append(kind + ": " + err);
         }
         *pending -= 1;

@@ -123,6 +123,8 @@ struct ProviderSnapshot {
     QString balanceSource;
 
     bool hasCosts = false;
+    bool hasCostToday = true;   // false when the provider only reports monthly totals
+    bool hasCostWeek = true;    // false when the provider only reports monthly totals
     double costToday = 0.0;
     double costWeek = 0.0;
     double costMonth = 0.0;
@@ -195,6 +197,8 @@ struct HistoryStats {
 };
 
 QString nowIso();
+// Parses ISO 8601. Timestamps with an explicit offset (Z or ±hh:mm) are converted to UTC;
+// naive timestamps (no offset) are interpreted as system local time and then converted to UTC.
 QDateTime parseIso(const QString &s);
 QString colorForPercent(double percent, int warnAt, int highAt, int criticalAt);
 QString formatDuration(qint64 seconds);

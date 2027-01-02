@@ -801,10 +801,15 @@ PlasmoidItem {
                                         wrapMode: Text.WordWrap
                                         font.pointSize: 9
                                         visible: modelData.hasCosts === true
-                                        text: root.t("Costs today / week / month: ", "Koszty dziś / tydz. / mies.: ")
-                                              + root.formatMoney(modelData.costToday, modelData.costCurrency) + " / "
-                                              + root.formatMoney(modelData.costWeek, modelData.costCurrency) + " / "
-                                              + root.formatMoney(modelData.costMonth, modelData.costCurrency)
+                                        text: {
+                                            var today = modelData.hasCostToday === false ? "—" : root.formatMoney(modelData.costToday, modelData.costCurrency);
+                                            var week = modelData.hasCostWeek === false ? "—" : root.formatMoney(modelData.costWeek, modelData.costCurrency);
+                                            if (modelData.hasCostToday === false && modelData.hasCostWeek === false)
+                                                return root.t("Costs this month: ", "Koszty w tym miesiącu: ") + root.formatMoney(modelData.costMonth, modelData.costCurrency);
+                                            return root.t("Costs today / week / month: ", "Koszty dziś / tydz. / mies.: ")
+                                                  + today + " / " + week + " / "
+                                                  + root.formatMoney(modelData.costMonth, modelData.costCurrency);
+                                        }
                                     }
                                     PlasmaComponents3.Label {
                                         Layout.fillWidth: true

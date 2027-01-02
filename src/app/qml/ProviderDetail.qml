@@ -494,8 +494,8 @@ Rectangle {
                                 Label { text: H.t(root.strings, "today"); color: root.theme.muted; font.pixelSize: 10; Layout.fillWidth: true }
                                 Label { text: H.t(root.strings, "thisWeek"); color: root.theme.muted; font.pixelSize: 10; Layout.fillWidth: true }
                                 Label { text: H.t(root.strings, "thisMonth"); color: root.theme.muted; font.pixelSize: 10; Layout.fillWidth: true }
-                                Label { text: H.formatMoney(root.provider.costToday, root.provider.costCurrency); color: root.theme.text; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-                                Label { text: H.formatMoney(root.provider.costWeek, root.provider.costCurrency); color: root.theme.text; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Label { text: H.formatCost(root.provider.costToday, root.provider.costCurrency, root.provider.hasCostToday); color: root.theme.text; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Label { text: H.formatCost(root.provider.costWeek, root.provider.costCurrency, root.provider.hasCostWeek); color: root.theme.text; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
                                 Label { text: H.formatMoney(root.provider.costMonth, root.provider.costCurrency); color: root.theme.text; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
                             }
                         }

@@ -73,6 +73,9 @@ void applyTotals(const ItemTotals &t, ProviderSnapshot &snap, const QString &uni
     for (const auto &m : t.models)
         snap.models.append(m);
     snap.hasCosts = true;
+    // GitHub billing usage is monthly only: today/week are unavailable, not $0.00.
+    snap.hasCostToday = false;
+    snap.hasCostWeek = false;
     snap.costCurrency = "USD";
     snap.costMonth = t.netAmount;
     snap.details.append(QStringLiteral("GitHub Copilot %1 this month: %2 credits (list value $%3, billed $%4)")

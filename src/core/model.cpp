@@ -192,8 +192,10 @@ QJsonObject ProviderSnapshot::toJson() const
     o.insert("balanceSource", balanceSource);
 
     o.insert("hasCosts", hasCosts);
-    o.insert("costToday", hasCosts ? QJsonValue(costToday) : QJsonValue::Null);
-    o.insert("costWeek", hasCosts ? QJsonValue(costWeek) : QJsonValue::Null);
+    o.insert("hasCostToday", hasCosts && hasCostToday);
+    o.insert("hasCostWeek", hasCosts && hasCostWeek);
+    o.insert("costToday", hasCosts && hasCostToday ? QJsonValue(costToday) : QJsonValue::Null);
+    o.insert("costWeek", hasCosts && hasCostWeek ? QJsonValue(costWeek) : QJsonValue::Null);
     o.insert("costMonth", hasCosts ? QJsonValue(costMonth) : QJsonValue::Null);
     o.insert("costCurrency", costCurrency);
 
@@ -242,8 +244,12 @@ ProviderSnapshot ProviderSnapshot::fromJson(const QJsonObject &o)
     s.balanceCurrency = o.value("balanceCurrency").toString("USD");
     s.balanceSource = o.value("balanceSource").toString();
     s.hasCosts = o.value("hasCosts").toBool();
-    s.costToday = o.value("costToday").toDouble();
-    s.costWeek = o.value("costWeek").toDouble();
+    s.hasCostToday = s.hasCosts && o.value("hasCostToday").toBool(true)
+                     && !o.value("costToday").isNull();
+    s.hasCostWeek = s.hasCosts && o.value("hasCostWeek").toBool(true)
+                    && !o.value("costWeek").isNull();
+    s.costToday = s.hasCostToday ? o.value("costToday").toDouble() : 0.0;
+    s.costWeek = s.hasCostWeek ? o.value("costWeek").toDouble() : 0.0;
     s.costMonth = o.value("costMonth").toDouble();
     s.costCurrency = o.value("costCurrency").toString("USD");
     s.hasTokens = o.value("hasTokens").toBool();
@@ -464,14 +470,21 @@ QString nowIso()
 
 QDateTime parseIso(const QString &s)
 {
-    if (s.trimmed().isEmpty())
+    const QString trimmed = s.trimmed();
+    if (trimmed.isEmpty())
         return {};
-    QDateTime dt = QDateTime::fromString(s, Qt::ISODateWithMs);
+    QDateTime dt = QDateTime::fromString(trimmed, Qt::ISODateWithMs);
     if (!dt.isValid())
-        dt = QDateTime::fromString(s, Qt::ISODate);
-    if (dt.isValid() && dt.timeSpec() == Qt::LocalTime)
-        dt.setTimeZone(QTimeZone::utc());
-    return dt;
+        dt = QDateTime::fromString(trimmed, Qt::ISODate);
+    if (!dt.isValid())
+        return {};
+    if (dt.timeSpec() == Qt::LocalTime) {
+        // Naive ISO has no offset: rebuild the same wall-clock components in the system
+        // zone so the local->UTC conversion actually shifts the instant.
+        const QDateTime local(dt.date(), dt.time(), QTimeZone::systemTimeZone());
+        return local.isValid() ? local.toUTC() : QDateTime();
+    }
+    return dt.toUTC();
 }
 
 QString colorForPercent(double percent, int warnAt, int highAt, int criticalAt)
