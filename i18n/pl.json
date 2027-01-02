@@ -366,6 +366,8 @@
   "notifPercentFormat": "%1%",
   "loadingHistory": "Ładowanie historii…",
   "historyLoadFailed": "Nie udało się wczytać historii: ",
+  "historyEmptyTitle": "Brak zapisanej historii",
+  "historyEmptyHint": "Historia użycia i kosztów pojawi się po zapisaniu pierwszego snapshotu przez monitor. Utrzymuj działający demon lub odśwież dostawców, a potem wróć na tę zakładkę.",
   "exportingHistory": "Eksportowanie…",
   "savingSettings": "Zapisywanie…",
   "savingKey": "Zapisywanie klucza…",

@@ -17,4 +17,5 @@ private slots:
     void mainCountdownRefreshMalformedSnapshotAndStatusColors();
     void providerRowCountdownFollowsTick();
     void providerDetailCountdownFollowsTick();
+    void historyRefreshEmptyStateCurrenciesAndChartScale();
 };

@@ -11,19 +11,39 @@ Rectangle {
     property var strings
     property var settings: ({})
     property int days: 30
+    property int reloadKey: 0
+    // True while this tab is on screen; drives automatic refresh.
+    property bool active: visible
     property var historyData: ({})
     property var dailyChart: []
-    property string costTotalText: "$0.00"
+    property string costTotalText: ""
+    property int costCurrencyCount: 0
+    property bool hasLoaded: false
     property string exportStatus: ""
     property bool exportError: false
     property bool exporting: false
     property bool loading: false
     property string errorText: ""
+    property bool initialized: false
+
+    readonly property int totalsCardHeight: Math.max(64, root.costCurrencyCount > 1 ? 30 + root.costCurrencyCount * 17 : 64)
+    readonly property bool wideChart: root.dailyChart.length > 31
+    readonly property real chartSlot: root.wideChart ? 16 : Math.max(4, chartFlick.width / Math.max(1, root.dailyChart.length))
 
     function reload() {
         root.loading = true;
         root.errorText = "";
         controller.history(root.days);
+    }
+    function hasHistoryData() {
+        // Usage/cost history only; limit history alone does not make the summary tiles meaningful.
+        var d = root.historyData || ({});
+        return (d.daily || []).length > 0
+            || (d.providers || []).length > 0
+            || (d.models || []).length > 0;
+    }
+    function showEmptyState() {
+        return root.hasLoaded && !root.loading && root.errorText.length === 0 && !root.hasHistoryData();
     }
 
     Connections {
@@ -31,6 +51,7 @@ Rectangle {
         function onHistoryReady(days, json, error) {
             if (days !== root.days) return;
             root.loading = false;
+            root.hasLoaded = true;
             if (error && error.length > 0) {
                 root.errorText = H.t(root.strings, "historyLoadFailed") + error;
                 root.historyData = ({});
@@ -40,7 +61,8 @@ Rectangle {
             }
             root.errorText = "";
             try {
-                root.historyData = JSON.parse(json || "{}");
+                var parsed = JSON.parse(json || "{}");
+                root.historyData = (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : ({});
             } catch (e) {
                 root.historyData = ({});
                 root.errorText = H.t(root.strings, "historyLoadFailed") + String(e);
@@ -52,6 +74,10 @@ Rectangle {
             root.exporting = false;
             root.exportError = !success;
             root.exportStatus = message;
+        }
+        function onSnapshotChanged() {
+            // A fresh snapshot means new usage/daily history: reload only while this tab is shown.
+            if (root.initialized && root.active) root.reload();
         }
     }
     function sumField(arr, field) {
@@ -84,11 +110,13 @@ Rectangle {
             totals[cur] = (totals[cur] || 0) + Number(arr[i].cost || 0);
         }
         var keys = Object.keys(totals).sort();
-        if (keys.length === 0) return H.formatMoney(0, "USD");
+        root.costCurrencyCount = keys.length;
+        if (keys.length === 0) return "";
         var parts = [];
         for (var k = 0; k < keys.length; ++k)
             parts.push(H.formatMoney(totals[keys[k]], keys[k]));
-        return parts.join(" + ");
+        // Never sum different currencies: one line per currency, each labelled with its code.
+        return parts.join("\n");
     }
     function maxDaily() {
         var arr = root.dailyChart || [];
@@ -97,9 +125,27 @@ Rectangle {
             m = Math.max(m, (arr[i].inputTokens || 0) + (arr[i].outputTokens || 0));
         return m;
     }
+    function showDayLabel(index) {
+        var n = root.dailyChart.length;
+        if (n <= 31) {
+            // At narrow widths even a month of daily labels would touch each other.
+            if (root.chartSlot < 13) return index % 2 === 0;
+            return true;
+        }
+        return index % (n <= 62 ? 2 : 5) === 0;
+    }
 
-    Component.onCompleted: reload()
+    Component.onCompleted: {
+        root.initialized = true;
+        if (root.active) root.reload();
+    }
     onDaysChanged: reload()
+    onActiveChanged: {
+        if (root.initialized && root.active) root.reload();
+    }
+    onReloadKeyChanged: {
+        if (root.initialized && root.active) root.reload();
+    }
 
     ColumnLayout {
         id: histRootCol
@@ -140,9 +186,11 @@ Rectangle {
                         font.bold: true
                         font.pixelSize: 14
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         elide: Text.ElideRight
                     }
                     BusyIndicator {
+                        objectName: "historyBusy"
                         visible: root.loading
                         running: root.loading
                         Layout.preferredWidth: 18
@@ -151,7 +199,7 @@ Rectangle {
                     }
                     ComboBox {
                         model: [7, 30, 90]
-                        currentIndex: 1
+                        currentIndex: [7, 30, 90].indexOf(root.days) >= 0 ? [7, 30, 90].indexOf(root.days) : 1
                         implicitWidth: 72
                         implicitHeight: 30
                         onActivated: root.days = model[currentIndex]
@@ -175,10 +223,43 @@ Rectangle {
                     color: root.theme.red
                     font.pixelSize: 10
                 }
+
+                // Empty state with a hint instead of zero tiles and blank space
+                Rectangle {
+                    objectName: "historyEmptyState"
+                    Layout.fillWidth: true
+                    visible: root.showEmptyState()
+                    color: root.theme.card; radius: 8; border.color: root.theme.border
+                    implicitHeight: emptyCol.implicitHeight + 28
+                    ColumnLayout {
+                        id: emptyCol
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        spacing: 6
+                        Label {
+                            objectName: "historyEmptyTitle"
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: H.t(root.strings, "historyEmptyTitle")
+                            color: root.theme.text
+                            font.bold: true
+                            font.pixelSize: 13
+                        }
+                        Label {
+                            objectName: "historyEmptyHint"
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: H.t(root.strings, "historyEmptyHint")
+                            color: root.theme.muted
+                            font.pixelSize: 11
+                        }
+                    }
+                }
     
                 // Totals
                 GridLayout {
                     Layout.fillWidth: true
+                    visible: root.hasHistoryData()
                     columns: 2
                     columnSpacing: 8
                     rowSpacing: 8
@@ -186,11 +267,15 @@ Rectangle {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         color: root.theme.card; radius: 8; border.color: root.theme.border
-                        implicitHeight: 64
+                        implicitHeight: root.totalsCardHeight
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 8; spacing: 2
                             Label { text: H.t(root.strings, "totalTokens"); color: root.theme.muted; font.pixelSize: 10 }
                             Label {
+                                objectName: "historyTotalTokens"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                elide: Text.ElideRight
                                 text: H.formatTokens(root.sumField(root.historyData.daily || [], "inputTokens") + root.sumField(root.historyData.daily || [], "outputTokens"))
                                 color: root.theme.text; font.pixelSize: 17; font.bold: true
                             }
@@ -200,24 +285,32 @@ Rectangle {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         color: root.theme.card; radius: 8; border.color: root.theme.border
-                        implicitHeight: 64
+                        implicitHeight: root.totalsCardHeight
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 8; spacing: 2
                             Label { text: H.t(root.strings, "totalCost"); color: root.theme.muted; font.pixelSize: 10 }
                             Label {
-                                text: root.costTotalText
-                                color: root.theme.text; font.pixelSize: 17; font.bold: true
-                                elide: Text.ElideRight
+                                objectName: "historyTotalCost"
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredHeight: Math.max(20, root.costCurrencyCount * 17)
+                                verticalAlignment: Text.AlignTop
+                                wrapMode: Text.NoWrap
+                                elide: Text.ElideRight
+                                text: root.costTotalText
+                                color: root.theme.text
+                                font.pixelSize: root.costCurrencyCount > 1 ? 13 : 17
+                                font.bold: true
                             }
                         }
                     }
                 }
     
-                // Daily chart
+                // Daily chart (tokens only; a single consistent unit and scale)
                 Rectangle {
+                    objectName: "historyChartCard"
                     Layout.fillWidth: true
-                    visible: (root.historyData.daily || []).length > 0
+                    visible: root.dailyChart.length > 0
                     color: root.theme.card; radius: 8; border.color: root.theme.border
                     implicitHeight: chartCol.implicitHeight + 16
                     ColumnLayout {
@@ -228,61 +321,83 @@ Rectangle {
                             spacing: 6
                             Label {
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
                                 text: H.t(root.strings, "dailyUsage") + " (" + H.t(root.strings, "tokens") + ")"
                                 color: root.theme.muted; font.pixelSize: 10; font.bold: true
                                 elide: Text.ElideRight
                             }
                             Label {
+                                objectName: "chartMaxLabel"
                                 text: "max " + H.formatTokens(root.maxDaily())
                                 color: root.theme.muted; font.pixelSize: 9
                             }
                         }
                         Item {
+                            id: chartArea
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 72
+                            Layout.preferredHeight: root.wideChart ? 96 : 88
+                            // Guides span the visible chart width; bars scroll inside the Flickable.
                             Rectangle { x: 0; y: 1; width: parent.width; height: 1; color: root.theme.border }
-                            Rectangle { x: 0; y: Math.round(parent.height * 0.5); width: parent.width; height: 1; color: root.theme.border; opacity: 0.55 }
-                            Rectangle { x: 0; y: parent.height - 1; width: parent.width; height: 1; color: root.theme.border }
-                            RowLayout {
+                            Rectangle { x: 0; y: 34; width: parent.width; height: 1; color: root.theme.border; opacity: 0.55 }
+                            Rectangle { x: 0; y: 67; width: parent.width; height: 1; color: root.theme.border }
+                            Flickable {
+                                id: chartFlick
                                 anchors.fill: parent
-                                spacing: 2
-                                Repeater {
-                                    model: root.dailyChart
-                                    delegate: Item {
-                                        Layout.fillWidth: true
-                                        Layout.fillHeight: true
-                                        property real tokens: (modelData.inputTokens || 0) + (modelData.outputTokens || 0)
-                                        Rectangle {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            anchors.bottom: parent.bottom
-                                            width: Math.max(2, Math.min(28, parent.width * 0.78))
-                                            height: Math.max(2, (parent.height - 2) * tokens / root.maxDaily())
-                                            radius: 2
-                                            color: root.theme.accent
-                                        }
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            ToolTip.visible: containsMouse
-                                            ToolTip.text: String(modelData.date || "") + " · " + H.formatTokens(tokens)
+                                clip: true
+                                interactive: root.wideChart
+                                flickableDirection: Flickable.HorizontalFlick
+                                boundsBehavior: Flickable.StopAtBounds
+                                contentWidth: Math.max(width, root.dailyChart.length * root.chartSlot)
+                                contentHeight: height
+                                ScrollBar.horizontal: ScrollBar {
+                                    policy: root.wideChart ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                                    height: 6
+                                }
+                                Item {
+                                    id: chartPlot
+                                    width: chartFlick.contentWidth
+                                    height: chartFlick.height
+                                    Repeater {
+                                        model: root.dailyChart
+                                        delegate: Item {
+                                            objectName: "chartBarItem"
+                                            x: index * root.chartSlot
+                                            width: root.chartSlot
+                                            height: chartPlot.height
+                                            property real tokens: (modelData.inputTokens || 0) + (modelData.outputTokens || 0)
+                                            property real barHeight: Math.max(2, 66 * tokens / root.maxDaily())
+                                            Rectangle {
+                                                objectName: "chartBar"
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                y: 67 - parent.barHeight
+                                                width: Math.max(2, Math.min(28, root.chartSlot * 0.72))
+                                                height: parent.barHeight
+                                                radius: 2
+                                                color: root.theme.accent
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                ToolTip.visible: containsMouse
+                                                ToolTip.delay: 150
+                                                ToolTip.text: String(modelData.date || "") + " · " + H.formatTokens(tokens)
+                                            }
                                         }
                                     }
-                                }
-                            }
-                        }
-                        RowLayout {
-                            id: dayLabels
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Repeater {
-                                model: root.dailyChart
-                                delegate: Label {
-                                    Layout.fillWidth: true
-                                    visible: root.dailyChart.length <= 31 || (index % 5 === 0)
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: String(modelData.date || "").substring(8, 10)
-                                    color: root.theme.muted
-                                    font.pixelSize: 8
+                                    Repeater {
+                                        model: root.dailyChart
+                                        delegate: Label {
+                                            objectName: "chartDayLabel"
+                                            x: index * root.chartSlot
+                                            y: 72
+                                            width: root.chartSlot
+                                            visible: root.showDayLabel(index)
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: String(modelData.date || "").substring(8, 10)
+                                            color: root.theme.muted
+                                            font.pixelSize: 8
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -303,9 +418,10 @@ Rectangle {
                             model: root.historyData.providers || []
                             delegate: RowLayout {
                                 Layout.fillWidth: true
-                                Label { text: modelData.provider; color: root.theme.text; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
-                                Label { text: H.formatTokens((modelData.inputTokens || 0) + (modelData.outputTokens || 0)); color: root.theme.muted; font.pixelSize: 10 }
-                                Label { visible: (modelData.cost || 0) > 0; text: H.formatMoney(modelData.cost, modelData.currency || "USD"); color: root.theme.muted; font.pixelSize: 10 }
+                                spacing: 6
+                                Label { objectName: "providerRowName"; text: modelData.provider; color: root.theme.text; font.pixelSize: 11; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
+                                Label { text: H.formatTokens((modelData.inputTokens || 0) + (modelData.outputTokens || 0)); color: root.theme.muted; font.pixelSize: 10; elide: Text.ElideRight }
+                                Label { objectName: "providerRowCost"; visible: (modelData.cost || 0) > 0; text: H.formatMoney(modelData.cost, modelData.currency || "USD"); color: root.theme.muted; font.pixelSize: 10; elide: Text.ElideRight }
                             }
                         }
                     }
@@ -325,9 +441,10 @@ Rectangle {
                             model: root.historyData.models || []
                             delegate: RowLayout {
                                 Layout.fillWidth: true
-                                Label { text: modelData.model; color: root.theme.text; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
-                                Label { text: H.formatTokens((modelData.inputTokens || 0) + (modelData.outputTokens || 0)); color: root.theme.muted; font.pixelSize: 10 }
-                                Label { visible: (modelData.cost || 0) > 0; text: H.formatMoney(modelData.cost, modelData.currency || "USD"); color: root.theme.muted; font.pixelSize: 10 }
+                                spacing: 6
+                                Label { objectName: "modelRowName"; text: modelData.model; color: root.theme.text; font.pixelSize: 11; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
+                                Label { text: H.formatTokens((modelData.inputTokens || 0) + (modelData.outputTokens || 0)); color: root.theme.muted; font.pixelSize: 10; elide: Text.ElideRight }
+                                Label { visible: (modelData.cost || 0) > 0; text: H.formatMoney(modelData.cost, modelData.currency || "USD"); color: root.theme.muted; font.pixelSize: 10; elide: Text.ElideRight }
                             }
                         }
                     }
@@ -352,7 +469,7 @@ Rectangle {
                                 property real lastPct: pts.length > 0 ? pts[pts.length - 1].percent : 0
                                 Label {
                                     text: modelData.provider + " · " + H.limitName(modelData.limit, root.strings)
-                                    color: root.theme.text; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideMiddle
+                                    color: root.theme.text; font.pixelSize: 11; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideMiddle
                                 }
                                 Rectangle {
                                     width: 70; height: 6; radius: 3; color: root.theme.track

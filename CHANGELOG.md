@@ -2,6 +2,19 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.16 — 2027-01-02
+
+### Fixed
+- **History chart scale uses tokens only.** `HistoryView` builds one bar per local day and computes the maximum from tokens only; costs never enter the chart scale, so a high-cost/low-token day can no longer shrink or hide the token bars. The chart header shows the real token maximum and bar heights are proportional to it.
+- **History refreshes automatically.** The view reloads when a new snapshot arrives while the History tab is active, when the tab becomes visible again in the stack, when the window is re-activated (new `reloadKey`) and on day-range changes; inactive tabs ignore snapshot/reload signals.
+- **Empty state instead of zero tiles.** With no usage/cost history the totals tiles and chart are hidden and a localized card explains that history appears after the monitor stores its first snapshot, with a hint to keep the daemon running or refresh providers.
+- **Costs are never mixed across currencies.** The total cost card lists one line per currency (sorted, each with its code), provider/model rows use the row's `currency`, and the default USD label is only used when the summary is empty.
+- **90-day charts and long names stay readable.** More than 31 daily points use a fixed-slot horizontally scrollable chart with an always-visible scrollbar and every 2nd/5th day labelled; narrow widths thin even monthly labels (every 2nd day at <13 px per slot). Provider/model names and costs elide instead of overflowing, and limit rows keep right-aligned progress bars/percentages.
+- Added `AIUM_STARTUP_HISTORY_DAYS` debug/screenshot hook (7/30/90 initial range) wired through `AppController`/`Main.qml`.
+
+### Added
+- QML harness regression test `test_loginflow::historyRefreshEmptyStateCurrenciesAndChartScale` covering the empty state, 90-day multi-currency fixture with cost > tokens/1000 (max 2000 tokens, 66 px full bar vs 3.3 px small bar), per-currency totals (USD/EUR never summed), 18 visible day labels for 90 days, scrollable plot width, elided long names, snapshot/reloadKey/active refresh behaviour and error handling.
+
 ## 0.5.15 — 2027-01-02
 
 ### Fixed

@@ -27,6 +27,7 @@ class AppController : public QObject {
     Q_PROPERTY(bool daemonConnected READ daemonConnected NOTIFY connectionChanged)
     Q_PROPERTY(QString setupInfoJson READ setupInfoJson NOTIFY setupInfoChanged)
     Q_PROPERTY(QString startupView READ startupView CONSTANT)
+    Q_PROPERTY(int startupHistoryDays READ startupHistoryDays CONSTANT)
     Q_PROPERTY(QString startupProvider READ startupProvider CONSTANT)
     Q_PROPERTY(bool startMinimized READ startMinimized CONSTANT)
     Q_PROPERTY(bool startupWizard READ startupWizard CONSTANT)
@@ -46,6 +47,7 @@ public:
     bool darkMode() const;
     bool daemonConnected() const { return m_daemonConnected; }
     QString startupView() const;
+    int startupHistoryDays() const;
     QString startupProvider() const;
     bool startMinimized() const;
     bool startupWizard() const;

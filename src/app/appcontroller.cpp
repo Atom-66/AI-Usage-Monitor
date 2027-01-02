@@ -217,6 +217,16 @@ QString AppController::startupView() const
     return {};
 }
 
+int AppController::startupHistoryDays() const
+{
+    // Debug/screenshot hook: initial history range (7, 30 or 90 days, default 30).
+    bool ok = false;
+    const int days = QString::fromLocal8Bit(qgetenv("AIUM_STARTUP_HISTORY_DAYS")).toInt(&ok);
+    if (!ok || days <= 0 || days > 3650)
+        return 30;
+    return days;
+}
+
 bool AppController::startupWizard() const
 {
     return startupView() == "wizard";

@@ -96,6 +96,8 @@ ApplicationWindow {
     property bool statusIsProgress: false
     property bool snapshotError: false
     property int countdownTick: 0
+    property int historyReloadKey: 0
+    property int initialHistoryDays: controller.startupHistoryDays || 30
     property int countdownIntervalMs: 30000
     property bool stringsError: false
 
@@ -334,9 +336,11 @@ ApplicationWindow {
         }
         function onThemeChanged() { /* palette bindings update automatically */ }
         function onShowWindowRequested() {
+            window.historyReloadKey += 1;
             window.bringToFront();
         }
         function onSettingsRequested(section, advanced, providerId) {
+            window.historyReloadKey += 1;
             window.reloadSnapshot();
             window.showWizard = false;
             window.selectedProvider = "";
@@ -543,6 +547,9 @@ ApplicationWindow {
                 theme: window.theme
                 strings: window.tr
                 settings: window.settings
+                days: window.initialHistoryDays
+                reloadKey: window.historyReloadKey
+                active: window.view === 2 && window.selectedProvider.length === 0 && !window.showWizard
             }
 
             SettingsView {

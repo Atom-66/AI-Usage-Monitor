@@ -9,6 +9,7 @@
 #include <QDBusError>
 #include <QDesktopServices>
 #include <QColor>
+#include <QDate>
 #include <QDateTime>
 #include <QDir>
 #include <QProcess>
@@ -16,6 +17,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <functional>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -24,6 +26,8 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
+#include <QSet>
 #include <QJSValue>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -1061,6 +1065,7 @@ class FakeUiController : public QObject {
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeChanged)
     Q_PROPERTY(bool daemonConnected READ daemonConnected NOTIFY connectionChanged)
     Q_PROPERTY(QString startupView READ startupView CONSTANT)
+    Q_PROPERTY(int startupHistoryDays READ startupHistoryDays CONSTANT)
     Q_PROPERTY(QString startupProvider READ startupProvider CONSTANT)
     Q_PROPERTY(bool startMinimized READ startMinimized CONSTANT)
     Q_PROPERTY(bool startupWizard READ startupWizard CONSTANT)
@@ -1074,6 +1079,8 @@ public:
     int testCalls = 0;
     int diagCalls = 0;
     int useExistingCalls = 0;
+    int historyCalls = 0;
+    int lastHistoryDays = 0;
     QString lastSettingsJson;
     QString lastSecretId;
     QString lastSecretValue;
@@ -1092,6 +1099,7 @@ public:
     bool darkMode() const { return true; }
     bool daemonConnected() const { return false; }
     QString startupView() const { return QString(); }
+    int startupHistoryDays() const { return 30; }
     QString startupProvider() const { return QString(); }
     bool startMinimized() const { return false; }
     bool startupWizard() const { return false; }
@@ -1118,6 +1126,8 @@ public:
     Q_INVOKABLE void refreshAll() {}
     Q_INVOKABLE void triggerTrayActivation() {}
     Q_INVOKABLE void diagnostics() { ++diagCalls; }
+    Q_INVOKABLE void history(int days) { ++historyCalls; lastHistoryDays = days; }
+    Q_INVOKABLE QString exportHistoryDefault(int) { return QString(); }
     Q_INVOKABLE void clearSecret(const QString &) { ++clearCalls; }
     Q_INVOKABLE void useExistingAuth(const QString &) { ++useExistingCalls; }
     Q_INVOKABLE void disconnectProvider(const QString &) {}
@@ -1158,6 +1168,8 @@ public slots:
 
 signals:
     void diagnosticsReady(const QString &json, const QString &error);
+    void historyReady(int days, const QString &json, const QString &error);
+    void exportHistoryFinished(bool success, const QString &message);
     void settingsSaveFinished(bool success, const QString &message);
     void secretOperationFinished(const QString &operation, const QString &providerId,
                                  bool success, const QString &message);
@@ -1687,6 +1699,192 @@ void TestLoginFlow::providerDetailCountdownFollowsTick()
     const QString after = renewsLabel->property("text").toString();
     QVERIFY2(after != before, qPrintable(before + " -> " + after));
     QVERIFY(after.contains(QStringLiteral("Renews")));
+}
+
+static QList<QObject *> findAllByName(QObject *root, const QString &name)
+{
+    QList<QObject *> out;
+    QSet<QObject *> seen;
+    std::function<void(QObject *)> visit = [&](QObject *o) {
+        if (!o || seen.contains(o)) return;
+        seen.insert(o);
+        if (o->objectName() == name) out.append(o);
+        for (QObject *c : o->children()) visit(c);
+        if (auto *item = qobject_cast<QQuickItem *>(o))
+            for (QQuickItem *c : item->childItems()) visit(c);
+    };
+    visit(root);
+    return out;
+}
+static QObject *findOneByName(QObject *root, const QString &name)
+{
+    const QList<QObject *> all = findAllByName(root, name);
+    return all.isEmpty() ? nullptr : all.first();
+}
+
+void TestLoginFlow::historyRefreshEmptyStateCurrenciesAndChartScale()
+{
+    const QVariantMap strings = readJsonMap(QStringLiteral(AIUM_SOURCE_DIR "/i18n/en.json"));
+    QVERIFY(!strings.isEmpty());
+    FakeUiController controller;
+    QQmlEngine engine;
+    QString qmlError;
+    QVariantMap initial{
+        {"theme", testThemeMap()}, {"strings", strings},
+        {"settings", settingsFixture()}, {"days", 30}
+    };
+    QScopedPointer<QObject> view(createViewFromQml(engine, controller, QStringLiteral("HistoryView.qml"),
+                                                  initial, &qmlError));
+    QVERIFY2(view, qPrintable(qmlError));
+    view->setProperty("width", 420);
+    view->setProperty("height", 800);
+
+    // Initial load requests 30 days and waits with a loading spinner, not the empty state.
+    QTRY_COMPARE_WITH_TIMEOUT(controller.historyCalls, 1, 2000);
+    QCOMPARE(controller.lastHistoryDays, 30);
+    QVERIFY(view->property("loading").toBool());
+    QVERIFY(!view->property("hasLoaded").toBool());
+    auto *emptyState = findOneByName(view.data(), QStringLiteral("historyEmptyState"));
+    QVERIFY(emptyState);
+    QVERIFY(!emptyState->property("visible").toBool());
+
+    // Empty history shows a localized hint instead of zero tiles and blank space.
+    emit controller.historyReady(30, QStringLiteral("{\"daily\":[],\"providers\":[],\"models\":[],\"limits\":[],\"forecast\":[]}"),
+                                 QString());
+    QTRY_VERIFY_WITH_TIMEOUT(!view->property("loading").toBool(), 2000);
+    QVERIFY(view->property("hasLoaded").toBool());
+    QVERIFY(emptyState->property("visible").toBool());
+    auto *emptyTitle = findOneByName(view.data(), QStringLiteral("historyEmptyTitle"));
+    auto *emptyHint = findOneByName(view.data(), QStringLiteral("historyEmptyHint"));
+    QVERIFY(emptyTitle && emptyHint);
+    QCOMPARE(emptyTitle->property("text").toString(), strings.value(QStringLiteral("historyEmptyTitle")).toString());
+    QCOMPARE(emptyHint->property("text").toString(), strings.value(QStringLiteral("historyEmptyHint")).toString());
+    QVariant hasData;
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "hasHistoryData", Q_RETURN_ARG(QVariant, hasData)));
+    QVERIFY(!hasData.toBool());
+
+    // 90-day fixture: a day with a huge cost but few tokens must not shrink the token bars.
+    QJsonArray daily;
+    QJsonArray providers;
+    QJsonArray models;
+    for (int i = 0; i < 90; ++i) {
+        QJsonObject day{
+            {"date", QDate(2026, 10, 1).addDays(i).toString(Qt::ISODate)},
+            {"inputTokens", i == 1 ? 2000 : (i == 0 ? 100 : 10)},
+            {"outputTokens", 0},
+            {"requests", 1},
+            {"cost", i == 0 ? 500.0 : (i == 1 ? 1.0 : (i == 2 ? 30.0 : 0.5))},
+            {"currency", i == 2 ? QStringLiteral("EUR") : QStringLiteral("USD")}
+        };
+        daily.append(day);
+    }
+    providers.append(QJsonObject{
+        {"provider", QStringLiteral("Extremely long provider display name that must elide and never widen the window")},
+        {"inputTokens", 2000}, {"outputTokens", 0}, {"cost", 30.0}, {"currency", QStringLiteral("EUR")}
+    });
+    models.append(QJsonObject{
+        {"model", QStringLiteral("vendor/extremely-long-model-name-with-many-segments-that-must-elide-2027")},
+        {"inputTokens", 2000}, {"outputTokens", 0}, {"cost", 501.0}, {"currency", QStringLiteral("USD")}
+    });
+    const QJsonObject stats{
+        {"daily", daily}, {"providers", providers}, {"models", models},
+        {"limits", QJsonArray{}}, {"forecast", QJsonArray{}}
+    };
+    const QString json90 = QString::fromUtf8(QJsonDocument(stats).toJson(QJsonDocument::Compact));
+
+    view->setProperty("days", 90);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.historyCalls, 2, 2000);
+    QCOMPARE(controller.lastHistoryDays, 90);
+    emit controller.historyReady(90, json90, QString());
+    QTRY_VERIFY_WITH_TIMEOUT(!view->property("loading").toBool(), 2000);
+    QVERIFY(!emptyState->property("visible").toBool());
+
+    // Chart scale uses tokens only: max is 2000 even though day 0 has cost 500 USD.
+    QVariant maxRet;
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "maxDaily", Q_RETURN_ARG(QVariant, maxRet)));
+    QCOMPARE(maxRet.toDouble(), 2000.0);
+    auto *maxLabel = findOneByName(view.data(), QStringLiteral("chartMaxLabel"));
+    QVERIFY(maxLabel);
+    QCOMPARE(maxLabel->property("text").toString(), QStringLiteral("max 2.0K"));
+    QVERIFY(view->property("wideChart").toBool());
+    QCOMPARE(view->property("chartSlot").toReal(), 16.0);
+    QTRY_COMPARE_WITH_TIMEOUT(findAllByName(view.data(), QStringLiteral("chartBar")).size(), 90, 2000);
+    double fullBarHeight = 0.0;
+    double smallBarHeight = 0.0;
+    for (QObject *item : findAllByName(view.data(), QStringLiteral("chartBarItem"))) {
+        const double tokens = item->property("tokens").toDouble();
+        auto *bar = findOneByName(item, QStringLiteral("chartBar"));
+        QVERIFY(bar);
+        if (tokens == 2000.0) fullBarHeight = bar->property("height").toDouble();
+        if (tokens == 100.0) smallBarHeight = bar->property("height").toDouble();
+    }
+    QVERIFY2(qAbs(fullBarHeight - 66.0) < 0.5, qPrintable(QString::number(fullBarHeight)));
+    QVERIFY2(qAbs(smallBarHeight - 3.3) < 0.5, qPrintable(QString::number(smallBarHeight)));
+
+    // 90 daily labels stay readable: every 5th day is labelled and bars scroll horizontally.
+    int visibleLabels = 0;
+    for (QObject *lbl : findAllByName(view.data(), QStringLiteral("chartDayLabel")))
+        if (lbl->property("visible").toBool()) ++visibleLabels;
+    QCOMPARE(visibleLabels, 18);
+    auto *firstBarItem = findOneByName(view.data(), QStringLiteral("chartBarItem"));
+    QVERIFY(firstBarItem);
+    auto *firstBarQItem = qobject_cast<QQuickItem *>(firstBarItem);
+    QVERIFY(firstBarQItem);
+    QQuickItem *plot = firstBarQItem->parentItem();
+    QVERIFY(plot);
+    QVERIFY(plot->width() >= 90 * 16.0);
+
+    // Costs stay per currency (never summed across currencies) and carry the currency label.
+    auto *costTotal = findOneByName(view.data(), QStringLiteral("historyTotalCost"));
+    QVERIFY(costTotal);
+    const QString costText = costTotal->property("text").toString();
+    QVERIFY2(costText.contains(QStringLiteral("$544.50")), qPrintable(costText));
+    QVERIFY2(costText.contains(QStringLiteral("30.00 EUR")), qPrintable(costText));
+    QVERIFY2(!costText.contains(QStringLiteral("574.50")), qPrintable(costText));
+    QVERIFY(costText.contains(QLatin1Char('\n')));
+    QCOMPARE(view->property("costCurrencyCount").toInt(), 2);
+
+    // Long provider/model names elide instead of stretching the rows; costs show their own currency.
+    auto *providerName = findOneByName(view.data(), QStringLiteral("providerRowName"));
+    auto *modelName = findOneByName(view.data(), QStringLiteral("modelRowName"));
+    auto *providerCost = findOneByName(view.data(), QStringLiteral("providerRowCost"));
+    QVERIFY(providerName && modelName && providerCost);
+    QVERIFY(providerName->property("elide").toInt() != 0); // elided, never overflowing
+    QVERIFY(modelName->property("elide").toInt() != 0);
+    QCOMPARE(providerCost->property("text").toString(), QStringLiteral("30.00 EUR"));
+
+    // A new snapshot while the history tab is visible reloads the data.
+    const int before = controller.historyCalls;
+    emit controller.snapshotChanged();
+    QTRY_COMPARE_WITH_TIMEOUT(controller.historyCalls, before + 1, 2000);
+    emit controller.historyReady(90, json90, QString());
+    QTRY_VERIFY_WITH_TIMEOUT(!view->property("loading").toBool(), 2000);
+
+    // Window reactivation (reloadKey) also refreshes a visible history tab.
+    view->setProperty("reloadKey", 1);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.historyCalls, before + 2, 2000);
+    emit controller.historyReady(90, json90, QString());
+    QTRY_VERIFY_WITH_TIMEOUT(!view->property("loading").toBool(), 2000);
+
+    // Hidden history tab ignores snapshot changes until it becomes visible again.
+    view->setProperty("active", false);
+    emit controller.snapshotChanged();
+    QTest::qWait(80);
+    QCOMPARE(controller.historyCalls, before + 2);
+    view->setProperty("reloadKey", 2);
+    QTest::qWait(80);
+    QCOMPARE(controller.historyCalls, before + 2); // inactive tab ignores reload keys too
+    view->setProperty("active", true);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.historyCalls, before + 3, 2000);
+
+    // Errors surface without showing the empty state and clear stale data.
+    emit controller.historyReady(90, QString(), QStringLiteral("daemon timeout"));
+    QTRY_VERIFY_WITH_TIMEOUT(!view->property("loading").toBool(), 2000);
+    QVERIFY(view->property("errorText").toString().contains(QStringLiteral("daemon timeout")));
+    QVariant emptyRet;
+    QVERIFY(QMetaObject::invokeMethod(view.data(), "showEmptyState", Q_RETURN_ARG(QVariant, emptyRet)));
+    QVERIFY(!emptyRet.toBool());
+    QVERIFY(!emptyState->property("visible").toBool());
 }
 
 QTEST_MAIN(TestLoginFlow)

@@ -366,6 +366,8 @@
   "notifPercentFormat": "%1%",
   "loadingHistory": "Loading history…",
   "historyLoadFailed": "Could not load history: ",
+  "historyEmptyTitle": "No history recorded yet",
+  "historyEmptyHint": "Usage and cost history appears after the monitor stores its first snapshot. Keep the daemon running or refresh providers, then open this tab again.",
   "exportingHistory": "Exporting…",
   "savingSettings": "Saving…",
   "savingKey": "Storing key…",
