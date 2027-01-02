@@ -5,20 +5,24 @@ Instead of brightness sliders, the compact panel shows usage bars for each AI se
 remaining allowance, reset countdowns and subscription information.
 
 [Website](https://aiusage.atomcode.pl) · [Polska wersja README](README.pl.md) · [Provider analysis](docs/PROVIDER_INTEGRATION.md) ·
-[Architecture](docs/ARCHITECTURE.md) · [Installation](docs/INSTALL.md)
+[Architecture](docs/ARCHITECTURE.md) · [Installation](docs/INSTALL.md) · [Changelog](CHANGELOG.md)
 
 ![AI Usage Monitor main panel](docs/screenshots/usage.png)
 
 ## Features
 
 - **Compact KDE Plasma 6 applet** (`io.github.atom66.aiusagemonitor`) with a panel icon,
-  popup panel, optional selected limit percentage in the panel, pin action, native
+  popup panel, optional selected limit percentage or remaining value in the panel (the
+  used/remaining mode applies to the panel, tooltip and popup), pin action, native
   Plasma Components/Kirigami theming (automatic light/dark), refresh and settings.
+  It uses the application language, localized limit names and local date/time formats.
 - **Standalone system tray application** (`aium-app`) for other Linux desktop
-  environments, sharing the same backend and design.
+  environments, sharing the same backend and design. Tray menu, tooltips and messages
+  follow the selected language.
 - **Background daemon** (`aium-daemon`, session D-Bus
-  `io.github.atom66.AIUsageMonitor`) with cache, scheduling, exponential backoff,
-  suspend/resume handling and notifications.
+  `io.github.atom66.AIUsageMonitor`) with cache, scheduling, exponential backoff
+  (including degraded responses, HTTP 403/429 and `Retry-After`), suspend/resume
+  handling and notifications.
 - **Provider capability model**: each provider declares what it can report; the UI
   adapts. Missing data is shown as “Unavailable” with the reason, never as 0%.
 - **Multiple independent limits per provider** (rolling 5-hour, daily, weekly, monthly,
@@ -28,36 +32,46 @@ remaining allowance, reset countdowns and subscription information.
   80% orange, 95% red) and a used/remaining switch.
 - **Subscriptions manager**: active subscriptions, prices, renewal dates, time to
   renewal, totals per currency (never summed across currencies without conversion),
-  and manual entry clearly marked as MANUAL vs AUTO.
+  and manual entry clearly marked as MANUAL vs AUTO. Manual dates are calendar dates
+  that stay on the same day in every time zone.
 - **History and statistics**: daily/weekly/monthly usage, costs, tokens, per-provider
-  and per-model comparison, limit history, estimated burnout projections (labelled as
-  estimates), retention settings and JSON export.
+  and per-model comparison, limit history, estimated burnout projections for the
+  current reset period (labelled as estimates), per-currency cost lines, retention
+  settings and JSON export.
 - **Native notifications** with deduplication: 80%/95%/100% thresholds, limit resets,
-  upcoming renewals, low balance, budget alerts and lost authorization — configurable
-  globally and per provider.
+  upcoming renewals, low balance, budget alerts and lost authorization — localized
+  EN/PL, configurable globally and per provider. An alert is recorded as sent only
+  after the notification was actually delivered; failed deliveries are retried.
 - **Security**: secrets only in KWallet/Secret Service (or environment variables /
   existing CLI credential files, which are read only at the user's choice), no
   telemetry, no model calls for monitoring, no purchases or subscription changes.
-  Codex/Claude OAuth refresh uses the official token endpoints under an inter-process
-  file lock, preserves unknown credential fields and writes atomically; rotating
-  Codex CLI refresh tokens are shared in place, never copied into a second store.
-- **English (default) and full Polish translation**.
+  Codex/Claude and OpenCode Go OAuth refresh uses the official token endpoints under
+  an inter-process file lock, preserves unknown credential fields and writes
+  atomically with owner-only permissions; rotating CLI refresh tokens are shared in
+  place, never copied into a second store. Service and OAuth URLs must use HTTPS
+  (plain HTTP only for localhost/private LAN), embedded credentials are rejected and
+  server-provided verification URLs must stay on the configured console origin.
+  Configuration and cache files are written atomically with private permissions; a
+  corrupt configuration is preserved as a backup and defaults are loaded with a
+  diagnostic warning.
+- **English (default) and full Polish translation** of the interface, tray menu,
+  notifications, backend messages, provider descriptions and limit names.
 
-## Verified integrations (v0.2.0)
+## Verified integrations
 
-| Provider | What is read | Auth | 0.1.0 verification |
+| Provider | What is read | Auth | Verification status |
 |---|---|---|---|
-| **OpenCode Go** | Rolling 5-hour, weekly and monthly windows + reset times from `GET /zen/go/v1/usage`; available models; local OpenCode session stats from its SQLite DB | OpenCode Console browser device sign-in, `OPENCODE_GO_API_KEY`, key file, KWallet, or existing OpenCode v2 CLI session (read-only) | **Verified live**; browser sign-in and credential fallback tested |
+| **OpenCode Go** | Rolling 5-hour, weekly and monthly windows + reset times from `GET /zen/go/v1/usage`; available models; local OpenCode session stats from its SQLite DB | OpenCode Console browser device sign-in, `OPENCODE_GO_API_KEY`, key file, KWallet, or existing OpenCode v2 CLI session (read-only) | **Verified live**; browser device flow and CLI credential fallback tested |
 | **Google Antigravity** | Gemini and Claude/GPT shared pools (5-hour + weekly), reset times, models per pool from `agy usage --json` | Existing `agy login` | **Verified live** |
-| **GitHub Copilot** | Monthly AI credits usage, tokens and per-model breakdown from the official GitHub billing API | GitHub PAT with billing/Plan read | **Verified live** |
-| **Hermes Agent** | Tokens by model/provider/project, active agents/tasks, costs when recorded; local read-only SQLite or remote read-only dashboard API | None (local) or browser PKCE sign-in (remote, tokens in KWallet) | **Verified live (local)**; remote API/parser + PKCE endpoint tested, full sign-in needs your account |
-| **OpenRouter** | Account credits, API key spend day/week/month, key cap and budgets | API key (management key for `/credits`) | Implemented + parser tested; needs key |
-| **DeepSeek API** | Prepaid balance (`/user/balance`) | API key | Implemented + parser tested; needs key |
-| **OpenAI API** | Organization costs (`/v1/organization/costs`) | Admin API key | Implemented + parser tested; needs key |
-| **Anthropic API** | Organization cost report | Admin API key | Implemented + parser tested; needs key |
-| **ChatGPT / Codex** | 5-hour/weekly Codex windows, plan, credits/reset bank and reset times + local Codex session logs | Browser sign-in from Settings (PKCE, system default browser) or existing Codex CLI login (shared safely; automatic refresh) | Implemented + parser, refresh and lock tests; live sign-in needs your account |
-| **Claude / Claude Code** | 5-hour/weekly/Opus/Sonnet windows + local Claude Code logs | Existing Claude Code login (automatic OAuth refresh) | Implemented + parser and refresh tests; needs login |
-| **Google AI Pro / Gemini API** | No public usage/quota API exists → explicit unavailable state + manual subscription | — | Unavailable by design (verified) |
+| **GitHub Copilot** | Monthly AI credits usage, tokens and per-model breakdown from the official GitHub billing API (monthly-only totals; today/week are shown as unavailable) | GitHub PAT with billing/Plan read | **Verified live** |
+| **Hermes Agent** | Tokens by model/provider/project, active agents/tasks, costs when recorded; local read-only SQLite or remote read-only dashboard API | None (local) or browser PKCE sign-in (remote, tokens in KWallet) | **Verified live (local)**; remote API/parser and PKCE endpoints tested, full sign-in needs your account |
+| **OpenRouter** | Account credits, API key spend day/week/month, key cap and budgets | API key (management key for `/credits`) | Implemented, parser tested; **credential required** |
+| **DeepSeek API** | Prepaid balance (`/user/balance`) | API key | Implemented, parser tested; **credential required** |
+| **OpenAI API** | Organization costs (`/v1/organization/costs`) | Admin API key | Implemented, parser tested; **credential required** |
+| **Anthropic API** | Organization cost report | Admin API key | Implemented, parser tested; **credential required** |
+| **ChatGPT / Codex** | 5-hour/weekly Codex windows, plan, credits/reset bank and reset times + local Codex session logs | Browser sign-in from Settings (PKCE, system default browser) or existing Codex CLI login (shared safely; automatic refresh) | Implemented + parser, refresh and lock tests; **live sign-in needs your account** |
+| **Claude / Claude Code** | 5-hour/weekly/Opus/Sonnet windows + local Claude Code logs | Existing Claude Code login (automatic OAuth refresh) | Implemented + parser and refresh tests; **login required** |
+| **Google AI Pro / Gemini API** | No public usage/quota API exists → explicit unavailable state + manual subscription | — | **Unavailable by design** (verified) |
 
 The monitor never presents ChatGPT/Claude/Google AI Pro consumer plans as paid API
 limits, never equates Gemini API limits with Google AI Pro, and never double-counts
@@ -85,9 +99,13 @@ Polish light theme, remaining-limit mode:
 - `aium-daemon` owns providers, scheduling, SQLite history (`~/.local/share/ai-usage-monitor/history.db`),
   cache (`~/.cache/ai-usage-monitor/snapshot.json`) and D-Bus API.
 - `aium-ctl` is the CLI helper (`snapshot --json`, `applet-json`, `refresh`, `diagnose`, `history`,
-  `export`, `providers`, `settings get`).
+  `export`, `providers`, `setup-info`, `settings get`).
 - `aium-app` is the standalone tray/compact panel app; uses D-Bus or in-process fallback.
-- Plasma 6 KPackage applet reads the lightweight `aium-ctl applet-json` payload (daemon/cache only, with backoff).
+- Plasma 6 KPackage applet reads the lightweight `aium-ctl applet-json` payload
+  (daemon/cache only, language-aware, with backoff) and never starts provider requests
+  from inside plasmashell.
+- One EN/PL message catalog (`i18n/en.json`, `i18n/pl.json`) is embedded in the core,
+  including backend messages and generated limit-name maps for the app and applet.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -142,35 +160,44 @@ autostart.
 - Configure API keys in **Settings → Providers** (stored in KWallet/Secret Service) or
   via environment variables such as `OPENCODE_GO_API_KEY`, `OPENROUTER_API_KEY`,
   `GH_TOKEN`, `DEEPSEEK_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`.
-- Antigravity uses the existing `agy` login. ChatGPT/Codex can be connected directly
-  from Settings (browser PKCE sign-in, or reuse an existing Codex CLI session).
-  ChatGPT/Codex and Claude Code refresh expired OAuth tokens automatically through the
-  official endpoints using a shared file lock and atomic writes; failed refreshes never
-  overwrite credentials. Local CLI token history is shown separately from quota usage.
+- Antigravity uses the existing `agy` login. ChatGPT/Codex and OpenCode Go can be
+  connected directly from Settings (browser PKCE or device sign-in, or reuse an
+  existing CLI session). ChatGPT/Codex, Claude Code and OpenCode Go refresh expired
+  OAuth tokens automatically through the official endpoints using a shared file lock
+  and atomic writes; failed refreshes never overwrite credentials. Local CLI token
+  history is shown separately from quota usage.
 - Hermes integration reads local Hermes databases or connects read-only to a Hermes
-dashboard URL you configure (browser PKCE sign-in; no address is embedded in the project).
+  dashboard URL you configure (browser PKCE sign-in; no address is embedded in the
+  project). Custom `dbPath`, `projectsDb` and `kanbanDb` paths can be configured.
 - Manual subscription price/renewal data is marked **MANUAL**; automatic data is
-  **AUTO** or **AUTO+MANUAL**.
+  **AUTO** or **AUTO+MANUAL**. Dates are validated as real calendar dates.
+- The History view refreshes when the tab or window becomes active, shows an empty
+  state instead of zero totals, keeps cost lines per currency and scales the chart by
+  tokens only.
+- Full release notes are in [CHANGELOG.md](CHANGELOG.md).
 
-## Known limitations in 0.2.0
+## Known limitations
 
-- The KDE Plasma 6 applet package is installed by CMake and its QML uses Plasma 6 /
-  Kirigami APIs, but the development host for 0.1.0 had no Plasma 6/KF6 runtime, so the
-  applet was not executed inside plasmashell; the standalone app and daemon were
-  tested for real under X11 (Xvfb) and a D-Bus session. Wayland support relies on the
-  standard Qt 6 / Plasma components and was not runtime-tested on this host.
+- The Plasma 6 applet is verified in a rootless Plasma 6 `plasmoidviewer` /
+  `plasmawindowed` runtime with synthetic snapshots (dark/light themes, English/Polish,
+  0–8 providers, expand/collapse, scrolling and 100–200% scaling); full placement inside
+  a running `plasmashell` panel and Wayland were not runtime-tested on the build host.
+  The standalone app and daemon were tested under X11 (Xvfb) and a D-Bus session.
 - OpenRouter, DeepSeek, OpenAI/Anthropic Admin APIs, Codex and Claude Code integrations
   are implemented against official/documented endpoints and covered by unit tests, but
-  live verification requires the respective credentials/CLI logins. The real ChatGPT
-  OAuth sign-in and Codex usage endpoint were probed on the build host (endpoint
-  reachable; credential-gated operations rejected fake tokens correctly), but a
-  completed account sign-in requires your browser session/account.
+  live verification requires the respective credentials/CLI logins. Codex browser PKCE
+  sign-in, token refresh and usage parsing, and OpenCode browser device flow, were
+  verified against local test servers; a completed real account sign-in requires your
+  account.
 - Google AI Pro / Gemini API usage is not publicly exposed; the app shows it as
   unavailable and accepts manual subscription details.
-- Per-model OpenRouter analytics (management API) is not queried.
-- Full remote Hermes sign-in requires your own browser login to the configured dashboard; the authorization and token endpoints are tested against the live server but a completed login is account-specific.
-- Remote Hermes over plain HTTP is accepted only for localhost/private LAN addresses; use HTTPS for public hosts.
-- The 0.2.0 setup wizard and provider manager were exercised in the standalone app under X11; the Plasma applet changes are covered by static Plasma 6 QML checks and package installation, not a live plasmashell on the build host.
+- Per-model OpenRouter analytics (management API `/api/v1/analytics/*`) is not queried.
+- Full remote Hermes sign-in requires your own browser login to the configured
+  dashboard; the authorization and token endpoints are tested against the live server
+  but a completed login is account-specific.
+- Plain `http://` is accepted only for localhost/private LAN addresses; public hosts
+  must use HTTPS. URLs with embedded credentials are rejected, and server-provided
+  verification URLs must match the configured console origin.
 
 ## License
 

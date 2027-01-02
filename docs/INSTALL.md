@@ -16,7 +16,7 @@ One command on any supported Linux distribution (downloads and verifies the late
 curl -fsSL https://aiusage.atomcode.pl/install.sh | bash
 ```
 
-The installer is public and readable at <https://aiusage.atomcode.pl/install.sh> and [`install.sh`](install.sh).
+The installer is public and readable at <https://aiusage.atomcode.pl/install.sh> and [`install.sh`](../install.sh).
 
 Uninstall later (keeps config/history/cache by default):
 
@@ -72,9 +72,12 @@ The CMake install places the KPackage in
    popup pin behavior also applies.
 5. The applet reads snapshots via `aium-ctl applet-json`, which queries the daemon
    through session D-Bus (short timeout) and falls back to the cached snapshot file.
-   It never starts a direct provider/network refresh from inside plasmashell, and it
-   backs off when the daemon is unavailable so idle polling stays lightweight.
-   It does not talk to provider APIs directly.
+   The payload contains only the data needed by the applet (providers, threshold and
+   remaining settings, application language, last sync time). It never starts a direct
+   provider/network refresh from inside plasmashell, and it backs off (60 s → 120 s →
+   300 s) when the daemon is unavailable so idle polling stays lightweight. Limit
+   names, panel/tooltip used-vs-remaining labels and dates follow the application
+   language and local time zone. It does not talk to provider APIs directly.
 
 Plasma 6/Kirigami automatically handles light/dark themes and both Wayland and X11
 sessions; the applet uses only standard Plasma Components, Kirigami theme roles and
@@ -107,9 +110,13 @@ Autostart can also be toggled in the app's Settings (`~/.config/autostart/ai-usa
 
 ## Configuration
 
-- User config: `~/.config/ai-usage-monitor/config.json` (contains no secrets).
+- User config: `~/.config/ai-usage-monitor/config.json` (contains no secrets; written
+  atomically with owner-only permissions, invalid values are rejected; a corrupt file
+  is preserved as `config.json.corrupt-<timestamp>` and defaults are loaded with a
+  diagnostic warning).
 - History database: `~/.local/share/ai-usage-monitor/history.db`.
-- Snapshot cache: `~/.cache/ai-usage-monitor/snapshot.json`.
+- Snapshot cache: `~/.cache/ai-usage-monitor/snapshot.json` (atomic, owner-only
+  permissions).
 - Secrets: KWallet (wallet `kdewallet`, folder `ai-usage-monitor`) or Secret Service
   via `secret-tool`. Environment variables and existing CLI key files are read as
   configured alternatives. On a system without KWallet/Secret Service keys are not
@@ -127,9 +134,11 @@ aium-ctl refresh <id>        # refresh only the selected provider
 aium-ctl refresh <id> --direct # fetch only that provider directly
 aium-ctl refresh --no-direct # trigger daemon refresh only
 aium-ctl diagnose            # diagnostics (never prints secrets)
+aium-ctl setup-info [--direct] # detected logins, CLI paths and install hints
 aium-ctl history 30          # history/statistics JSON (days 1-3650)
 aium-ctl export 30 out.json  # export history
 aium-ctl providers           # provider types and capabilities
+aium-ctl settings get        # current settings (no secrets)
 ```
 
 `--json` selects compact single-line JSON for every JSON command; without it the
@@ -143,22 +152,29 @@ subcommands exit with status 2; runtime failures and direct-fetch timeouts exit 
   the browser **Sign in to OpenCode Go** device flow, export `OPENCODE_GO_API_KEY`, or
   point `options.keyFile` at an existing key file. An existing OpenCode v2 CLI session
   in `~/.local/share/opencode/opencode.db` (or legacy `auth.json`) is detected read-only.
+  App-managed OAuth refresh rotates tokens under `opencode-auth.lock`; console/API URLs
+  must be HTTPS or localhost/private LAN, with no embedded credentials.
 - **OpenRouter**: `OPENROUTER_API_KEY` (management/owner key for `/credits` balance).
 - **Google Antigravity**: sign in once with `agy login`; no extra key is needed.
 - **GitHub Copilot**: `GH_TOKEN` with billing/Plan read permission, or store the token
-  in Settings.
+  in Settings. Costs are monthly totals only; today/week are shown as unavailable.
 - **Hermes Agent**: no configuration needed for local Hermes; optional custom
-  `dbPath`, `projectsDb`, `kanbanDb` in provider options.
+  `dbPath`, `projectsDb`, `kanbanDb` in provider options. Remote Hermes uses the
+  dashboard URL you configure plus browser PKCE sign-in; tokens stay in KWallet.
 - **Codex / Claude Code**: sign in from Settings with **Zaloguj / Zaloguj ponownie**
   (opens the system default browser; Codex uses official PKCE on a loopback port and
   stores the app session only in KWallet/Secret Service), or reuse an existing
   `codex login` / Claude Code session. Existing CLI sessions keep rotating refresh
-  tokens in place; refresh uses the official endpoints under a file lock and never
+  tokens in place; refresh uses the official endpoints under a file lock, re-reads
+  credentials under the lock, writes atomically with owner-only permissions and never
   overwrites credentials on failure. **Zmień konto** starts a fresh sign-in,
   **Użyj istniejącej sesji** adopts a CLI login, and **Odłącz** removes the stored
-  session.
+  session (clear errors are reported).
 - **DeepSeek / OpenAI Admin / Anthropic Admin**: store the API key (admin key for
   OpenAI/Anthropic cost reports) in Settings or via environment variables.
+- **URL policy**: service and OAuth URLs must use HTTPS; plain HTTP is accepted only
+  for localhost/private LAN addresses. Embedded credentials are rejected and a
+  server-provided verification URL must match the configured console origin.
 
 ## Troubleshooting
 

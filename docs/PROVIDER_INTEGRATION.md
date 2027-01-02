@@ -9,14 +9,14 @@ Status legend:
 
 - **Verified live** — exercised against the real service/CLI on the development host.
 - **Implemented, credential required** — official endpoint and parser implemented and
-  unit-tested with fixtures; a live account credential was not available during the
-  0.1.0 verification run.
+  unit-tested with fixtures; a live account credential was not available during
+  verification.
 - **Unavailable by design** — no public or authorized interface exists; the UI shows an
   explicit unavailable state and supports manual subscription entry.
 
-| Provider | Auth methods | Usage / remaining | Reset | Subscription info | Cost / balance | Frequency / limits | 0.1.0 status |
+| Provider | Auth methods | Usage / remaining | Reset | Subscription info | Cost / balance | Frequency / limits | Status |
 |---|---|---|---|---|---|---|---|
-| OpenCode Go | API key (`OPENCODE_GO_API_KEY`, key file, KWallet), OpenCode Console browser device sign-in, or existing CLI session (`opencode.db` / `auth.json`) | Rolling 5-hour, weekly and monthly % used + remaining | Yes (server `resetsAt`) | Price/billing not exposed by API; manual entry | Local token usage by model; subscription cost optional manual | Read-only `GET /zen/go/v1/usage` + `/models`; default 5 min poll, backoff on errors; app OAuth tokens refreshed with rotation | **Verified live; browser sign-in and fallback parser tested** |
+| OpenCode Go | API key (`OPENCODE_GO_API_KEY`, key file, KWallet), OpenCode Console browser device sign-in, or existing CLI session (`opencode.db` / `auth.json`) | Rolling 5-hour, weekly and monthly % used + remaining | Yes (server `resetsAt`) | Price/billing not exposed by API; manual entry | Local token usage by model; subscription cost optional manual | Read-only `GET /zen/go/v1/usage` + `/models`; default 5 min poll, backoff on errors; app OAuth tokens refreshed with rotation under `opencode-auth.lock`; HTTPS or local/private LAN URLs only | **Verified live**; browser device sign-in and CLI fallback parser tested |
 | OpenRouter | API key (management/owner key for account credits) | Key monthly/daily/weekly spend, key cap used/remaining, budgets | Key `limit_reset` when configured | Not exposed; manual entry | Account credits from `/api/v1/credits` (management key), key spend from `/api/v1/key` | Read-only GET; 5 min poll | **Implemented, credential required** (parser tested; missing key shown honestly) |
 | Google AI Pro / Gemini | No public OAuth/usage API | Not available via API | No | Not exposed; manual | Prepay balance only in AI Studio | Do not poll; explicit unavailable state | **Unavailable by design** (verified no public API) |
 | Google Antigravity | Existing Antigravity CLI login (`agy login`) | Shared 5-hour and weekly pools: Gemini models and Claude/GPT models | Yes (`reset_time`) | Plan name/status inferred from CLI; price/renewal not exposed → manual | No cost/balance in CLI | Runs `agy usage --json` (local CLI metadata, 0 model tokens), 5 min poll | **Verified live** |
@@ -43,7 +43,13 @@ Status legend:
   tokens are never copied to app storage and CLI databases are never written.
 - Settings also offers official OpenCode Console device sign-in (browser device code
   flow) and stores the resulting OAuth token set only in KWallet/Secret Service;
-  expired app-managed OAuth tokens are refreshed automatically with rotation.
+  expired app-managed OAuth tokens are refreshed automatically with rotation. Refresh
+  takes `opencode-auth.lock`, re-reads the stored token under the lock (reusing a
+  token already rotated by another process), writes the new token set atomically and
+  removes the lock file while still holding it.
+- Console and API URLs must be HTTPS, or HTTP only for localhost/private LAN hosts;
+  URLs with embedded credentials are rejected and the server-provided verification URL
+  must stay on the configured console origin.
 - Available models: `GET https://opencode.ai/zen/go/v1/models` (`data[].id`).
 - Local OpenCode statistics: read-only SQLite over
   `~/.local/share/opencode/opencode.db` (`session_v2` tokens, model, cost, timestamps).
@@ -60,8 +66,9 @@ Status legend:
   data and shows "account balance unavailable (management key required)" rather than
   zero.
 - Account balance is never conflated with per-key spending caps or user budgets.
-- Per-model analytics via `/api/v1/analytics/*` requires a management key; not queried
-  in 0.1.0.
+- Every parse error is reported even when `/credits` returns 403, so a partial
+  response never looks like a complete one.
+- Per-model analytics via `/api/v1/analytics/*` requires a management key; not queried.
 
 ### Google AI Pro / Gemini API
 
@@ -95,7 +102,8 @@ Status legend:
   calls the Codex usage endpoint used by the CLI
   (`https://chatgpt.com/backend-api/wham/usage`) read-only. Before expiry (5-minute
   window) and on HTTP 401 it refreshes via `https://auth.openai.com/oauth/token`
-  (JSON body as used by the official CLI) under a shared `auth.lock` file lock,
+  (JSON body as used by the official CLI) under a shared `auth.lock` file lock for
+  CLI sessions (or `codex-auth.lock` for the app session),
   re-reading the file inside the lock, preserving unknown fields and writing
   atomically with 0600 permissions. Rotating refresh tokens stay in place for CLI
   sessions. Permanent refresh rejection is reported as expired sign-in; 403, 429,
@@ -138,6 +146,8 @@ Status legend:
 - The allowance maximum and renewal date are not returned by this API; therefore the
   provider does not invent a percentage bar. It shows used AI credits and tokens, and
   a percentage bar appears only if the user defines a monthly budget or valid cap.
+- Costs are reported as monthly totals only; today and week are marked unavailable
+  instead of showing zero.
 
 ### DeepSeek API
 
@@ -164,9 +174,15 @@ Status legend:
 - Local mode (default) reads local Hermes databases
   read-only:
   - `state.db`: `session_model_usage` (tokens, requests, estimated/actual cost by model
-    and billing provider), `sessions` (daily totals, project id, cwd, activity).
+    and billing provider), `sessions` (daily totals, project id, cwd, activity; daily
+    costs use `actual_cost_usd` when greater than zero, otherwise
+    `estimated_cost_usd`).
   - `projects.db`: project names for project breakdown.
-  - `kanban.db`: running/in-progress task counts.
+  - `kanban.db`, or legacy `~/.hermes/kanban.db` and
+    `~/.hermes/kanban/boards/*/kanban.db`: counts of active (`running`/`in_progress`)
+    tasks only; task titles and bodies are never read.
+  - Paths can be overridden per provider (`dbPath`, `projectsDb`, `kanbanDb`); setup
+    detection and setup-info honour the configured database path.
 - Remote mode (optional): set the server URL in Settings/Wizard. The app uses only
   read-only `GET /api/analytics/usage?days=30` and `GET /api/status`, authenticates with
   the official native PKCE flow (`/auth/native/authorize` → loopback callback →
@@ -185,13 +201,33 @@ Status legend:
 - Default refresh: 300 seconds (configurable globally and per provider, minimum 30s).
 - On-demand refresh: user-triggered; limited to at most one request every 5 seconds
   per provider; concurrent fetches for the same provider are ignored.
-- Failures: exponential backoff starting at the refresh interval, doubling per
-  failure up to 1800 seconds; cleared on success.
+- Failures: exponential backoff `max(30, interval) * 2^(failures-1)` capped at 1800
+  seconds; treated as failures are error connections, degraded responses carrying an
+  error, HTTP 403/429 rate-limit responses, unauthorized/expired/missing-key auth and
+  unconfigured providers. A server `Retry-After` on 429/503 extends the wait when it
+  is longer than the backoff; success resets the error count.
+- Changing unrelated settings (theme, thresholds, exchange rates, budgets) or another
+  provider's configuration keeps the existing schedule and error count for unchanged
+  providers; changed provider configuration or refresh interval reschedules only that
+  provider.
+- Secrets and OAuth tokens are kept only in KWallet/Secret Service. OAuth refresh uses
+  the official token endpoints under an inter-process lock (`auth.lock`/
+  `codex-auth.lock` for Codex, `.credentials.json.lock` next to Claude credentials,
+  `opencode-auth.lock` for OpenCode Go), re-reads credentials under the lock,
+  preserves unknown fields and writes atomically with owner-only permissions (0600);
+  failed refreshes leave existing credentials untouched.
+- URLs used for API calls and OAuth flows must be HTTPS (HTTP only for
+  localhost/private LAN), reject embedded userinfo, and server-provided verification
+  URLs must share the configured console origin.
 - Cached snapshots are shown immediately after startup; local file-based providers
   (Hermes, OpenCode local stats, Antigravity CLI, Codex/Claude local logs) do not
   generate API cost.
 - Reset countdowns are rendered client-side from `resetsAt`; no API polling is needed
   between refreshes.
+- The Plasma applet polls `aium-ctl applet-json` (daemon over D-Bus with a short timeout,
+  then the cache file only), never runs a direct provider refresh inside plasmashell,
+  skips parsing/UI rebuilds when the payload is unchanged, and backs off on failures
+  (60 s → 120 s → 300 s) with a single in-flight request and watchdog.
 - Suspend/resume detection refreshes providers after a large wall-clock jump.
 
 ## Sources
