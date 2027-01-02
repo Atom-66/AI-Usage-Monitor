@@ -51,6 +51,27 @@ bool HistoryStore::open(QString *error)
     return true;
 }
 
+bool HistoryStore::openReadOnly(QString *error)
+{
+    QMutexLocker lock(&m_mutex);
+    if (m_open)
+        return true;
+    if (!QFileInfo::exists(m_path))
+        return true; // no history yet: stay closed, never create the database file
+    if (!m_db.isValid())
+        m_db = QSqlDatabase::addDatabase("QSQLITE", "aium_history");
+    m_db.setDatabaseName(m_path);
+    m_db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+    if (!m_db.open()) {
+        if (error)
+            *error = m_db.lastError().text();
+        return false;
+    }
+    m_readOnly = true;
+    m_open = true;
+    return true;
+}
+
 bool HistoryStore::ensureSchema(QString *error)
 {
     QSqlQuery q(m_db);
@@ -77,7 +98,7 @@ bool HistoryStore::ensureSchema(QString *error)
 void HistoryStore::saveSnapshotCache(const QJsonObject &snapshot)
 {
     QMutexLocker lock(&m_mutex);
-    if (!m_open)
+    if (!m_open || m_readOnly)
         return;
     QSqlQuery q(m_db);
     q.prepare("INSERT INTO snapshot_cache(key, json, updated_at) VALUES('latest', ?, ?) "
@@ -103,7 +124,7 @@ QJsonObject HistoryStore::loadSnapshotCache() const
 void HistoryStore::recordSnapshot(const ProviderSnapshot &snap)
 {
     QMutexLocker lock(&m_mutex);
-    if (!m_open)
+    if (!m_open || m_readOnly)
         return;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     QSqlQuery lq(m_db);
@@ -154,7 +175,7 @@ void HistoryStore::recordSnapshot(const ProviderSnapshot &snap)
 void HistoryStore::prune(int retentionDays)
 {
     QMutexLocker lock(&m_mutex);
-    if (!m_open)
+    if (!m_open || m_readOnly)
         return;
     const qint64 cutoff = QDateTime::currentSecsSinceEpoch() - qint64(qMax(1, retentionDays)) * 86400;
     QSqlQuery q(m_db);
@@ -349,7 +370,7 @@ bool HistoryStore::wasNotificationSent(const QString &key) const
 void HistoryStore::markNotificationSent(const QString &key)
 {
     QMutexLocker lock(&m_mutex);
-    if (!m_open)
+    if (!m_open || m_readOnly)
         return;
     QSqlQuery q(m_db);
     q.prepare("INSERT OR REPLACE INTO notifications(key, sent_at) VALUES(?, ?)");
@@ -361,7 +382,7 @@ void HistoryStore::markNotificationSent(const QString &key)
 void HistoryStore::clearNotificationSent()
 {
     QMutexLocker lock(&m_mutex);
-    if (!m_open)
+    if (!m_open || m_readOnly)
         return;
     QSqlQuery q(m_db);
     q.exec("DELETE FROM notifications");

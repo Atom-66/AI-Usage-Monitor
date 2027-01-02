@@ -19,7 +19,11 @@ public:
     ~HistoryStore();
 
     bool open(QString *error = nullptr);
+    // Opens an existing history database without creating/migrating it. When the file is
+    // absent the store stays closed (reads return empty) and nothing is written to disk.
+    bool openReadOnly(QString *error = nullptr);
     bool isOpen() const { return m_open; }
+    bool isReadOnly() const { return m_readOnly; }
     QString path() const { return m_path; }
 
     void saveSnapshotCache(const QJsonObject &snapshot);
@@ -41,6 +45,7 @@ private:
     QString m_path;
     QSqlDatabase m_db;
     bool m_open = false;
+    bool m_readOnly = false;
     mutable QMutex m_mutex;
 };
 

@@ -10,6 +10,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <memory>
@@ -882,6 +885,129 @@ private slots:
         QFile f2(cachePath);
         QVERIFY(f2.open(QIODevice::ReadOnly));
         QCOMPARE(f2.readAll(), first);
+    }
+
+    void readOnlyModeDoesNotMutateState()
+    {
+        ScopedTestEnv env;
+        const QString configPath = env.dir.path() + "/config.json";
+        const QString historyPath = env.dir.path() + "/data/history.db";
+        const QString cachePath = env.dir.path() + "/cache/snapshot.json";
+
+        ProviderSnapshot first;
+        first.id = "opencode-go";
+        first.type = "opencode-go";
+        first.name = "OpenCode Go";
+        first.connection = "online";
+        first.authStatus = "authorized";
+        first.confidence = "live";
+        first.updatedAt = QDateTime::currentDateTimeUtc();
+        first.limits.append(percentLimit("opencode-rolling", "5-hour limit", "subscription", "rolling", 20,
+                                         QDateTime::currentDateTimeUtc().addSecs(3600), "live"));
+        DailyPoint day;
+        day.date = QDate::currentDate();
+        day.model = "test-model";
+        day.inputTokens = 100;
+        day.outputTokens = 50;
+        day.requests = 1;
+        day.cost = 0.25;
+        day.currency = "USD";
+        first.daily.append(day);
+
+        // Phase 1: no config/history/cache exists yet. A read-only monitor must fetch and
+        // expose the snapshot without creating any of those files or sending notifications.
+        {
+            Monitor m;
+            m.setReadOnly(true);
+            QString err;
+            QVERIFY2(m.initialize(&err), qPrintable(err));
+            MockNotificationSender sender;
+            m.setNotificationSender(&sender);
+            QSignalSpy spy(&m, &Monitor::notification);
+
+            ProviderSnapshot alert = first;
+            alert.limits[0] = percentLimit("opencode-rolling", "5-hour limit", "subscription", "rolling", 85,
+                                           QDateTime::currentDateTimeUtc().addSecs(3600), "live");
+            m.handleSnapshotForTest(alert);
+
+            QCOMPARE(sender.attempts, 0);
+            QCOMPARE(spy.count(), 0);
+            QCOMPARE(m.notificationFailureCount(), 0);
+            QVERIFY(!m.historyStore()->isOpen());
+            QVERIFY(!QFileInfo::exists(configPath));
+            QVERIFY(!QFileInfo::exists(historyPath));
+            QVERIFY(!QFileInfo::exists(cachePath));
+            const QJsonObject payload = m.snapshotPayload();
+            QJsonObject found;
+            for (const auto &v : payload.value("providers").toArray()) {
+                if (v.toObject().value("id").toString() == "opencode-go")
+                    found = v.toObject();
+            }
+            QVERIFY(!found.isEmpty());
+            QCOMPARE(found.value("limits").toArray().first().toObject().value("percent").toDouble(), 85.0);
+        }
+
+        // Phase 2: an existing history/cache written by the daemon-like monitor is read
+        // without adding rows, dedupe entries or rewriting the snapshot cache.
+        {
+            Monitor writer;
+            QString err;
+            QVERIFY2(writer.initialize(&err), qPrintable(err));
+            writer.handleSnapshotForTest(first);
+            QVERIFY(QFileInfo::exists(historyPath));
+            QVERIFY(QFileInfo::exists(cachePath));
+        }
+        QFile cached(cachePath);
+        QVERIFY(cached.open(QIODevice::ReadOnly));
+        const QByteArray cachedBefore = cached.readAll();
+        cached.close();
+
+        {
+            Monitor m;
+            m.setReadOnly(true);
+            QString err;
+            QVERIFY2(m.initialize(&err), qPrintable(err));
+            QVERIFY(m.historyStore()->isOpen());
+            QVERIFY(m.historyStore()->isReadOnly());
+            MockNotificationSender sender;
+            m.setNotificationSender(&sender);
+            QSignalSpy spy(&m, &Monitor::notification);
+
+            ProviderSnapshot alert = first;
+            alert.updatedAt = QDateTime::currentDateTimeUtc().addSecs(5);
+            alert.limits[0] = percentLimit("opencode-rolling", "5-hour limit", "subscription", "rolling", 90,
+                                           QDateTime::currentDateTimeUtc().addSecs(3600), "live");
+            alert.daily[0].cost = 9.5;
+            m.handleSnapshotForTest(alert);
+
+            QCOMPARE(sender.attempts, 0);
+            QCOMPARE(spy.count(), 0);
+        }
+        QFile cachedAfter(cachePath);
+        QVERIFY(cachedAfter.open(QIODevice::ReadOnly));
+        QCOMPARE(cachedAfter.readAll(), cachedBefore);
+        cachedAfter.close();
+
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "readonly_verify");
+        db.setDatabaseName(historyPath);
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+        QVERIFY2(db.open(), qPrintable(db.lastError().text()));
+        QSqlQuery q(db);
+        QVERIFY(q.exec(QStringLiteral("SELECT COUNT(*), MAX(percent) FROM limit_history")));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 1);
+        QCOMPARE(q.value(1).toDouble(), 20.0);
+        QVERIFY(q.exec(QStringLiteral("SELECT COUNT(*), SUM(cost) FROM daily_usage")));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 1);
+        QCOMPARE(q.value(1).toDouble(), 0.25);
+        QVERIFY(q.exec(QStringLiteral("SELECT COUNT(*) FROM notifications")));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 0);
+        q.finish();
+        db.close();
+        db = QSqlDatabase();
+        QSqlDatabase::removeDatabase("readonly_verify");
     }
 
 private:

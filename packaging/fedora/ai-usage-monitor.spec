@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.11
+Version:        0.5.12
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.12-1
+- CLI aium-ctl: snapshot --direct is read-only (no history/cache/notification/dedupe writes), refresh --direct <providerId> refreshes only that provider, --json selects compact JSON uniformly, invalid options/arguments exit with status 2 and direct timeouts fail with status 1.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.11-1
 - Security: OpenCode Go device login and OAuth refresh now require https (or http only on localhost/private LAN) for consoleUrl/baseUrl, reject URLs with embedded credentials, and verify that the server-supplied verification URL stays on the configured console origin.
 

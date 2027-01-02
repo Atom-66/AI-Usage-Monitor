@@ -124,16 +124,22 @@ bool Monitor::initialize(QString *error)
         setupDefaultProviders();
         // A corrupt or unreadable config must be preserved before defaults replace it.
         const bool configNotPreserved = !m_configError.isEmpty() && m_configBackup.isEmpty();
-        if (!configNotPreserved && !m_settingsStore.save(m_settings, error))
+        if (!m_readOnly && !configNotPreserved && !m_settingsStore.save(m_settings, error))
             return false;
     }
     QString histErr;
-    if (!m_history.open(&histErr)) {
-        if (error)
-            *error = QStringLiteral("history database: ") + histErr;
-        return false;
+    if (m_readOnly) {
+        // Read-only inspection: read an existing history database if present, never
+        // create it, migrate it or prune it.
+        m_history.openReadOnly(&histErr);
+    } else {
+        if (!m_history.open(&histErr)) {
+            if (error)
+                *error = QStringLiteral("history database: ") + histErr;
+            return false;
+        }
+        m_history.prune(m_settings.historyRetentionDays);
     }
-    m_history.prune(m_settings.historyRetentionDays);
     // Restore cached snapshots for immediate display.
     const QJsonObject cached = m_history.loadSnapshotCache();
     for (const auto &v : cached.value("providers").toArray()) {
@@ -796,6 +802,8 @@ QString Monitor::appletJsonString() const
 
 QString Monitor::persistSnapshot()
 {
+    if (m_readOnly)
+        return {};
     const QJsonObject payload = snapshotPayload();
     m_history.saveSnapshotCache(payload);
     const QString cachePath = SettingsStore::cacheDir() + "/snapshot.json";
@@ -859,27 +867,31 @@ void Monitor::handleSnapshot(const ProviderSnapshot &incoming)
     else if (!snap.lastSuccessAt.isValid() && hadPrev)
         snap.lastSuccessAt = prev.lastSuccessAt;
 
-    const QVector<NotificationEvent> events = m_engine.evaluate(snap, *cfg, m_settings, prevPtr);
-    for (const auto &e : events) {
-        // Dedupe is confirmed only after a successful delivery; a failed send (for
-        // example no notification daemon) leaves the event eligible for the next cycle.
-        if (m_sender && m_sender->send(e)) {
-            m_engine.confirmSent(e);
-            m_notifyFailureLogged.remove(e.key);
-        } else {
-            ++m_notificationFailures;
-            if (!m_notifyFailureLogged.contains(e.key)) {
-                m_notifyFailureLogged.insert(e.key);
-                qWarning("notification not delivered for %s: %s",
-                         qPrintable(e.key), qPrintable(m_sender ? m_sender->lastError() : QString()));
+    if (!m_readOnly) {
+        const QVector<NotificationEvent> events = m_engine.evaluate(snap, *cfg, m_settings, prevPtr);
+        for (const auto &e : events) {
+            // Dedupe is confirmed only after a successful delivery; a failed send (for
+            // example no notification daemon) leaves the event eligible for the next cycle.
+            if (m_sender && m_sender->send(e)) {
+                m_engine.confirmSent(e);
+                m_notifyFailureLogged.remove(e.key);
+            } else {
+                ++m_notificationFailures;
+                if (!m_notifyFailureLogged.contains(e.key)) {
+                    m_notifyFailureLogged.insert(e.key);
+                    qWarning("notification not delivered for %s: %s",
+                             qPrintable(e.key), qPrintable(m_sender ? m_sender->lastError() : QString()));
+                }
             }
+            emit notification(e.title, e.body, e.key);
         }
-        emit notification(e.title, e.body, e.key);
     }
 
     m_snapshots.insert(snap.id, snap);
-    m_history.recordSnapshot(snap);
-    m_history.prune(m_settings.historyRetentionDays);
+    if (!m_readOnly) {
+        m_history.recordSnapshot(snap);
+        m_history.prune(m_settings.historyRetentionDays);
+    }
 
     const qint64 now = nowSecs();
     const int interval = effectiveInterval(*cfg);
@@ -904,7 +916,8 @@ void Monitor::handleSnapshot(const ProviderSnapshot &incoming)
         m_errorCount[snap.id] = 0;
         m_nextDue[snap.id] = now + interval;
     }
-    persistSnapshot();
+    if (!m_readOnly)
+        persistSnapshot();
     emit snapshotChanged();
 }
 

@@ -31,7 +31,7 @@ Ponowne uruchomienie komendy instalacyjnej wykonuje bezpieczną aktualizację do
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ai-usage-monitor_0.5.11_amd64.deb
+sudo apt install ./ai-usage-monitor_0.5.12_amd64.deb
 ```
 
 Zależności: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql, Svg,
@@ -41,7 +41,7 @@ kluczy) i `plasma-workspace` (aplet Plasma 6).
 ### Fedora
 
 ```bash
-sudo dnf install ./ai-usage-monitor-0.5.11-1.*.rpm
+sudo dnf install ./ai-usage-monitor-0.5.12-1.*.rpm
 ```
 
 ### Ręczne budowanie i instalacja
@@ -108,17 +108,25 @@ Automatyczne uruchamianie można też włączyć w Ustawieniach
 - CLI:
 
 ```bash
-aium-ctl snapshot --json
+aium-ctl snapshot --json     # migawka (demon, cache lub bezpośrednio); kompaktowy JSON
+aium-ctl snapshot            # ta sama migawka, wcięty JSON
 aium-ctl snapshot --json --no-direct
 aium-ctl applet-json
-aium-ctl snapshot --direct
-aium-ctl refresh
+aium-ctl snapshot --direct   # odczyt tylko do odczytu: bez zapisu historii/cache/powiadomień
+aium-ctl refresh             # odświeżenie przez demona (lub bezpośrednio)
+aium-ctl refresh <id>        # odśwież tylko wybranego dostawcę
+aium-ctl refresh <id> --direct # pobierz bezpośrednio tylko tego dostawcę
 aium-ctl refresh --no-direct
 aium-ctl diagnose
-aium-ctl history 30
+aium-ctl history 30          # historia/statystyki JSON (dni 1-3650)
 aium-ctl export 30 out.json
 aium-ctl providers
 ```
+
+`--json` wybiera kompaktowy jednoliniowy JSON dla każdej komendy JSON; bez niego
+wynik jest wcięty, niezależnie od źródła (demon, cache czy tryb bezpośredni).
+Nieznane opcje, błędne `days`/ścieżki i nieznane podkomendy `settings` kończą się
+kodem 2; błędy wykonania i przekroczenie czasu trybu bezpośredniego kodem 1.
 
 ## Uwierzytelnianie dostawców
 

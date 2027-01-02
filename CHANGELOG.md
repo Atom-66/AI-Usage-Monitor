@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.12 — 2027-01-02
+
+### Fixed
+- **`aium-ctl snapshot --direct` is read-only.** The CLI runs `Monitor` in read-only mode: it no longer creates config or history databases, records `limit_history`/`daily_usage`, writes the snapshot cache or notification dedupe, or sends notifications; an existing history database is opened read-only. The direct fallback of `snapshot` and direct `diagnose`/`history`/`settings get`/`providers`/`setup-info` use the same read-only mode.
+- **`aium-ctl refresh --direct <providerId>` refreshes only the selected provider** and fails with an error for an unknown or disabled id (validated read-only before any file or network work). Without an id it still refreshes all enabled providers; the daemon-backed `refresh <id>` also reports provider errors with a non-zero exit status.
+- **`--json` has one uniform meaning.** `--json` prints compact single-line JSON and the default prints indented JSON for every JSON-producing command, regardless of whether the payload came from the daemon, the cache file or a direct fetch.
+- **Argument validation and exit codes.** Unknown options, options not valid for the command, unexpected arguments, invalid `days` (integer 1-3650), invalid provider ids and unknown `settings` subcommands exit with status 2 plus a message; runtime failures and direct-fetch timeouts exit with status 1 instead of printing a partial snapshot with status 0. `AIUM_DIRECT_TIMEOUT_MS` overrides the direct fetch timeout for tests.
+
+### Added
+- Regression tests: `tests/test_ctl.py` covers read-only `snapshot --direct` (no config/history/cache/notification writes and no notification attempt), direct timeout failure, per-provider `refresh --direct`, JSON format consistency and usage-error exit codes; `test_monitor::readOnlyModeDoesNotMutateState` checks the Monitor read-only contract against fresh and pre-existing history/cache.
+
 ## 0.5.11 — 2027-01-02
 
 ### Security

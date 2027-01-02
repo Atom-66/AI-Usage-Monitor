@@ -23,6 +23,12 @@ public:
     explicit Monitor(QObject *parent = nullptr);
     ~Monitor() override;
 
+    // Read-only queries (`snapshot --direct`) must not mutate any user state: no config
+    // write, no history/cache/notification dedupe writes and no notifications sent.
+    void setReadOnly(bool readOnly) { m_readOnly = readOnly; }
+    bool isReadOnly() const { return m_readOnly; }
+    bool hasEnabledProvider(const QString &id) const { return m_providers.contains(id); }
+
     bool initialize(QString *error = nullptr);
     void start();
 
@@ -119,6 +125,7 @@ private:
     QMap<QString, int> m_loadedIntervals;
     qint64 m_lastTickWall = 0;
     bool m_autoFetch = true;
+    bool m_readOnly = false;
     std::function<qint64()> m_nowFn;
 };
 

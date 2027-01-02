@@ -31,7 +31,7 @@ Re-running the install command performs a safe upgrade to the latest stable rele
 ### Debian / Ubuntu
 
 ```bash
-sudo apt install ./ai-usage-monitor_0.5.11_amd64.deb
+sudo apt install ./ai-usage-monitor_0.5.12_amd64.deb
 ```
 
 Runtime dependencies: Qt 6 (Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Sql,
@@ -41,7 +41,7 @@ Svg, Widgets), SQLite Qt driver. Recommended: `kwallet6` (secure key storage) an
 ### Fedora
 
 ```bash
-sudo dnf install ./ai-usage-monitor-0.5.11-1.*.rpm
+sudo dnf install ./ai-usage-monitor-0.5.12-1.*.rpm
 ```
 
 ### Manual build and install
@@ -117,17 +117,25 @@ Autostart can also be toggled in the app's Settings (`~/.config/autostart/ai-usa
 - CLI helper:
 
 ```bash
-aium-ctl snapshot --json     # current snapshot (daemon, cache, or direct)
+aium-ctl snapshot --json     # current snapshot (daemon, cache, or direct); compact JSON
+aium-ctl snapshot            # same snapshot, indented JSON
 aium-ctl snapshot --json --no-direct  # daemon/cache only, never fetch directly
 aium-ctl applet-json         # lightweight applet payload (daemon/cache only)
-aium-ctl snapshot --direct   # bypass daemon/cache and fetch now
+aium-ctl snapshot --direct   # read-only fetch: no history/cache/notification writes
 aium-ctl refresh             # trigger refresh via daemon (or direct fallback)
+aium-ctl refresh <id>        # refresh only the selected provider
+aium-ctl refresh <id> --direct # fetch only that provider directly
 aium-ctl refresh --no-direct # trigger daemon refresh only
 aium-ctl diagnose            # diagnostics (never prints secrets)
-aium-ctl history 30          # history/statistics JSON
+aium-ctl history 30          # history/statistics JSON (days 1-3650)
 aium-ctl export 30 out.json  # export history
 aium-ctl providers           # provider types and capabilities
 ```
+
+`--json` selects compact single-line JSON for every JSON command; without it the
+output is indented JSON regardless of whether data came from the daemon, cache or a
+direct fetch. Unknown options, invalid `days`/paths and unknown `settings`
+subcommands exit with status 2; runtime failures and direct-fetch timeouts exit with 1.
 
 ## Provider authentication
 
