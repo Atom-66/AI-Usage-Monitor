@@ -803,6 +803,47 @@ private slots:
         QCOMPARE(loaded.settings.refreshSeconds, 300);
     }
 
+    void hermesSetupInfoRespectsCustomDbPath()
+    {
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString customDb = tmp.filePath("custom-state.db");
+        {
+            QFile f(customDb);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("placeholder");
+        }
+
+        QJsonObject sjson = m.settings().toJson();
+        QJsonArray providers = sjson.value("providers").toArray();
+        bool found = false;
+        for (int i = 0; i < providers.size(); ++i) {
+            QJsonObject p = providers[i].toObject();
+            if (p.value("type").toString() == "hermes") {
+                QJsonObject opts = p.value("options").toObject();
+                opts.insert("dbPath", customDb);
+                p.insert("options", opts);
+                providers[i] = p;
+                found = true;
+            }
+        }
+        QVERIFY(found);
+        sjson.insert("providers", providers);
+        QVERIFY2(m.updateSettings(sjson, &err), qPrintable(err));
+
+        const QJsonObject info = m.setupInfo();
+        const QJsonObject hermes = info.value("hermes").toObject();
+        QCOMPARE(hermes.value("localDbFound").toBool(), true);
+        QCOMPARE(hermes.value("localDbPath").toString(), customDb);
+        const QJsonObject providerInfo = info.value("providers").toObject()
+                                            .value(hermes.value("providerId").toString("hermes")).toObject();
+        QCOMPARE(providerInfo.value("localDbFound").toBool(), true);
+        QCOMPARE(providerInfo.value("localDbPath").toString(), customDb);
+    }
+
     void snapshotCacheIsPrivateAndAtomic()
     {
         ScopedTestEnv env;

@@ -35,6 +35,8 @@ QJsonObject codexSessionInfo();
 bool claudeAuthPresent();
 bool envPresent(const QString &name);
 
-QJsonObject detectAll();
+// hermesDbPath optionally overrides the default ~/.hermes/state.db path so a
+// custom configured Hermes database is reported consistently.
+QJsonObject detectAll(const QString &hermesDbPath = QString());
 
 } // namespace aium::Detection

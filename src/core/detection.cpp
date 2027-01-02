@@ -246,7 +246,7 @@ bool envPresent(const QString &name)
     return !qEnvironmentVariable(name.toUtf8().constData()).trimmed().isEmpty();
 }
 
-QJsonObject detectAll()
+QJsonObject detectAll(const QString &hermesDbPath)
 {
     QJsonObject o;
     const QString agy = findAntigravityCli();
@@ -275,7 +275,9 @@ QJsonObject detectAll()
              QJsonObject{{QStringLiteral("authFound"), claudeAuthPresent()},
                          {QStringLiteral("authPath"), claudePath}});
 
-    const QString hermesDb = QDir::homePath() + "/.hermes/state.db";
+    QString hermesDb = hermesDbPath.trimmed().isEmpty()
+                           ? QDir::homePath() + "/.hermes/state.db"
+                           : expandHome(hermesDbPath.trimmed());
     o.insert(QStringLiteral("hermes"),
              QJsonObject{{QStringLiteral("localDbFound"), QFileInfo::exists(hermesDb)},
                          {QStringLiteral("localDbPath"), hermesDb}});

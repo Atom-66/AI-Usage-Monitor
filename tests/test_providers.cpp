@@ -7,6 +7,7 @@
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -2242,6 +2243,129 @@ private slots:
         const ProviderSnapshot out3 = runFetch(p);
         QCOMPARE(out3.inputTokens, qint64(2000));
         QVERIFY(localstats::misses() > missesAfterFirst);
+    }
+
+    void hermesLocalStatsKanbanBoardsAndActualDailyCost()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QString stateDb = dir.filePath("state.db");
+        {
+            const QString conn = QStringLiteral("aium_test_hermes_state");
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", conn);
+                db.setDatabaseName(stateDb);
+                QVERIFY(db.open());
+                QSqlQuery q(db);
+                QVERIFY(q.exec("CREATE TABLE session_model_usage (session_id text, model text, billing_provider text, "
+                               "input_tokens integer, output_tokens integer, cache_read_tokens integer, "
+                               "reasoning_tokens integer, estimated_cost_usd real, actual_cost_usd real, api_call_count integer)"));
+                QVERIFY(q.exec("CREATE TABLE sessions (id text, project_id text, cwd text, git_repo_root text, "
+                               "started_at integer, ended_at integer, last_activity_at integer, model text, "
+                               "input_tokens integer, output_tokens integer, estimated_cost_usd real, actual_cost_usd real)"));
+                const qint64 now = QDateTime::currentSecsSinceEpoch();
+                // First session has a billed actual cost; second falls back to its estimate.
+                QVERIFY(q.exec(QStringLiteral("INSERT INTO sessions VALUES ('s1','','/tmp/proj-a','',%1,NULL,%2,'gpt-4',100,20,0.10,0.42)")
+                                   .arg(now - 60).arg(now - 10)));
+                QVERIFY(q.exec(QStringLiteral("INSERT INTO sessions VALUES ('s2','','/tmp/proj-b','',%1,NULL,%2,'claude',200,30,0.05,0)")
+                                   .arg(now - 120).arg(now - 10)));
+                QVERIFY(q.exec(QStringLiteral("INSERT INTO session_model_usage VALUES ('s1','gpt-4','openai',100,20,5,2,0.10,0.42,3)")));
+                QVERIFY(q.exec(QStringLiteral("INSERT INTO session_model_usage VALUES ('s2','claude','anthropic',200,30,0,0,0.05,0,4)")));
+                db.close();
+            }
+            QSqlDatabase::removeDatabase(conn);
+        }
+
+        auto makeKanbanDb = [](const QString &path, const QList<QPair<QString, QString>> &tasks) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile::remove(path);
+            const QString conn = QStringLiteral("aium_test_hermes_kanban_%1")
+                                     .arg(QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex()));
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", conn);
+                db.setDatabaseName(path);
+                if (!db.open())
+                    return false;
+                QSqlQuery q(db);
+                if (!q.exec("CREATE TABLE tasks (id text PRIMARY KEY, title text, body text, status text NOT NULL)"))
+                    return false;
+                int i = 0;
+                for (const auto &t : tasks) {
+                    QSqlQuery ins(db);
+                    ins.prepare("INSERT INTO tasks (id, title, body, status) VALUES (?, ?, ?, ?)");
+                    ins.addBindValue(QStringLiteral("t_%1").arg(++i));
+                    ins.addBindValue(t.first);
+                    ins.addBindValue(QStringLiteral("body"));
+                    ins.addBindValue(t.second);
+                    if (!ins.exec())
+                        return false;
+                }
+                db.close();
+            }
+            QSqlDatabase::removeDatabase(conn);
+            return true;
+        };
+
+        const QString legacyKanban = dir.filePath("kanban.db");
+        QVERIFY(makeKanbanDb(legacyKanban, {
+            {QStringLiteral("SECRET-LEGACY-TITLE"), QStringLiteral("running")},
+            {QStringLiteral("done task"), QStringLiteral("done")},
+            {QStringLiteral("archived task"), QStringLiteral("archived")},
+        }));
+        QVERIFY(makeKanbanDb(dir.filePath("kanban/boards/alpha/kanban.db"), {
+            {QStringLiteral("SECRET-TASK-TITLE"), QStringLiteral("running")},
+            {QStringLiteral("todo task"), QStringLiteral("todo")},
+        }));
+        QVERIFY(makeKanbanDb(dir.filePath("kanban/boards/beta/kanban.db"), {
+            {QStringLiteral("in progress"), QStringLiteral("in_progress")},
+        }));
+        // Corrupt board database must be skipped without failing the provider.
+        QDir().mkpath(dir.filePath("kanban/boards/broken"));
+        QVERIFY(writeFile(dir.filePath("kanban/boards/broken/kanban.db"), "not a sqlite database at all"));
+
+        ProviderConfig cfg;
+        cfg.id = "hermes";
+        cfg.type = "hermes";
+        cfg.name = "Hermes Agent";
+        cfg.options = QJsonObject{
+            {"projectsDb", dir.filePath("missing-projects.db")},
+            {"kanbanDb", legacyKanban},
+        };
+        HermesProvider p(cfg, nullptr);
+        ProviderSnapshot snap;
+        QString err;
+        QVERIFY2(p.readLocalStats(stateDb, snap, err), qPrintable(err));
+        QCOMPARE(snap.extras.value("activeTasks").toInt(), 3);
+        QCOMPARE(snap.extras.value("activeAgents").toInt(), 2);
+        // Daily cost: 0.42 (actual) + 0.05 (estimate fallback) = 0.47.
+        QVERIFY(qAbs(snap.costToday - 0.47) < 1e-6);
+        QVERIFY(qAbs(snap.costMonth - 0.47) < 1e-6);
+        double dailyTotal = 0.0;
+        for (const auto &dp : snap.daily)
+            dailyTotal += dp.cost;
+        QVERIFY(qAbs(dailyTotal - 0.47) < 1e-6);
+        // Task titles/bodies are never exposed in the snapshot.
+        const QByteArray snapJson = QJsonDocument(snap.toJson()).toJson();
+        QVERIFY(!snapJson.contains("SECRET-TASK-TITLE"));
+        QVERIFY(!snapJson.contains("SECRET-LEGACY-TITLE"));
+    }
+
+    void hermesDetectionRespectsConfiguredDbPath()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString customDb = dir.filePath("custom-hermes-state.db");
+        QVERIFY(writeFile(customDb, "placeholder"));
+
+        const QJsonObject custom = Detection::detectAll(customDb);
+        const QJsonObject hermes = custom.value("hermes").toObject();
+        QCOMPARE(hermes.value("localDbFound").toBool(), true);
+        QCOMPARE(hermes.value("localDbPath").toString(), customDb);
+
+        const QJsonObject missing = Detection::detectAll(dir.filePath("does-not-exist.db"));
+        const QJsonObject hermesMissing = missing.value("hermes").toObject();
+        QCOMPARE(hermesMissing.value("localDbFound").toBool(), false);
     }
 
     void localLogsLargeFixtureSecondPollUsesCache()

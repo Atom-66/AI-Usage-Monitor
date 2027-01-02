@@ -2,7 +2,230 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
-## 0.5.8 — 2027-01-02
+## 0.5.9 — 2027-01-02
+
+### Fixed
+- **Hermes active Kanban tasks are counted across all current board databases.** `HermesProvider::readLocalStats` sums `running`/`in_progress` tasks from the legacy `~/.hermes/kanban.db` and every `~/.hermes/kanban/boards/*/kanban.db`, opening each read-only and skipping missing or damaged databases; task titles and bodies are never exposed.
+- **Hermes daily costs prefer recorded actual cost.** Daily buckets from `sessions` sum `actual_cost_usd` when greater than zero and fall back to `estimated_cost_usd` otherwise (matching the per-model total logic), so today/week/month costs are no longer understated; older schemas without the column still fall back to estimates.
+- **Hermes setup detection respects the configured database path.** `Detection::detectAll` accepts a Hermes DB path override and `Monitor::setupInfo` passes the `dbPath` from Hermes provider configuration, so setup-info and the wizard report `localDbFound=true` for a working custom database.
+
+### Added
+- Regression tests: temporary SQLite databases covering legacy + two board Kanban databases with active tasks, corrupt board DB skipped, actual-cost daily totals with estimate fallback, snapshot does not leak task titles, and custom Hermes `dbPath` detection and `setupInfo`.
+
+# Changelog
+
+All notable changes to AI Usage Monitor are documented in this file.
+
+## 0.5.9 — 2027-01-02
+
+### Fixed
+- **Claude Code local logs no longer re-scan every file on each poll.** `readClaudeProjects` keeps an incremental per-file cache (`<dataDir>/cache/claude-local-cache.json`: path, mtime, size, birth time, byte offset and parsed records) and only parses newly appended complete lines; unchanged files are reused without being opened. Cache writes are skipped when nothing changed.
+- **Claude Code token accounting is correct.** Usage entries are deduplicated by `message.id` (falling back to `uuid`), globally across project logs, so repeated streaming entries no longer double tokens or requests; `cache_creation_input_tokens` is counted and exposed as `cacheCreationTokens` (including the provider detail cache-write row) and in the local-log details. Daily points are kept per day and model.
+- **Codex CLI session logs are dated by event time.** Cumulative `token_count` totals are converted to per-event deltas and attributed to the local day of the event's `timestamp` (file mtime only as fallback), so a session spanning midnight is split across the right days; `requests` counts token-count events instead of `daily.size()`. The same incremental mtime/size/offset cache (`codex-local-cache.json`) skips unchanged files and parses only appended lines.
+- **OpenCode Go and Hermes local SQLite statistics are cached.** The heavy `GROUP BY` aggregations are reused while the database signature (size/mtime of the database plus `-wal`/`-shm`) is unchanged, avoiding growing per-poll SQL costs; any database change invalidates the cache. Hermes time-dependent cost buckets, active session count and Kanban active task count are still recomputed cheaply on every poll.
+
+### Added
+- Regression tests: duplicate `message.id` across lines and project logs counted once, `cache_creation_input_tokens` included, unchanged logs not re-read (in-place same-size/mtime corruption still returns cached stats) and appended lines parsed incrementally for both Claude and Codex; Codex event-timestamp day attribution and request counts; Hermes and OpenCode SQLite stats cache reuse plus refresh after DB update; 1440-line/12-file fixture poll timing (first poll ~69 ms, cached poll ~8 ms locally).
+
+## 0.5.7 — 2027-01-02
+
+### Fixed
+- **History stats no longer sum costs across currencies.** `HistoryStore::historyStats` groups `daily`, `providers` and `models` rows by currency as well as by day/provider/model, emits a `currency` field on every row and never adds USD/EUR/CNY together. `HistoryView` sums and formats each currency separately (a single currency keeps the previous single-amount display), and the daily chart collapses per-currency rows into one bar per local day.
+- **History range uses local midnight.** `limit_history` queries start at local midnight (`QTimeZone::systemTimeZone()`), matching the local days used by `daily_usage`, instead of UTC midnight.
+- **Forecasts work for weekly/monthly windows and stay within the current period.** Projection points are selected from the current reset period (bounded by the previous distinct reset boundary stored in history, with small rolling drift treated as the same boundary) instead of `resets_at - 8h`; `estimated: true` is preserved.
+- **Downsampling keeps the newest sample.** Limit series are reduced to at most 120 points while always retaining the last measurement.
+
+### Added
+- Regression tests: mixed-currency rows are not merged; local-midnight range boundary; a weekly reset three days ahead yields a forecast and older-period samples are ignored; downsampling 300 points keeps the last point.
+
+## 0.5.6 — 2027-01-02
+
+### Fixed
+- **Clearing a stored key reports failures and updates the UI immediately.** `SecretStore::remove` now handles KWallet 5 (`org.kde.kwalletd5`) as well as KWallet 6 (`org.kde.kwalletd6`) and `secret-tool`, verifies `removeEntry`/`hasEntry`/`secret-tool clear` results and returns an error — never a silent success — when a backend refuses or the entry remains. `Monitor::removeProviderSecret` and `disconnectProvider` propagate that error, and after a successful removal the provider snapshot is refreshed (`authStatus=missing_key`, `connection=not_configured`, `configured=false`, unavailable reason), immediately persisted to the snapshot cache and announced with `snapshotChanged`. The app and daemon return `ERROR: <reason>` to QML, which displays it instead of claiming the key was cleared.
+- **OpenCode Go OAuth refresh is serialized across processes.** Refreshing/rotating the token set now takes an advisory `flock` on `<dataDir>/opencode-auth.lock` (removed when the refresh finishes), re-reads the stored token set inside the critical section and reuses a token already rotated by a parallel daemon/app/`aium-ctl` process instead of replaying a stale refresh token. The rotated token is saved to the secret store while the lock is held and verified by reading it back.
+- **Hermes refresh write failures are no longer silent.** `HermesProvider::saveTokenSet` returns the secret-store error; when a refreshed token cannot be persisted the snapshot reports `authStatus=unknown`, `connection=error` with the storage error in `error`/`details` instead of continuing with an unsaved session.
+
+### Added
+- Regression tests: KWallet 5/6 and `secret-tool` removal (confirmed success, idempotent missing entry, backend failures) using a private test D-Bus service and fake `secret-tool`; two concurrent OpenCode OAuth refreshes perform a single rotation and leave no lock file behind; Hermes refresh save failure propagates to the snapshot; clearing a provider secret immediately updates the snapshot and cache and emits `snapshotChanged`.
+
+## 0.5.5 — 2027-01-02
+
+### Fixed
+- **Notification dedupe no longer drops undelivered alerts.** `NotificationEngine::evaluate` now only returns event candidates and never writes the dedupe table; `Monitor` marks a notification as sent via `confirmSent` only after `NotificationSender::send` confirms the freedesktop `Notify` D-Bus call succeeded. `NotificationSender` uses a bounded synchronous call and treats both a missing `org.freedesktop.Notifications` daemon and D-Bus errors as failures, so the same alert is retried on the next evaluation instead of being permanently lost. Repeated failures for one event are logged once until delivery succeeds, and the diagnostics report a `notificationFailures` counter.
+- **Localized notification content.** Notification titles and bodies are read from the shared i18n catalogs (`i18n/en.json`, `i18n/pl.json`) according to `AppSettings.language`, including the renewal date format and percent formatting. English remains the fallback for unknown languages or keys.
+
+### Added
+- Regression tests: candidate evaluation stays unmarked until `confirmSent`, failed sender retries on later evaluations while success dedupes, and PL/EN notification content (threshold, exhausted, low balance, renewal date format, authorization loss).
+
+## 0.5.4 — 2027-01-02
+
+### Fixed
+- **Atomic, private config and cache writes.** `SettingsStore::save`, corrupt-config backups and `Monitor::persistSnapshot` now write through `QSaveFile` with `setDirectWriteFallback(false)`, owner-only `0600` file permissions and `0700` config/cache directories. A failed write leaves the previous config or snapshot untouched instead of removing it first.
+- **Corrupt configuration is preserved and reported.** When `config.json` is unreadable, invalid JSON or not a JSON object, `SettingsStore::loadWithInfo` stores the original bytes as `config.json.corrupt-<timestamp>` (0600) and returns defaults with an error; `Monitor::initialize` reports it in diagnostics (`configError`, `configBackup`) rather than overwriting the only copy silently. Defaults are written only after the backup succeeded.
+
+### Added
+- **Range validation with explicit feedback.** `AppSettings::withDefaults` now validates `refreshSeconds` (30..86400), `historyRetentionDays` (1..3650), thresholds (`0 < warn < high < critical <= 100`), non-negative exchange rates, budgets and low-balance thresholds, plus per-provider refresh intervals, and returns every normalization as a warning (`configWarnings` in diagnostics). `AppSettings::validate` and `SettingsStore::save` reject out-of-range values instead of silently rewriting them, and `Monitor::updateSettings` returns the validation error to the UI.
+- Regression tests for missing config defaults, corrupt JSON backup + diagnostics, private atomic saves (failed write keeps old file), private snapshot cache and validation boundaries.
+
+## 0.5.3 — 2027-01-02
+
+### Fixed
+- **Provider backoff now covers degraded errors.** Snapshots with `connection == "degraded"` and a non-empty error (for example Claude/Codex HTTP 403 or 429 rate limits, OpenRouter/API-key permission errors) increment the provider error counter and schedule exponential backoff (2× per failure, 30 s minimum, 1800 s cap) instead of resetting the interval and retrying every few minutes. A real success (`online`, or `degraded` without an error) still resets the counter.
+- **Retry-After is honoured.** `HttpClient` parses the `Retry-After` header (seconds or HTTP date) on 429/503 responses; Claude, Codex, OpenRouter and Hermes propagate it with rate-limit snapshots, and `Monitor` uses it for `nextDue` when it asks for a longer wait than the computed backoff (never blocking the UI).
+- **Saving unrelated settings no longer resets provider schedules.** `Monitor::reloadProviders` preserves each provider's error count and `nextDue` when its configuration and effective refresh interval are unchanged, so changing the theme, thresholds or exchange rates no longer clears backoff or triggers an immediate network fetch. Changing a provider's own settings still reloads and reschedules it.
+
+### Added
+- Regression tests in `tests/test_monitor.cpp`: degraded 403/429 backoff growth and cap, Retry-After override rules, success reset, `backoffSeconds` minimum boundary, and `updateSettings` preserving schedule/error state for unchanged providers while provider config changes still reload.
+
+## 0.5.2 — 2027-01-02
+
+### Fixed
+- **History no longer records cumulative per-model totals as today's usage.** `HistoryStore::recordSnapshot` now writes only genuine provider-reported daily series (`snapshot.daily` with a valid date) into `daily_usage`. Providers without a daily series (for example GitHub Copilot, whose billing API only exposes a month-to-date aggregate) previously had their whole month written into today's row on every poll, inflating history and losing days. Monthly usage stays in the snapshot (`models`, `costMonth`).
+- **Zero/partial snapshots can no longer wipe history.** All-zero daily rows and rows with an invalid date are skipped, so a failed or partial snapshot never overwrites an existing day's tokens/costs.
+
+### Added
+- Regression tests in `tests/test_history.cpp`: cumulative model totals without a daily series write no `daily_usage` row, a Copilot `parseAiCreditUsage` snapshot keeps `hasTokens`/`costMonth` with no daily history, and a real daily point still upserts the same day while all-zero/invalid rows are ignored.
+
+## 0.5.1 — 2027-01-02
+
+### Fixed
+- **Deterministic OpenAI and Anthropic cost parser tests.** `OpenAIProvider::parseCosts` and `AnthropicProvider::parseCosts` accept an optional reference date (defaulting to the current date, so production behavior is unchanged). Cost tests use fixed dates and cover day, week and month boundaries plus the month-start regression where a bucket 10 days ago belongs to the previous month and must not be counted in the monthly total.
+
+## 0.5.0 — 2026-12-26
+
+### Added
+- **Settings → About tab** (`O programie` in Polish): shows the current app version read from the build (`AIUM_VERSION`, same source as `aium-ctl version`), a short description, daemon connection status, clickable project website and GitHub links, and a Copy version info button for bug reports. No network calls are made when opening the tab.
+
+## 0.4.3 — 2026-12-26
+
+### Fixed
+- **Plasma applet polling no longer puts provider work in plasmashell’s polling path.** The applet now requests a compact daemon payload via `aium-ctl applet-json`; the CLI only talks to the daemon over D-Bus with a 1.2 s timeout and otherwise reads the cached snapshot file. It never falls back to a direct provider refresh (network requests, KWallet, SQLite and CLI subprocesses like `agy`) while polling from plasmashell.
+- Applet polling now allows only one in-flight request, guards it with a 12 s watchdog timeout, and backs off on failures (60 s → 120 s → 300 s, reset on success). Manual refresh uses `aium-ctl refresh --no-direct` and re-reads the snapshot after the daemon request.
+- The applet skips JSON parsing and provider model/UI rebuilds when the payload is unchanged, and the 30 s countdown timer runs only while the popup is expanded; the panel/tooltip bindings no longer re-evaluate on every countdown tick.
+- **Daemon:** added `appletJson()` (compact, deterministic payload without `providerTypes`/`subscriptions`), persisted the snapshot cache at daemon start so the applet has cached data immediately, and hardened the user unit with `Nice=5`, `CPUQuota=20%`, `MemoryHigh=192M`, `MemoryMax=256M`, `RestartSec=10` and a 5-restarts/300 s start limit (plus `TimeoutStopSec=5`).
+- **CLI:** added `aium-ctl applet-json` and `--no-direct`/`--cached` for `snapshot` and `refresh`; snapshot/applet D-Bus lookups use a 1.2 s timeout.
+
+## 0.4.2 — 2026-12-24
+
+### Fixed
+- The Plasma 6 applet header now shows the last sync time in the system’s local timezone (CET/CEST) instead of displaying the UTC hour with a hardcoded “UTC” suffix; the stored/API timestamp remains ISO 8601 UTC with an explicit `Z`.
+
+## 0.4.1 — 2026-12-23
+
+- **New brand icon:** app, tray, Plasma 6 applet, desktop entry and package icons use the new gauge mark (new full-colour icon on a dark tile and a recolourable symbolic variant kept legible at 16, 24 and 32 px).
+- **Website branding:** `aiusage.atomcode.pl` uses the new `favicon.svg`, `favicon.ico`, 16/32/48/180/192/512 px PNG icons and the 1200×630 OpenGraph image with `og:image` / `twitter:image` metadata; header, hero and footer use the updated logo.
+- **Sharper screenshots:** the six website captures were re-rendered from the running app at 2× HiDPI resolution with synthetic sample data only (no API keys or tokens) and keep their natural aspect ratio without upscaling.
+- **Docs:** README screenshot gallery uses the refreshed captures.
+
+## 0.4.0 — 2026-12-22
+
+- **Official one-command Linux installer (`install.sh`, https://aiusage.atomcode.pl/install.sh):** detects the distribution/architecture, downloads the latest stable GitHub Release, verifies the Ed25519-signed `SHA256SUMS` and package SHA-256, then installs the native `.pkg.tar.zst` package via `pacman -U` on Arch/Garuda/CachyOS/EndeavourOS/Manjaro, `.rpm` via `dnf` on Fedora or `.deb` via `apt` on Debian/Ubuntu. Re-running is idempotent and preserves user configuration/history; `--uninstall` keeps user data and `--purge` removes config, history and cache. Legacy unmanaged installs are migrated safely.
+- **Release pipeline:** every new stable release now builds and attaches the Arch package and signs `SHA256SUMS` as `SHA256SUMS.sig` (Ed25519); the website shows the installation command with a copy button and readable script link, and README/README.pl/docs document installation, updates, manual packages and uninstall.
+- **Website:** installation, compatibility and download sections show the one-command installer, copy button, Arch package and signed checksums while keeping manual `.deb`/`.rpm`/`.tar.gz` downloads.
+
+## 0.3.5 — 2026-12-22
+
+### Fixed
+- Plasma 6 applet settings buttons now open the real AI Usage Monitor settings window instead of the Plasma applet configuration dialog. The header settings icon opens Settings → Integrations, each provider’s configure/sign-in icon opens that provider’s configuration directly, and “Add provider” opens the integrations management section. The applet’s native Plasma configuration remains available from the standard KDE context menu.
+- `aium-app` is now single-instance: a second launch (for example from the applet) forwards its arguments over a local socket to the running window, which is raised and switched to the requested settings section/provider or setup wizard instead of opening another window. Added `--settings-section`, `--settings-provider` and `--settings-advanced` command-line options (environment variables still work for tests).
+
+## 0.3.4 — 2026-12-22
+
+### Fixed
+- Saving/testing an API token is no longer disabled while a browser sign-in is pending: the provider editor keeps “Save and test” usable, and using it cancels the pending browser sign-in for that provider first.
+
+## 0.3.3 — 2026-12-22
+
+### Fixed
+- OpenCode Go browser sign-in opened no usable page: the live device endpoint returns a root-relative `verification_uri_complete` (`/console/device?user_code=…&client_id=opencode-cli`), which the app passed straight to the browser. It now resolves relative verification URIs against the console origin and rejects invalid/non-HTTP(S) URLs, and the login-flow test covers the relative form.
+- Stuck “Waiting for browser sign-in…” state blocked other actions: browser login can now be cancelled from the provider details and provider editor, starting a sign-in for another provider no longer silently does nothing, and the provider editor’s busy state only applies to the provider currently signing in, so saving/testing an API token is not blocked by an abandoned browser login.
+
+## 0.3.2 — 2026-12-22
+
+### Fixed
+- `test_loginflow` no longer talks to an installed AI Usage Monitor daemon when run on a desktop with an active session bus. Previously the test only unset `DBUS_SESSION_BUS_ADDRESS`, but libdbus autolaunch still discovered the real session bus, so the app controller attached to the installed daemon and its own config; the OpenCode device-code request went to the real console instead of the mock server and the Codex callback was rejected by the daemon. The Garuda installer's test step therefore failed on machines where the daemon service was already installed and running.
+- `AppController` accepts `AIUM_FORCE_LOCAL=1` to skip session-bus daemon discovery and always use the in-process monitor; login-flow tests now set it and point `DBUS_SESSION_BUS_ADDRESS` at a private nonexistent socket.
+
+## 0.3.1 — 2026-12-22
+
+### Fixed
+- ChatGPT/Codex refresh now runs under the shared Codex `auth.lock` with a re-read inside the lock, preserving unknown fields with atomic 0600 writes; a failed refresh no longer modifies the CLI credential file. In-app browser login stores its own session in KWallet/Secret Service and shares an existing Codex CLI session in place without copying rotating refresh tokens or overwriting existing CLI auth.
+- HTTP 403/429/5xx, malformed responses and network failures are no longer reported as expired authorization: only permanent OAuth rejection (401/rejected refresh) marks expired. In-app token exchange rejects forged callback state, validates redirect/verifier fields and reports one inline failure message without tokens.
+- OpenCode Go prefers the live v2 `opencode.db` credential ahead of stale legacy `auth.json`, supports browser device sign-in with token rotation in KWallet, and no longer mislabels 403/429/5xx as expiry. Claude Code refreshes expired OAuth under a file lock and distinguishes expired OAuth from rejected API keys.
+- Added deterministic OAuth/JWT/refresh/locking, mock-provider, browser PKCE callback/state and app-session tests (`test_codexauth`, `test_loginflow`, extended `test_providers`/`test_monitor`), while retaining existing version-consistency checks.
+
+## 0.3.0 — 2026-12-22
+
+### Fixed
+- Plasma 6 applet popup: removed the horizontal scrollbar and clipping, made height content-driven and capped to the available screen work area (respecting availableScreenRect), kept header/pin and “Add provider” reachable, enabled vertical wheel/touchpad scrolling through first and last provider, fixed expand/collapse height updates, corrected used/remaining percentage math for non-100 and currency limits, removed duplicated subscription/provider names and balance, and added a compact direct “Sign in again / Configure” action for failed or unauthorized providers. Row width, spacing and alignment now follow the popup width and scale. Verified in a rootless Plasma 6 plasmoidviewer/plasmawindowed runtime across widths, scales, themes, languages and 0–8 providers.
+- Settings layout: provider list and selected-provider form are independent scroll areas; ScrollViews bind contentHeight to inner content, disable horizontal scrolling, and support mouse wheel, touchpad and keyboard (PageUp/PageDown, Ctrl+Up/Down); expanded Advanced options, Diagnostics raw JSON and footer actions are fully reachable without clipping at narrow sizes and on resize.
+- Provider details, Subscriptions, History and Setup Wizard use the same content-driven ScrollView pattern; long provider lists adapt their row budget to window height; headers/tabs/buttons wrap or elide without horizontal overflow.
+- Authorization: OpenCode Go reuses active credentials from `~/.local/share/opencode/auth.json` or the active `credential` row in `~/.local/share/opencode/opencode.db` (including `opencode-go` and `opencode` integration ids), stores OAuth tokens through the secret backend, refreshes them automatically, and supports an in-app device-code browser login that polls safely and opens the system default browser. Codex reads `~/.codex/auth.json`, refreshes expired access tokens via the OAuth token endpoint while preserving unknown fields and 0600 permissions, shows a clear re-login banner when expired, and supports PKCE browser login with a loopback callback (state/CSRF validation) writing the CLI-compatible auth file. Login failures surface one inline message instead of duplicates. Existing CLI sessions are never modified during detection; only explicit user login/refresh writes tokens.
+- Limit presentation: one bar per independent limit with used/remaining toggle, remaining amount, reset countdown, renewal date, balance/credits, and no fake 0% for unavailable data. Usage-only limits (for example Copilot AI credits) are labelled “Used: …” without a misleading cap, local CLI token statistics are collapsed under a separate “Local CLI statistics” section with an explicit disclaimer, and duplicate provider/subscription names are removed.
+- Polish localization: clearer “Widok: wykorzystane/pozostałe limity”, day pluralization in countdowns, and consistent limit/reset wording.
+- Update lifecycle: `install-garuda.sh` removes stale applet package files before install, verifies installed `aium-ctl`, applet metadata and running daemon versions, restarts the user service, clears the Plasma QML cache and restarts plasma-plasmashell when active. Added `tests/check_versions.py` to enforce CMake, applet metadata, Arch/Fedora packaging, CHANGELOG and website version consistency.
+
+## 0.2.2 — 2026-12-22
+
+### Changed
+- UI polish without a rewrite: provider lists use in-place updates instead of rebuilding every row, refresh/test actions show immediate busy feedback, and the main window adapts its initial size to the available screen, including HiDPI scaling.
+- Settings reorganised into Integrations / General / Diagnostics with consistent cards, grouped fields, compact tabs, collapsible advanced options, show/hide for secret fields and explicit loading states. Often-used provider actions are primary; technical fields are grouped and hidden by default.
+- Responsive layouts across Usage, Subscriptions, History, Settings, Wizard and Provider detail: equal-width tabs, wrapping metadata, compact narrow-width labels, flexible cards and dialogs that fit smaller screens.
+- History chart adds horizontal guides, a max-token scale, capped bar widths and hover details; subscription conversion totals are hidden when no conversion applies.
+- Plasma 6 applet: theme-aware symbolic panel icon (kept separate from the full-colour app icon), popup that auto-sizes to its content and scrolls when needed, usage/remaining percentages consistent with the toggle, localised reset countdowns, clickable provider details and clearer action tooltips.
+- Diagnostics tab shows issues as actionable rows, raw diagnostics are scrollable/copyable, and error text no longer ends with empty colon details.
+- Website screenshots and version references refreshed for 0.2.2.
+
+## 0.2.1 — 2026-12-22
+
+### Fixed
+- `test_providers` no longer assumes lowercase HTTP header spelling from Qt's network stack (Qt 6.12 emits `Authorization: Bearer ...`), so the Garuda installer's test step passes on current Qt 6.
+- `install-garuda.sh` restarts `ai-usage-monitor-daemon.service` after installing, ensuring the new daemon binary is actually used on update instead of an already-running older process.
+
+## 0.2.0 — 2026-12-22
+
+### Added
+- First-run setup wizard (auto-opened on fresh install and from the header/empty state): choose services, reuse detected CLI logins, enter only required keys, install missing components, test connections, and fill manual subscription fields. Settings can be reopened with `aium-app --wizard` or the ✨ header button.
+- Unified provider management in Settings: status, authorization method, existing-session reuse, API key storage, component install/retry detection, login, test connection, re-authorization, account switching, disconnect/remove, and detailed diagnostics.
+- Provider setup detection API (`aium-ctl setup-info`, D-Bus `setupInfo`) for OpenCode CLI sessions, Antigravity CLI (`agy`, including Snap paths), local Hermes DB, Codex/Claude Code sessions and API-key environment variables; exposes booleans/sources only, never secret values.
+- Remote Hermes read-only integration: configurable HTTPS server URL (HTTP only for localhost/private LAN), read-only `GET /api/analytics/usage` and `/api/status`, browser sign-in using the official native PKCE flow (`/auth/native/authorize` → loopback callback → `/auth/native/token`), automatic refresh-token rotation, tokens stored only in KWallet/Secret Service. No Hermes address is hardcoded and no databases are exposed or copied.
+- OpenRouter setup guidance: secured API key field, key page link, automatic validation on save/test, scope note, and clear connected/error status.
+- Antigravity CLI manager: finds `agy` outside `PATH`, installs the official CLI on user confirmation (no admin rights), refreshes detection, and starts official `agy login`.
+- Compact icon-only header actions with tooltips; Polish/English UI consistency; single source for status/error messages.
+
+### Changed
+- Main Usage view shows only configured services; unconfigured providers no longer occupy space or show duplicate errors. Technical diagnostics stay in Settings.
+- Provider rows/cards and detail views are more compact; duplicate provider names/source/percent labels were removed; remaining/used values are distinct and toggle-aware.
+- Subscriptions view lists only configured providers and uses clearer plan/currency wording.
+- Plasma 6 applet rebuilt around PlasmaComponents 3 / Kirigami: native pin toggle (`Pin panel`), working Settings action via `Plasmoid.internalAction("configure")`, theme-aware icons/colors, compact header with icon tooltips, configured-only provider list, usage bars with reset countdowns, “Add provider”/setup-wizard entry, and Polish labels for limits/statuses.
+- Package metadata, PKGBUILD and RPM spec bumped to 0.2.0; tests now cover i18n parity and remote Hermes parsing/auth plus setup flow.
+
+## 0.1.0 — 2026-12-22
+
+Initial functional release.
+
+### Added
+
+- Modular C++20 / Qt 6 backend with a provider capability model and shared snapshot data model.
+- Verified live integrations:
+  - OpenCode Go subscription windows (rolling 5-hour, weekly, monthly) with reset times, available model list and local OpenCode session statistics.
+  - Google Antigravity / Google AI Pro quotas from the existing Antigravity CLI (`agy usage --json`), including separate Gemini and Claude/GPT shared pools.
+  - GitHub Copilot monthly AI credits, tokens and per-model usage from the official GitHub billing API.
+  - Hermes Agent local statistics: tokens and cost by model/provider/project, active sessions/tasks.
+- Credential-ready integrations following documented official APIs:
+  - OpenRouter credits, API key spend caps and budgets.
+  - DeepSeek API balance.
+  - OpenAI organization costs (Admin API key).
+  - Anthropic organization cost report (Admin API key).
+  - ChatGPT / Codex usage from an existing Codex CLI OAuth session plus local Codex logs.
+  - Claude / Claude Code plan limits from an existing Claude Code OAuth session plus local logs.
+  - Google AI Pro / Gemini API explicit unavailable state (no public usage API; no fabricated values).
+- Session D-Bus daemon (`aium-daemon`), CLI (`aium-ctl`), standalone system tray app (`aium-app`) and native KDE Plasma 6 applet package (`io.github.atom66.aiusagemonitor`).
+- Compact UI with provider cards, non-interactive limit bars, configurable thresholds, used/remaining switch, detail view, subscriptions manager with manual entry, history/forecast view and settings window.
+- SQLite history with retention, JSON export, notification deduplication with threshold/reset/renewal/low-balance/auth alerts.
+- English (default) and Polish translations.
+- GPL-3.0-or-later license, CMake build, CTest unit tests, CPack DEB/RPM/TGZ packaging, GitHub Actions CI and release workflow.
+## 0.5.9 — 2027-01-02
 
 ### Fixed
 - **Claude Code local logs no longer re-scan every file on each poll.** `readClaudeProjects` keeps an incremental per-file cache (`<dataDir>/cache/claude-local-cache.json`: path, mtime, size, birth time, byte offset and parsed records) and only parses newly appended complete lines; unchanged files are reused without being opened. Cache writes are skipped when nothing changed.

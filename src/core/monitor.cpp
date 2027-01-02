@@ -461,7 +461,22 @@ QJsonObject Monitor::providerTypes() const
 
 QJsonObject Monitor::setupInfo() const
 {
-    QJsonObject o = Detection::detectAll();
+    auto expandHome = [](QString path) {
+        if (path.startsWith("~/"))
+            path = QDir::homePath() + path.mid(1);
+        return path;
+    };
+    QString hermesDbPath;
+    for (const auto &cfg : m_settings.providers) {
+        if (cfg.type != "hermes")
+            continue;
+        const QString configured = cfg.options.value("dbPath").toString().trimmed();
+        if (!configured.isEmpty()) {
+            hermesDbPath = expandHome(configured);
+            break;
+        }
+    }
+    QJsonObject o = Detection::detectAll(hermesDbPath);
     o.insert("onboardingComplete", m_settings.onboardingComplete);
     QJsonObject providers;
     for (const auto &cfg : m_settings.providers) {
@@ -472,6 +487,12 @@ QJsonObject Monitor::setupInfo() const
             const QString baseUrl = cfg.options.value("baseUrl").toString().trimmed();
             p.insert("baseUrl", baseUrl);
             p.insert("remoteConfigured", !baseUrl.isEmpty());
+            const QString configuredDb = cfg.options.value("dbPath").toString().trimmed();
+            if (!configuredDb.isEmpty()) {
+                const QString dbPath = expandHome(configuredDb);
+                p.insert("localDbFound", QFileInfo::exists(dbPath));
+                p.insert("localDbPath", dbPath);
+            }
         }
         const auto it = m_snapshots.constFind(cfg.id);
         bool hasSecret = false;

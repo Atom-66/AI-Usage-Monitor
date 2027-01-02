@@ -4,9 +4,11 @@
 #include "core/secretstore.h"
 
 #include <QAtomicInt>
+#include <QDir>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -162,12 +164,26 @@ bool HermesProvider::readLocalStats(const QString &dbPath, ProviderSnapshot &sna
             if (!anyPositiveCost)
                 markUnavailable(local, "costs", QStringLiteral("Hermes records $0.00 cost for subscription-backed routes; no billed cost available locally"));
 
-            // Daily usage from session totals (per day and model).
+            // Daily usage from session totals (per day and model). Use the
+            // recorded actual cost when present, falling back to the estimate.
             QSqlQuery dq(db);
-            if (dq.exec("SELECT date(started_at,'unixepoch') AS d, COALESCE(model,'(unknown)'), "
-                        "SUM(input_tokens), SUM(output_tokens), SUM(estimated_cost_usd), COUNT(*) "
-                        "FROM sessions WHERE started_at IS NOT NULL "
-                        "AND started_at >= strftime('%s','now','-89 days') GROUP BY d, model ORDER BY d")) {
+            const QString dailySql =
+                QStringLiteral("SELECT date(started_at,'unixepoch') AS d, COALESCE(model,'(unknown)'), "
+                               "SUM(input_tokens), SUM(output_tokens), "
+                               "SUM(CASE WHEN COALESCE(actual_cost_usd,0) > 0 THEN actual_cost_usd "
+                               "ELSE COALESCE(estimated_cost_usd,0) END), COUNT(*) "
+                               "FROM sessions WHERE started_at IS NOT NULL ");
+            const QString dailyTail = QStringLiteral(" AND started_at >= strftime('%s','now','-89 days') "
+                                                     "GROUP BY d, model ORDER BY d");
+            bool dailyOk = dq.exec(dailySql + dailyTail);
+            if (!dailyOk) {
+                // Older schemas lack actual_cost_usd: fall back to estimates.
+                dailyOk = dq.exec(QStringLiteral("SELECT date(started_at,'unixepoch') AS d, COALESCE(model,'(unknown)'), "
+                                                 "SUM(input_tokens), SUM(output_tokens), "
+                                                 "SUM(COALESCE(estimated_cost_usd,0)), COUNT(*) "
+                                                 "FROM sessions WHERE started_at IS NOT NULL ") + dailyTail);
+            }
+            if (dailyOk) {
                 while (dq.next()) {
                     DailyPoint dp;
                     dp.date = QDate::fromString(dq.value(0).toString(), Qt::ISODate);
@@ -262,22 +278,50 @@ bool HermesProvider::readLocalStats(const QString &dbPath, ProviderSnapshot &sna
         closeConn(conn);
     }
 
-    // Active Kanban tasks (running / in_progress).
+    // Active Kanban tasks (running / in_progress) across the legacy database
+    // and every current board database. Missing or damaged databases are
+    // skipped read-only; task contents are never exposed.
     const QString kanbanDb = expandPath(optionString("kanbanDb", "~/.hermes/kanban.db"));
-    if (QFileInfo::exists(kanbanDb)) {
-        const QString kconn = openReadOnly(kanbanDb);
-        if (!kconn.isEmpty()) {
-            {
-                QSqlDatabase kdb = QSqlDatabase::database(kconn, false);
-                QSqlQuery kq(kdb);
-                if (kq.exec("SELECT COUNT(*) FROM tasks WHERE status IN ('running','in_progress')")) {
-                    if (kq.next())
-                        snap.extras.insert("activeTasks", kq.value(0).toInt());
+    QString boardsDir = optionString("kanbanBoardsDir").trimmed();
+    if (boardsDir.isEmpty())
+        boardsDir = QFileInfo(kanbanDb).absolutePath() + "/kanban/boards";
+    boardsDir = expandPath(boardsDir);
+    QStringList kanbanDbs{kanbanDb};
+    const QDir boardsRoot(boardsDir);
+    if (boardsRoot.exists()) {
+        const QFileInfoList entries = boardsRoot.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QFileInfo &entry : entries)
+            kanbanDbs.append(entry.absoluteFilePath() + "/kanban.db");
+    }
+    QSet<QString> seenKanbanDbs;
+    int activeTasks = 0;
+    bool anyKanbanDb = false;
+    for (const QString &path : kanbanDbs) {
+        if (path.trimmed().isEmpty() || !QFileInfo::exists(path))
+            continue;
+        const QString canonical = QFileInfo(path).canonicalFilePath().isEmpty()
+                                      ? QFileInfo(path).absoluteFilePath()
+                                      : QFileInfo(path).canonicalFilePath();
+        if (seenKanbanDbs.contains(canonical))
+            continue;
+        seenKanbanDbs.insert(canonical);
+        const QString kconn = openReadOnly(path);
+        if (kconn.isEmpty())
+            continue;
+        {
+            QSqlDatabase kdb = QSqlDatabase::database(kconn, false);
+            QSqlQuery kq(kdb);
+            if (kq.exec(QStringLiteral("SELECT COUNT(*) FROM tasks WHERE status IN ('running','in_progress')"))) {
+                if (kq.next()) {
+                    activeTasks += kq.value(0).toInt();
+                    anyKanbanDb = true;
                 }
             }
-            closeConn(kconn);
         }
+        closeConn(kconn);
     }
+    if (anyKanbanDb)
+        snap.extras.insert("activeTasks", activeTasks);
     return true;
 }
 
