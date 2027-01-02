@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/aium-i18n">
+        <file alias="en.json">../../i18n/en.json</file>
+        <file alias="pl.json">../../i18n/pl.json</file>
+    </qresource>
+</RCC>

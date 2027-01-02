@@ -346,5 +346,21 @@
   "configureAction": "Configure",
   "localStatistics": "Local CLI statistics",
   "localStatsNotice": "Informational local CLI token statistics; these are not current subscription limit usage.",
-  "now": "now"
+  "now": "now",
+  "notifExhaustedTitle": "%1 limit exhausted",
+  "notifExhaustedBody": "%1 is at %2.",
+  "notifCriticalTitle": "%1 at %2",
+  "notifCriticalBody": "%1 has reached %2.",
+  "notifThresholdTitle": "%1 at %2",
+  "notifThresholdBody": "%1 is at %2.",
+  "notifResetTitle": "%1 limit reset",
+  "notifResetBody": "%1 was reset (now at %2).",
+  "notifLowBalanceTitle": "%1 balance is low",
+  "notifLowBalanceBody": "Remaining balance: %1 %2 (threshold %3).",
+  "notifRenewalTitle": "%1 subscription renews soon",
+  "notifRenewalBody": "%1 renews on %2.",
+  "notifAuthTitle": "%1 authorization lost",
+  "notifAuthBody": "Re-authenticate %1 to resume monitoring.",
+  "notifDateFormat": "yyyy-MM-dd HH:mm",
+  "notifPercentFormat": "%1%"
 }

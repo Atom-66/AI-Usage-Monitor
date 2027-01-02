@@ -6,6 +6,7 @@
 
 #include <QFile>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -91,6 +92,7 @@ private slots:
         const auto events1 = engine.evaluate(s, cfg, settings, &prev);
         QCOMPARE(events1.size(), 1);
         QCOMPARE(events1[0].kind, QString("threshold"));
+        engine.confirmSent(events1[0]);
         const auto events2 = engine.evaluate(s, cfg, settings, &prev);
         QCOMPARE(events2.size(), 0); // deduped
 
@@ -102,6 +104,7 @@ private slots:
         const auto events3 = engine.evaluate(s100, cfg, settings, &s);
         QCOMPARE(events3.size(), 1);
         QCOMPARE(events3[0].kind, QString("exhausted"));
+        engine.confirmSent(events3[0]);
 
         // Reset: new reset timestamp with previous high usage -> reset notification.
         ProviderSnapshot after = prev;
@@ -110,6 +113,7 @@ private slots:
         const auto events4 = engine.evaluate(after, cfg, settings, &s100);
         QCOMPARE(events4.size(), 1);
         QCOMPARE(events4[0].kind, QString("reset"));
+        engine.confirmSent(events4[0]);
 
         // Low balance and renewal and auth loss.
         ProviderSnapshot bal = prev;
@@ -121,6 +125,8 @@ private slots:
         cfg.lowBalanceThreshold = 5.0;
         const auto events5 = engine.evaluate(bal, cfg, settings, &prev);
         QCOMPARE(events5.size(), 3);
+        for (const auto &e : events5)
+            engine.confirmSent(e);
         const auto events6 = engine.evaluate(bal, cfg, settings, &prev);
         QCOMPARE(events6.size(), 0);
 
@@ -128,6 +134,145 @@ private slots:
         settings.notificationsEnabled = false;
         engine.resetDedupe();
         QCOMPARE(engine.evaluate(bal, cfg, settings, &prev).size(), 0);
+    }
+
+    void notificationCandidatesWaitForDeliveryConfirmation()
+    {
+        QTemporaryDir dir;
+        HistoryStore store(dir.path() + "/history.db");
+        QVERIFY(store.open());
+        NotificationEngine engine(&store);
+        ProviderConfig cfg;
+        cfg.id = "opencode-go";
+        cfg.type = "opencode-go";
+        AppSettings settings;
+        settings.notificationsEnabled = true;
+        settings.language = "en";
+
+        ProviderSnapshot prev;
+        prev.id = "opencode-go";
+        prev.name = "OpenCode Go";
+        prev.authStatus = "authorized";
+        LimitInfo pl = percentLimit("rolling", "5-hour limit", "subscription", "rolling", 50,
+                                    QDateTime::fromSecsSinceEpoch(1797900000, Qt::UTC), "live");
+        prev.limits.append(pl);
+        ProviderSnapshot s = prev;
+        s.limits[0].percent = 85;
+        s.limits[0].used = 85;
+        s.limits[0].remaining = 15;
+        s.limits[0].hasPercent = true;
+
+        // A candidate is reported on every evaluation until delivery is confirmed.
+        const auto first = engine.evaluate(s, cfg, settings, &prev);
+        QCOMPARE(first.size(), 1);
+        QVERIFY(!store.wasNotificationSent(first[0].key));
+        const auto retry = engine.evaluate(s, cfg, settings, &prev);
+        QCOMPARE(retry.size(), 1);
+        QCOMPARE(retry[0].key, first[0].key);
+        QVERIFY(!store.wasNotificationSent(first[0].key));
+        engine.confirmSent(first[0]);
+        QVERIFY(store.wasNotificationSent(first[0].key));
+        QCOMPARE(engine.evaluate(s, cfg, settings, &prev).size(), 0);
+    }
+
+    void notificationContentIsLocalized()
+    {
+        ProviderConfig cfg;
+        cfg.id = "opencode-go";
+        cfg.type = "opencode-go";
+        cfg.lowBalanceThreshold = 5.0;
+        ProviderSnapshot prev;
+        prev.id = "opencode-go";
+        prev.type = "opencode-go";
+        prev.name = "OpenCode Go";
+        prev.authStatus = "authorized";
+        LimitInfo pl = percentLimit("rolling", "5-hour limit", "subscription", "rolling", 50,
+                                    QDateTime::fromSecsSinceEpoch(1797900000, Qt::UTC), "live");
+        prev.limits.append(pl);
+
+        auto eventsFor = [&](const QString &language, const ProviderSnapshot &snap,
+                             const ProviderSnapshot *previous, AppSettings *outSettings) {
+            QTemporaryDir dir;
+            HistoryStore store(dir.path() + "/history.db");
+            store.open();
+            NotificationEngine engine(&store);
+            AppSettings settings;
+            settings.notificationsEnabled = true;
+            settings.language = language;
+            if (outSettings)
+                *outSettings = settings;
+            return engine.evaluate(snap, cfg, settings, previous);
+        };
+
+        ProviderSnapshot threshold = prev;
+        threshold.limits[0].percent = 85;
+        threshold.limits[0].used = 85;
+        threshold.limits[0].remaining = 15;
+        threshold.limits[0].hasPercent = true;
+
+        ProviderSnapshot exhausted = threshold;
+        exhausted.limits[0].percent = 100;
+        exhausted.limits[0].used = 100;
+        exhausted.limits[0].remaining = 0;
+
+        ProviderSnapshot rich = prev;
+        rich.hasBalance = true;
+        rich.balanceAmount = 1.0;
+        rich.balanceCurrency = "USD";
+        rich.subscription.renewsAt = QDateTime::currentDateTimeUtc().addSecs(2 * 86400);
+        rich.authStatus = "expired";
+
+        const auto plT = eventsFor("pl", threshold, &prev, nullptr);
+        QCOMPARE(plT.size(), 1);
+        QVERIFY2(plT[0].title.contains("OpenCode Go: 85%"), qPrintable(plT[0].title));
+        QVERIFY2(plT[0].body.contains("wykorzystano 85%"), qPrintable(plT[0].body));
+
+        const auto plE = eventsFor("pl", exhausted, &threshold, nullptr);
+        QCOMPARE(plE.size(), 1);
+        QVERIFY2(plE[0].title.contains("limit wyczerpany"), qPrintable(plE[0].title));
+        QVERIFY2(plE[0].body.contains("wykorzystano 100%"), qPrintable(plE[0].body));
+
+        const auto plRich = eventsFor("pl", rich, &prev, nullptr);
+        QCOMPARE(plRich.size(), 3);
+        QString lowBody, renewalTitle, renewalBody, authTitle;
+        for (const auto &e : plRich) {
+            if (e.kind == "low_balance")
+                lowBody = e.body;
+            else if (e.kind == "renewal") {
+                renewalTitle = e.title;
+                renewalBody = e.body;
+            } else if (e.kind == "auth")
+                authTitle = e.title;
+        }
+        QVERIFY2(lowBody.contains("Pozostałe saldo: 1.00 USD (próg 5.00)."), qPrintable(lowBody));
+        QVERIFY2(renewalTitle.contains("subskrypcja wkrótce się odnowi"), qPrintable(renewalTitle));
+        QVERIFY2(renewalBody.contains("odnawia się"), qPrintable(renewalBody));
+        QVERIFY2(QRegularExpression("\\d{2}\\.\\d{2}\\.\\d{4} \\d{2}:\\d{2}").match(renewalBody).hasMatch(),
+                 qPrintable(renewalBody));
+        QVERIFY2(authTitle.contains("utracono autoryzację"), qPrintable(authTitle));
+
+        const auto enT = eventsFor("en", threshold, &prev, nullptr);
+        QCOMPARE(enT.size(), 1);
+        QVERIFY2(enT[0].title.contains("OpenCode Go at 85%"), qPrintable(enT[0].title));
+        QVERIFY2(enT[0].body.contains("5-hour limit is at 85%"), qPrintable(enT[0].body));
+
+        const auto enE = eventsFor("en", exhausted, &threshold, nullptr);
+        QCOMPARE(enE.size(), 1);
+        QVERIFY2(enE[0].title.contains("limit exhausted"), qPrintable(enE[0].title));
+        QVERIFY2(enE[0].body.contains("is at 100%"), qPrintable(enE[0].body));
+
+        const auto enRich = eventsFor("en", rich, &prev, nullptr);
+        QCOMPARE(enRich.size(), 3);
+        for (const auto &e : enRich) {
+            if (e.kind == "low_balance")
+                QVERIFY2(e.body.contains("Remaining balance: 1.00 USD (threshold 5.00)."), qPrintable(e.body));
+            else if (e.kind == "renewal") {
+                QVERIFY2(e.title.contains("subscription renews soon"), qPrintable(e.title));
+                QVERIFY2(QRegularExpression("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}").match(e.body).hasMatch(),
+                         qPrintable(e.body));
+            } else if (e.kind == "auth")
+                QVERIFY2(e.title.contains("authorization lost"), qPrintable(e.title));
+        }
     }
 
     void forecastIsEstimated()

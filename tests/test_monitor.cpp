@@ -55,6 +55,20 @@ struct ScopedTestEnv {
     }
 };
 
+class MockNotificationSender : public NotificationSender {
+public:
+    bool result = true;
+    int attempts = 0;
+    QVector<NotificationEvent> sent;
+    bool send(const NotificationEvent &event) override
+    {
+        ++attempts;
+        sent.append(event);
+        m_lastError = result ? QString() : QStringLiteral("mock: notification daemon unavailable");
+        return result;
+    }
+};
+
 QString testIdTokenStub()
 {
     const QJsonObject header{{"alg", "none"}, {"typ", "JWT"}};
@@ -150,6 +164,8 @@ private slots:
         QVERIFY(m.updateSettings(sjson, &err));
 
         QSignalSpy spy(&m, &Monitor::notification);
+        MockNotificationSender sender;
+        m.setNotificationSender(&sender);
         ProviderSnapshot snap;
         snap.id = "opencode-go";
         snap.type = "opencode-go";
@@ -203,6 +219,60 @@ private slots:
         QVERIFY(firstCount >= 1);
         m.handleSnapshotForTest(snap);
         QCOMPARE(spy.count(), firstCount);
+    }
+
+    void notificationSendFailureRetriesUntilConfirmed()
+    {
+        ScopedTestEnv env;
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+        QJsonObject sjson = m.settings().toJson();
+        sjson.insert("language", "pl");
+        QVERIFY(m.updateSettings(sjson, &err));
+        MockNotificationSender sender;
+        sender.result = false;
+        m.setNotificationSender(&sender);
+        QSignalSpy spy(&m, &Monitor::notification);
+
+        ProviderSnapshot snap;
+        snap.id = "opencode-go";
+        snap.type = "opencode-go";
+        snap.name = "OpenCode Go";
+        snap.connection = "online";
+        snap.authStatus = "authorized";
+        snap.confidence = "live";
+        snap.updatedAt = QDateTime::currentDateTimeUtc();
+        snap.limits.append(percentLimit("opencode-rolling", "5-hour limit", "subscription", "rolling", 85,
+                                        QDateTime::currentDateTimeUtc().addSecs(3600), "live"));
+
+        // Delivery fails (e.g. no notification daemon): no dedupe entry is written.
+        m.handleSnapshotForTest(snap);
+        QCOMPARE(sender.attempts, 1);
+        QCOMPARE(spy.count(), 1);
+        const QString key = spy.at(0).at(2).toString();
+        QVERIFY(!key.isEmpty());
+        QVERIFY(!m.historyStore()->wasNotificationSent(key));
+        QCOMPARE(m.notificationFailureCount(), 1);
+        QVERIFY2(sender.sent.last().body.contains("wykorzystano 85%"), qPrintable(sender.sent.last().body));
+
+        // The next evaluation retries the same alert instead of losing it permanently.
+        m.handleSnapshotForTest(snap);
+        QCOMPARE(sender.attempts, 2);
+        QCOMPARE(spy.count(), 2);
+        QVERIFY(!m.historyStore()->wasNotificationSent(key));
+        QCOMPARE(m.notificationFailureCount(), 2);
+
+        // Once the send succeeds the dedupe entry is recorded and no duplicate follows.
+        sender.result = true;
+        m.handleSnapshotForTest(snap);
+        QCOMPARE(sender.attempts, 3);
+        QCOMPARE(spy.count(), 3);
+        QVERIFY(m.historyStore()->wasNotificationSent(key));
+        QCOMPARE(m.notificationFailureCount(), 2);
+        m.handleSnapshotForTest(snap);
+        QCOMPARE(sender.attempts, 3);
+        QCOMPARE(spy.count(), 3);
     }
 
     void subscriptionsTotalsStayPerCurrency()

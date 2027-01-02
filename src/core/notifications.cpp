@@ -7,8 +7,69 @@
 #include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDate>
+#include <QFile>
+#include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSet>
+
+static void aiumInitCoreResources()
+{
+    Q_INIT_RESOURCE(core_i18n);
+}
 
 namespace aium {
+
+namespace {
+
+const QHash<QString, QString> &translationCatalog(const QString &language)
+{
+    static QHash<QString, QHash<QString, QString>> cache;
+    const QString lang = language.startsWith(QLatin1String("pl"), Qt::CaseInsensitive)
+                             ? QStringLiteral("pl")
+                             : QStringLiteral("en");
+    auto it = cache.find(lang);
+    if (it != cache.end())
+        return it.value();
+    QHash<QString, QString> catalog;
+    static bool resourcesReady = false;
+    if (!resourcesReady) {
+        aiumInitCoreResources();
+        resourcesReady = true;
+    }
+    QFile file(QStringLiteral(":/aium-i18n/%1.json").arg(lang));
+    if (file.open(QIODevice::ReadOnly)) {
+        const QJsonObject obj = QJsonDocument::fromJson(file.readAll()).object();
+        for (auto it2 = obj.constBegin(); it2 != obj.constEnd(); ++it2)
+            catalog.insert(it2.key(), it2.value().toString());
+    }
+    return cache.insert(lang, catalog).value();
+}
+
+QString applyArgs(QString text, const QStringList &args)
+{
+    const int count = qMin(args.size(), 9);
+    for (int i = count - 1; i >= 0; --i) {
+        const QString placeholder = QStringLiteral("%") + QString::number(i + 1);
+        text.replace(placeholder, args.at(i));
+    }
+    return text;
+}
+
+} // namespace
+
+QString notificationText(const QString &language, const QString &key, const QStringList &args)
+{
+    const QHash<QString, QString> &catalog = translationCatalog(language);
+    QString text = catalog.value(key);
+    if (text.isEmpty() && !language.startsWith(QLatin1String("en"), Qt::CaseInsensitive)) {
+        const QHash<QString, QString> &fallback = translationCatalog(QStringLiteral("en"));
+        text = fallback.value(key);
+    }
+    if (text.isEmpty())
+        text = key;
+    return applyArgs(text, args);
+}
 
 NotificationEngine::NotificationEngine(HistoryStore *store) : m_store(store) {}
 
@@ -16,6 +77,17 @@ void NotificationEngine::resetDedupe()
 {
     if (m_store)
         m_store->clearNotificationSent();
+}
+
+void NotificationEngine::confirmSent(const NotificationEvent &event)
+{
+    confirmSent(event.key);
+}
+
+void NotificationEngine::confirmSent(const QString &key)
+{
+    if (m_store && !key.isEmpty())
+        m_store->markNotificationSent(key);
 }
 
 QVector<NotificationEvent> NotificationEngine::evaluate(const ProviderSnapshot &snap, const ProviderConfig &cfg,
@@ -36,13 +108,21 @@ QVector<NotificationEvent> NotificationEngine::evaluate(const ProviderSnapshot &
     const double critPct = n.value("criticalPercent").toDouble(95.0);
     const double budgetPct = n.value("budgetPercent").toDouble(80.0);
     const QString providerName = snap.name.isEmpty() ? snap.id : snap.name;
+    const QString lang = settings.language;
+    const QString dateFormat = notificationText(lang, QStringLiteral("notifDateFormat"));
 
+    QSet<QString> batchKeys;
     auto emitOnce = [&](const QString &key, const QString &kind, const QString &title, const QString &body) {
+        if (batchKeys.contains(key))
+            return;
         if (m_store && m_store->wasNotificationSent(key))
             return;
-        if (m_store)
-            m_store->markNotificationSent(key);
+        batchKeys.insert(key);
         out.append(NotificationEvent{key, snap.id, kind, title, body});
+    };
+    auto percentText = [&](double pct) {
+        return notificationText(lang, QStringLiteral("notifPercentFormat"),
+                                {QString::number(pct, 'f', 0)});
     };
 
     auto resetEpoch = [](const LimitInfo &l) -> qint64 {
@@ -60,18 +140,19 @@ QVector<NotificationEvent> NotificationEngine::evaluate(const ProviderSnapshot &
         if (wantThresholds) {
             if (l.percent >= 100.0) {
                 emitOnce(QStringLiteral("exhausted:%1:%2:%3").arg(snap.id, l.id).arg(re),
-                         "exhausted", QStringLiteral("%1 limit exhausted").arg(providerName),
-                         QStringLiteral("%1 is at %2%%.").arg(limitName).arg(l.percent, 0, 'f', 0));
+                         "exhausted",
+                         notificationText(lang, QStringLiteral("notifExhaustedTitle"), {providerName}),
+                         notificationText(lang, QStringLiteral("notifExhaustedBody"), {limitName, percentText(l.percent)}));
             } else if (l.percent >= criticalThreshold) {
                 emitOnce(QStringLiteral("critical:%1:%2:%3").arg(snap.id, l.id).arg(re),
                          threshold >= 95 ? "threshold" : "budget",
-                         QStringLiteral("%1 at %2%").arg(providerName).arg(l.percent, 0, 'f', 0),
-                         QStringLiteral("%1 has reached %2%.").arg(limitName).arg(l.percent, 0, 'f', 0));
+                         notificationText(lang, QStringLiteral("notifCriticalTitle"), {providerName, percentText(l.percent)}),
+                         notificationText(lang, QStringLiteral("notifCriticalBody"), {limitName, percentText(l.percent)}));
             } else if (l.percent >= threshold) {
                 emitOnce(QStringLiteral("%1:%2:%3:%4").arg(scopeTag, snap.id, l.id).arg(re),
                          l.scope == "budget" ? "budget" : "threshold",
-                         QStringLiteral("%1 at %2%").arg(providerName).arg(l.percent, 0, 'f', 0),
-                         QStringLiteral("%1 is at %2%.").arg(limitName).arg(l.percent, 0, 'f', 0));
+                         notificationText(lang, QStringLiteral("notifThresholdTitle"), {providerName, percentText(l.percent)}),
+                         notificationText(lang, QStringLiteral("notifThresholdBody"), {limitName, percentText(l.percent)}));
             }
         }
         if (wantResets && previous) {
@@ -81,8 +162,9 @@ QVector<NotificationEvent> NotificationEngine::evaluate(const ProviderSnapshot &
                 if (pl.resetsAt.isValid() && l.resetsAt.isValid()
                     && pl.resetsAt != l.resetsAt && pl.hasPercent && pl.percent >= 80.0) {
                     emitOnce(QStringLiteral("reset:%1:%2:%3").arg(snap.id, l.id).arg(l.resetsAt.toSecsSinceEpoch()),
-                             "reset", QStringLiteral("%1 limit reset").arg(providerName),
-                             QStringLiteral("%1 was reset (now at %2%).").arg(limitName).arg(l.percent, 0, 'f', 0));
+                             "reset",
+                             notificationText(lang, QStringLiteral("notifResetTitle"), {providerName}),
+                             notificationText(lang, QStringLiteral("notifResetBody"), {limitName, percentText(l.percent)}));
                 }
             }
         }
@@ -92,20 +174,22 @@ QVector<NotificationEvent> NotificationEngine::evaluate(const ProviderSnapshot &
         && snap.balanceAmount <= cfg.lowBalanceThreshold) {
         const QString day = QDate::currentDate().toString(Qt::ISODate);
         emitOnce(QStringLiteral("balance:%1:%2").arg(snap.id, day), "low_balance",
-                 QStringLiteral("%1 balance is low").arg(providerName),
-                 QStringLiteral("Remaining balance: %1 %2 (threshold %3).")
-                     .arg(snap.balanceAmount, 0, 'f', 2).arg(snap.balanceCurrency)
-                     .arg(cfg.lowBalanceThreshold, 0, 'f', 2));
+                 notificationText(lang, QStringLiteral("notifLowBalanceTitle"), {providerName}),
+                 notificationText(lang, QStringLiteral("notifLowBalanceBody"),
+                                  {QString::number(snap.balanceAmount, 'f', 2), snap.balanceCurrency,
+                                   QString::number(cfg.lowBalanceThreshold, 'f', 2)}));
     }
 
     if (wantRenewals && snap.subscription.renewsAt.isValid()) {
         const qint64 secs = QDateTime::currentDateTimeUtc().secsTo(snap.subscription.renewsAt);
         if (secs >= 0 && secs <= 3 * 86400) {
+            const QString renewsAt = snap.subscription.renewsAt.toLocalTime().toString(dateFormat);
             emitOnce(QStringLiteral("renewal:%1:%2").arg(snap.id, snap.subscription.renewsAt.toUTC().toString(Qt::ISODate)),
-                     "renewal", QStringLiteral("%1 subscription renews soon").arg(providerName),
-                     QStringLiteral("%1 renews on %2.")
-                         .arg(snap.subscription.name.isEmpty() ? providerName : snap.subscription.name,
-                              snap.subscription.renewsAt.toLocalTime().toString("yyyy-MM-dd HH:mm")));
+                     "renewal",
+                     notificationText(lang, QStringLiteral("notifRenewalTitle"), {providerName}),
+                     notificationText(lang, QStringLiteral("notifRenewalBody"),
+                                      {snap.subscription.name.isEmpty() ? providerName : snap.subscription.name,
+                                       renewsAt}));
         }
     }
 
@@ -113,8 +197,9 @@ QVector<NotificationEvent> NotificationEngine::evaluate(const ProviderSnapshot &
         && (previous->authStatus == "authorized")
         && (snap.authStatus == "unauthorized" || snap.authStatus == "expired")) {
         emitOnce(QStringLiteral("auth:%1:%2").arg(snap.id, QDate::currentDate().toString(Qt::ISODate)),
-                 "auth", QStringLiteral("%1 authorization lost").arg(providerName),
-                 QStringLiteral("Re-authenticate %1 to resume monitoring.").arg(providerName));
+                 "auth",
+                 notificationText(lang, QStringLiteral("notifAuthTitle"), {providerName}),
+                 notificationText(lang, QStringLiteral("notifAuthBody"), {providerName}));
     }
     return out;
 }
@@ -131,8 +216,11 @@ bool NotificationSender::dbusAvailable()
 
 bool NotificationSender::send(const NotificationEvent &event)
 {
-    if (!dbusAvailable())
+    m_lastError.clear();
+    if (!dbusAvailable()) {
+        m_lastError = QStringLiteral("notification daemon (org.freedesktop.Notifications) is not running");
         return false;
+    }
     QDBusMessage msg = QDBusMessage::createMethodCall(
         "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
         "org.freedesktop.Notifications", "Notify");
@@ -141,8 +229,16 @@ bool NotificationSender::send(const NotificationEvent &event)
     hints.insert("desktop-entry", "ai-usage-monitor");
     msg << QStringLiteral("AI Usage Monitor") << uint(0) << QStringLiteral("ai-usage-monitor")
         << event.title << event.body << actions << hints << int(8000);
-    const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::NoBlock);
-    return reply.type() != QDBusMessage::ErrorMessage;
+    // Synchronous call with a bounded timeout so the delivery result is actually
+    // known: the dedupe entry may only be written once the daemon accepted the alert.
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, 2000);
+    if (reply.type() != QDBusMessage::ReplyMessage) {
+        m_lastError = reply.type() == QDBusMessage::ErrorMessage
+                          ? reply.errorMessage()
+                          : QStringLiteral("notification D-Bus call timed out or was rejected");
+        return false;
+    }
+    return true;
 }
 
 } // namespace aium

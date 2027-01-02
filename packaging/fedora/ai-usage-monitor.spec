@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.4
+Version:        0.5.5
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.5-1
+- Notifications: dedupe is recorded only after a confirmed send (synchronous D-Bus result), failed deliveries such as a missing notification daemon are retried instead of being lost, recovery is silent (logged once per event), and notification titles/bodies plus date/percent formats follow the app language (EN/PL).
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.4-1
 - Config/cache safety: atomic QSaveFile writes with 0600 files and 0700 directories, corrupt config preserved as config.json.corrupt-<timestamp> and reported in diagnostics, strict range validation for refresh/retention/thresholds/budgets/rates instead of silent rewrites.
 

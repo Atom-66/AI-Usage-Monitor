@@ -2,6 +2,15 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.5 — 2027-01-02
+
+### Fixed
+- **Notification dedupe no longer drops undelivered alerts.** `NotificationEngine::evaluate` now only returns event candidates and never writes the dedupe table; `Monitor` marks a notification as sent via `confirmSent` only after `NotificationSender::send` confirms the freedesktop `Notify` D-Bus call succeeded. `NotificationSender` uses a bounded synchronous call and treats both a missing `org.freedesktop.Notifications` daemon and D-Bus errors as failures, so the same alert is retried on the next evaluation instead of being permanently lost. Repeated failures for one event are logged once until delivery succeeds, and the diagnostics report a `notificationFailures` counter.
+- **Localized notification content.** Notification titles and bodies are read from the shared i18n catalogs (`i18n/en.json`, `i18n/pl.json`) according to `AppSettings.language`, including the renewal date format and percent formatting. English remains the fallback for unknown languages or keys.
+
+### Added
+- Regression tests: candidate evaluation stays unmarked until `confirmSent`, failed sender retries on later evaluations while success dedupes, and PL/EN notification content (threshold, exhausted, low balance, renewal date format, authorization loss).
+
 ## 0.5.4 — 2027-01-02
 
 ### Fixed

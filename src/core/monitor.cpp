@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QSet>
+#include <QDebug>
 #include <algorithm>
 #include <cmath>
 
@@ -63,10 +64,6 @@ Monitor::Monitor(QObject *parent)
 {
     m_timer.setInterval(5000);
     connect(&m_timer, &QTimer::timeout, this, &Monitor::tick);
-    connect(this, &Monitor::notification, this,
-            [this](const QString &title, const QString &body, const QString &key) {
-                m_sender.send(NotificationEvent{key, {}, {}, title, body});
-            });
 }
 
 Monitor::~Monitor()
@@ -835,8 +832,22 @@ void Monitor::handleSnapshot(const ProviderSnapshot &incoming)
         snap.lastSuccessAt = prev.lastSuccessAt;
 
     const QVector<NotificationEvent> events = m_engine.evaluate(snap, *cfg, m_settings, prevPtr);
-    for (const auto &e : events)
+    for (const auto &e : events) {
+        // Dedupe is confirmed only after a successful delivery; a failed send (for
+        // example no notification daemon) leaves the event eligible for the next cycle.
+        if (m_sender && m_sender->send(e)) {
+            m_engine.confirmSent(e);
+            m_notifyFailureLogged.remove(e.key);
+        } else {
+            ++m_notificationFailures;
+            if (!m_notifyFailureLogged.contains(e.key)) {
+                m_notifyFailureLogged.insert(e.key);
+                qWarning("notification not delivered for %s: %s",
+                         qPrintable(e.key), qPrintable(m_sender ? m_sender->lastError() : QString()));
+            }
+        }
         emit notification(e.title, e.body, e.key);
+    }
 
     m_snapshots.insert(snap.id, snap);
     m_history.recordSnapshot(snap);
@@ -913,6 +924,7 @@ QJsonObject Monitor::diagnostics() const
     o.insert("persistentSecretBackend", m_secrets.persistentBackendAvailable());
     o.insert("dbusSession", QDBusConnection::sessionBus().isConnected());
     o.insert("notificationDaemon", NotificationSender::dbusAvailable());
+    o.insert("notificationFailures", m_notificationFailures);
     o.insert("configError", m_configError);
     o.insert("configBackup", m_configBackup);
     QJsonArray configWarnings;

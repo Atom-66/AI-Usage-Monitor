@@ -10,6 +10,7 @@
 #include <QMap>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 
 namespace aium {
@@ -54,6 +55,9 @@ public:
 
     HistoryStore *historyStore() { return &m_history; }
     SecretStore *secretStore() { return &m_secrets; }
+    // Overrides the notification transport (tests use a mock sender). Not owned.
+    void setNotificationSender(NotificationSender *sender) { m_sender = sender ? sender : &m_defaultSender; }
+    int notificationFailureCount() const { return m_notificationFailures; }
 
     // Test hooks
     void setNowProvider(std::function<qint64()> nowFn) { m_nowFn = std::move(nowFn); }
@@ -95,7 +99,10 @@ private:
     SecretStore m_secrets;
     HistoryStore m_history;
     NotificationEngine m_engine;
-    NotificationSender m_sender;
+    NotificationSender m_defaultSender;
+    NotificationSender *m_sender = &m_defaultSender;
+    int m_notificationFailures = 0;
+    QSet<QString> m_notifyFailureLogged;
     AppSettings m_settings;
     QString m_configError;
     QString m_configBackup;

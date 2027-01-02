@@ -346,5 +346,21 @@
   "configureAction": "Skonfiguruj",
   "localStatistics": "Lokalne statystyki CLI",
   "localStatsNotice": "Informacyjne lokalne statystyki tokenów CLI; nie są bieżącym wykorzystaniem limitów subskrypcji.",
-  "now": "teraz"
+  "now": "teraz",
+  "notifExhaustedTitle": "%1: limit wyczerpany",
+  "notifExhaustedBody": "%1: wykorzystano %2.",
+  "notifCriticalTitle": "%1: %2",
+  "notifCriticalBody": "%1: osiągnięto %2.",
+  "notifThresholdTitle": "%1: %2",
+  "notifThresholdBody": "%1: wykorzystano %2.",
+  "notifResetTitle": "%1: limit zresetowany",
+  "notifResetBody": "%1 został zresetowany (teraz %2).",
+  "notifLowBalanceTitle": "%1: niskie saldo",
+  "notifLowBalanceBody": "Pozostałe saldo: %1 %2 (próg %3).",
+  "notifRenewalTitle": "%1: subskrypcja wkrótce się odnowi",
+  "notifRenewalBody": "%1 odnawia się %2.",
+  "notifAuthTitle": "%1: utracono autoryzację",
+  "notifAuthBody": "Uwierzytelnij ponownie %1, aby wznowić monitorowanie.",
+  "notifDateFormat": "dd.MM.yyyy HH:mm",
+  "notifPercentFormat": "%1%"
 }
