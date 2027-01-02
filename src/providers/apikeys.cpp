@@ -112,7 +112,8 @@ Capability OpenAIProvider::declaredCapabilities() const
     return c;
 }
 
-bool OpenAIProvider::parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error)
+bool OpenAIProvider::parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error,
+                                const QDate &today)
 {
     if (!doc.isObject()) {
         error = QStringLiteral("invalid JSON response");
@@ -123,7 +124,6 @@ bool OpenAIProvider::parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap
         error = QStringLiteral("costs response contains no buckets");
         return false;
     }
-    const QDate today = QDate::currentDate();
     const QDate weekStart = today.addDays(-6);
     const QDate monthStart(today.year(), today.month(), 1);
     double totalToday = 0, totalWeek = 0, totalMonth = 0;
@@ -232,7 +232,8 @@ Capability AnthropicProvider::declaredCapabilities() const
     return c;
 }
 
-bool AnthropicProvider::parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error)
+bool AnthropicProvider::parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error,
+                                   const QDate &today)
 {
     if (!doc.isObject()) {
         error = QStringLiteral("invalid JSON response");
@@ -243,7 +244,6 @@ bool AnthropicProvider::parseCosts(const QJsonDocument &doc, ProviderSnapshot &s
         error = QStringLiteral("cost report contains no data buckets");
         return false;
     }
-    const QDate today = QDate::currentDate();
     const QDate weekStart = today.addDays(-6);
     const QDate monthStart(today.year(), today.month(), 1);
     double totalToday = 0, totalWeek = 0, totalMonth = 0;

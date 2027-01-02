@@ -2,6 +2,11 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.1 — 2027-01-02
+
+### Fixed
+- **Deterministic OpenAI and Anthropic cost parser tests.** `OpenAIProvider::parseCosts` and `AnthropicProvider::parseCosts` accept an optional reference date (defaulting to the current date, so production behavior is unchanged). Cost tests use fixed dates and cover day, week and month boundaries plus the month-start regression where a bucket 10 days ago belongs to the previous month and must not be counted in the monthly total.
+
 ## 0.5.0 — 2026-12-26
 
 ### Added

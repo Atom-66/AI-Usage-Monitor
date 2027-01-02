@@ -21,6 +21,7 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlError>
+#include <QTimeZone>
 #include <QtTest>
 
 using namespace aium;
@@ -565,16 +566,34 @@ private slots:
         QCOMPARE(s.balanceAmount, 2.5);
     }
 
+    static qint64 costBucketStart(const QDate &day)
+    {
+        // Noon UTC keeps the local calendar date stable in every test timezone.
+        return QDateTime(day, QTime(12, 0), QTimeZone::utc()).toSecsSinceEpoch();
+    }
+
+    static QJsonDocument openAiCostsDoc(const QList<QPair<QDate, double>> &buckets)
+    {
+        QJsonArray data;
+        for (const auto &bucket : buckets) {
+            data.append(QJsonObject{
+                {"start_time", double(costBucketStart(bucket.first))},
+                {"results", QJsonArray{QJsonObject{
+                    {"amount", QJsonObject{{"value", bucket.second}, {"currency", "usd"}}}}}}});
+        }
+        return QJsonDocument(QJsonObject{{"object", "page"}, {"data", data}});
+    }
+
     void openAiCosts()
     {
+        const QDate today(2027, 1, 12);
         ProviderSnapshot s;
         QString err;
-        const qint64 now = QDateTime::currentSecsSinceEpoch();
-        const QJsonDocument doc = jd(QString(R"({"object":"page","data":[
-            {"start_time":%1,"results":[{"amount":{"value":0.12,"currency":"usd"}}]},
-            {"start_time":%2,"results":[{"amount":{"value":1.50,"currency":"usd"}}]}]})")
-                                        .arg(now).arg(now - 10 * 86400).toUtf8().constData());
-        QVERIFY(OpenAIProvider::parseCosts(doc, s, err));
+        const QJsonDocument doc = openAiCostsDoc({
+            {today, 0.12},
+            {today.addDays(-10), 1.50},
+        });
+        QVERIFY(OpenAIProvider::parseCosts(doc, s, err, today));
         QVERIFY(s.hasCosts);
         QCOMPARE(s.costToday, 0.12);
         QCOMPARE(s.costWeek, 0.12);
@@ -582,16 +601,75 @@ private slots:
         QCOMPARE(s.daily.size(), 2);
     }
 
-    void anthropicCosts()
+    void openAiCostsMonthBoundaries()
     {
+        // 2027-01-05: week starts 2026-12-30, month starts 2027-01-01.
+        const QDate today(2027, 1, 5);
         ProviderSnapshot s;
         QString err;
-        const QDate today = QDate::currentDate();
-        const QString start = QDateTime(today, QTime(0, 0), Qt::UTC).toString(Qt::ISODate);
+        const QJsonDocument doc = openAiCostsDoc({
+            {today, 0.12},
+            {QDate(2026, 12, 31), 0.30},
+            {QDate(2026, 12, 26), 1.50},
+        });
+        QVERIFY(OpenAIProvider::parseCosts(doc, s, err, today));
+        QVERIFY(s.hasCosts);
+        QCOMPARE(s.costToday, 0.12);
+        QCOMPARE(s.costWeek, 0.42);
+        QCOMPARE(s.costMonth, 0.12);
+        QCOMPARE(s.daily.size(), 3);
+    }
+
+    void openAiCostsEarlyMonthRegression()
+    {
+        // Regression: on days 1-10, "10 days ago" falls in the previous month and
+        // must not be added to costMonth.
+        const QDate today(2027, 1, 5);
+        const QDate tenDaysAgo = today.addDays(-10);
+        QVERIFY(tenDaysAgo.month() != today.month());
+        ProviderSnapshot s;
+        QString err;
+        const QJsonDocument doc = openAiCostsDoc({
+            {today, 0.12},
+            {tenDaysAgo, 1.50},
+        });
+        QVERIFY(OpenAIProvider::parseCosts(doc, s, err, today));
+        QVERIFY(s.hasCosts);
+        QCOMPARE(s.costToday, 0.12);
+        QCOMPARE(s.costWeek, 0.12);
+        QCOMPARE(s.costMonth, 0.12);
+        QCOMPARE(s.daily.size(), 2);
+    }
+
+    void openAiCostsWeekBoundary()
+    {
+        // 2027-01-12: week starts 2027-01-06; 2027-01-05 is outside the week but in month.
+        const QDate today(2027, 1, 12);
+        ProviderSnapshot s;
+        QString err;
+        const QJsonDocument doc = openAiCostsDoc({
+            {today, 0.12},
+            {QDate(2027, 1, 6), 0.30},
+            {QDate(2027, 1, 5), 0.40},
+        });
+        QVERIFY(OpenAIProvider::parseCosts(doc, s, err, today));
+        QVERIFY(s.hasCosts);
+        QCOMPARE(s.costToday, 0.12);
+        QCOMPARE(s.costWeek, 0.42);
+        QCOMPARE(s.costMonth, 0.82);
+        QCOMPARE(s.daily.size(), 3);
+    }
+
+    void anthropicCosts()
+    {
+        const QDate today(2027, 1, 5);
+        ProviderSnapshot s;
+        QString err;
+        const QString start = QDateTime(today, QTime(12, 0), QTimeZone::utc()).toString(Qt::ISODate);
         const QJsonDocument doc = jd(QString(R"({"data":[
             {"starting_at":"%1","results":[{"amount":"0.40","currency":"USD"},{"amount":0.10,"currency":"USD"}]}]})")
                                         .arg(start).toUtf8().constData());
-        QVERIFY(AnthropicProvider::parseCosts(doc, s, err));
+        QVERIFY(AnthropicProvider::parseCosts(doc, s, err, today));
         QVERIFY(s.hasCosts);
         QCOMPARE(s.costToday, 0.5);
         QCOMPARE(s.costMonth, 0.5);

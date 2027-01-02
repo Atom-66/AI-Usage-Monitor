@@ -219,7 +219,8 @@ public:
     Capability declaredCapabilities() const override;
     void fetch(Done done) override;
 
-    static bool parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error);
+    static bool parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error,
+                           const QDate &today = QDate::currentDate());
 
 private:
     HttpClient m_http;
@@ -235,7 +236,8 @@ public:
     Capability declaredCapabilities() const override;
     void fetch(Done done) override;
 
-    static bool parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error);
+    static bool parseCosts(const QJsonDocument &doc, ProviderSnapshot &snap, QString &error,
+                           const QDate &today = QDate::currentDate());
 
 private:
     HttpClient m_http;
