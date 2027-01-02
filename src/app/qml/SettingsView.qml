@@ -353,12 +353,13 @@ Rectangle {
         root.testProvider(root.selectedId);
     }
     function clearSelectedKey() {
+        // The Main view reports success or the storage error through secretStatus.
+        root.secretStatus = H.t(root.strings, "testingConnection");
         root.clearSecret(root.selectedId);
-        root.secretStatus = H.t(root.strings, "keyCleared");
     }
     function disconnectSelected() {
+        root.secretStatus = H.t(root.strings, "testingConnection");
         root.disconnectProvider(root.selectedId);
-        root.secretStatus = H.t(root.strings, "keyCleared");
     }
     function removeSelected() {
         var id = root.selectedId;

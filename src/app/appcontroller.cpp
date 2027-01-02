@@ -1195,8 +1195,12 @@ QString AppController::setSecret(const QString &providerId, const QString &secre
 
 QString AppController::clearSecret(const QString &providerId)
 {
-    if (m_useLocal && m_local)
-        return m_local->removeProviderSecret(providerId) ? "OK" : "ERROR";
+    if (m_useLocal && m_local) {
+        QString error;
+        if (!m_local->removeProviderSecret(providerId, &error))
+            return QStringLiteral("ERROR: ") + (error.isEmpty() ? QStringLiteral("could not clear key") : error);
+        return QStringLiteral("OK");
+    }
     return daemonCall("clearSecret", {providerId}, 3000);
 }
 

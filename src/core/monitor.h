@@ -49,7 +49,7 @@ public:
     void refreshAll(bool manual = true);
 
     QString setProviderSecret(const QString &providerId, const QString &secret, QString *error = nullptr);
-    bool removeProviderSecret(const QString &providerId);
+    bool removeProviderSecret(const QString &providerId, QString *error = nullptr);
     QString addProvider(const QString &type, QString *error = nullptr);
     bool removeProvider(const QString &id);
 
@@ -89,6 +89,7 @@ private:
     void scheduleProvider(const QString &id, bool immediate);
     qint64 nowSecs() const;
     void handleSnapshot(const ProviderSnapshot &snap);
+    void applyClearedSecretState(const ProviderConfig &cfg, Provider *prov);
     QJsonArray providersPayload(QDateTime *lastSync) const;
     void applyPolicy(ProviderSnapshot &snap, const ProviderConfig &cfg) const;
     const ProviderConfig *findConfig(const QString &id) const;

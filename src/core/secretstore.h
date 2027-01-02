@@ -15,6 +15,9 @@ namespace aium {
  *   3. Secret Service via the `secret-tool` helper (libsecret)
  *   4. In-process memory only when AIUM_ALLOW_MEMORY_SECRETS=1 (tests/headless)
  *
+ * Removal checks every available backend (KWallet 6, KWallet 5 and secret-tool)
+ * and only reports success when each backend confirms the entry is gone.
+ *
  * Secrets are never written to configuration files, logs or snapshots.
  */
 class SecretStore : public QObject {
@@ -32,8 +35,10 @@ public:
 private:
     QString kwalletGet(const QString &key, const QString &service, const QString &interface) const;
     bool kwalletSet(const QString &key, const QString &value, QString *error);
+    bool kwalletRemove(const QString &key, const QString &service, const QString &iface, QString *error) const;
     QString secretToolGet(const QString &key) const;
     bool secretToolSet(const QString &key, const QString &value, QString *error);
+    bool secretToolRemove(const QString &key, QString *error);
     bool toolExists(const QString &name) const;
 
     mutable QMap<QString, QString> m_memory;

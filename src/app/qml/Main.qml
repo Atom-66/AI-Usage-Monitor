@@ -489,7 +489,10 @@ ApplicationWindow {
                     statusMessage.text = msg;
                 }
                 onClearSecret: function (id) {
-                    controller.clearSecret(id);
+                    var res = controller.clearSecret(id);
+                    var msg = res === "OK" ? t("keyCleared") : res;
+                    settingsView.secretStatus = msg;
+                    statusMessage.text = res === "OK" ? "" : res;
                 }
                 onTestProvider: function (id) {
                     var res = controller.refreshProvider(id);
@@ -531,9 +534,15 @@ ApplicationWindow {
                     }
                 }
                 onDisconnectProvider: function (id) {
-                    controller.clearSecret(id);
-                    window.saveProviderPatch(id, { enabled: false });
-                    settingsView.secretStatus = t("keyCleared");
+                    var res = controller.clearSecret(id);
+                    if (res === "OK") {
+                        window.saveProviderPatch(id, { enabled: false });
+                        settingsView.secretStatus = t("keyCleared");
+                        statusMessage.text = "";
+                    } else {
+                        settingsView.secretStatus = res;
+                        statusMessage.text = res;
+                    }
                 }
             }
         }

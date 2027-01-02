@@ -4,6 +4,8 @@
 #include "core/codexauth.h"
 #include "core/secretstore.h"
 
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -402,6 +404,81 @@ QByteArray bearerOf(const MockHttp::Request &r)
     return r.headers.value("authorization").toUtf8();
 }
 } // namespace
+
+class MockKWallet : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.kde.KWallet")
+public:
+    int openResult = 1;
+    bool present = true;
+    bool removeSucceeds = true;
+    QStringList calls;
+
+public slots:
+    int openWallet(const QString &wallet, qlonglong wId, const QString &appId)
+    {
+        Q_UNUSED(wId)
+        calls.append(QStringLiteral("openWallet:%1:%2").arg(wallet, appId));
+        return openResult;
+    }
+    bool hasFolder(int handle, const QString &folder, const QString &appId)
+    {
+        Q_UNUSED(handle)
+        calls.append(QStringLiteral("hasFolder:%1:%2").arg(folder, appId));
+        return true;
+    }
+    bool hasEntry(int handle, const QString &folder, const QString &key, const QString &appId)
+    {
+        Q_UNUSED(handle)
+        calls.append(QStringLiteral("hasEntry:%1:%2:%3").arg(folder, key, appId));
+        return present;
+    }
+    bool removeEntry(int handle, const QString &folder, const QString &key, const QString &appId)
+    {
+        Q_UNUSED(handle)
+        calls.append(QStringLiteral("removeEntry:%1:%2:%3").arg(folder, key, appId));
+        if (!removeSucceeds || !present)
+            return false;
+        present = false;
+        return true;
+    }
+    QString readPassword(int handle, const QString &folder, const QString &key, const QString &appId)
+    {
+        Q_UNUSED(handle) Q_UNUSED(folder) Q_UNUSED(key) Q_UNUSED(appId)
+        return {};
+    }
+};
+
+struct PrivateBus {
+    QProcess daemon;
+    QString address;
+    QDBusConnection conn = QDBusConnection(QString());
+    bool start()
+    {
+        daemon.start(QStringLiteral("dbus-daemon"),
+                     {QStringLiteral("--session"), QStringLiteral("--nofork"), QStringLiteral("--print-address")});
+        if (!daemon.waitForStarted(3000))
+            return false;
+        QByteArray out;
+        for (int i = 0; i < 50 && !out.contains('\n'); ++i) {
+            if (daemon.waitForReadyRead(200))
+                out += daemon.readAllStandardOutput();
+        }
+        address = QString::fromUtf8(out).trimmed();
+        if (address.isEmpty())
+            return false;
+        conn = QDBusConnection::connectToBus(address, QStringLiteral("aium-testbus"));
+        return conn.isConnected();
+    }
+    ~PrivateBus()
+    {
+        if (conn.isConnected())
+            QDBusConnection::disconnectFromBus(QStringLiteral("aium-testbus"));
+        daemon.terminate();
+        if (!daemon.waitForFinished(2000))
+            daemon.kill();
+    }
+};
 
 class TestProviders : public QObject {
     Q_OBJECT
@@ -1378,6 +1455,8 @@ private slots:
         qputenv("OPENCODE_API_KEY", "");
         QTemporaryDir files;
         QVERIFY(files.isValid());
+        EnvVar dataDirEnv("AIUM_DATA_DIR");
+        qputenv("AIUM_DATA_DIR", files.filePath("data").toUtf8());
 
         SecretStore secrets;
         const QString key = QStringLiteral("aium-test-oc-oauth-refresh");
@@ -1451,6 +1530,8 @@ private slots:
         qputenv("OPENCODE_API_KEY", "");
         QTemporaryDir files;
         QVERIFY(files.isValid());
+        EnvVar dataDirEnv("AIUM_DATA_DIR");
+        qputenv("AIUM_DATA_DIR", files.filePath("data").toUtf8());
 
         SecretStore secrets;
         const QString key = QStringLiteral("aium-test-oc-oauth-proactive");
@@ -1503,6 +1584,281 @@ private slots:
         QCOMPARE(saved.value("access_token").toString(), QString("fresh-access"));
         QCOMPARE(saved.value("refresh_token").toString(), QString("fresh-refresh"));
         QVERIFY(secrets.remove(key));
+    }
+
+    void opencodeConcurrentRefreshRotatesTokenOnce()
+    {
+        EnvVar e1("OPENCODE_GO_API_KEY");
+        EnvVar e2("OPENCODE_API_KEY");
+        qputenv("OPENCODE_GO_API_KEY", "");
+        qputenv("OPENCODE_API_KEY", "");
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        EnvVar dataDir("AIUM_DATA_DIR");
+        qputenv("AIUM_DATA_DIR", files.filePath("data").toUtf8());
+
+        SecretStore secrets;
+        const QString key = QStringLiteral("aium-test-oc-oauth-concurrent");
+        const QJsonObject tokenSet{
+            {"type", "oauth"},
+            {"access_token", "old-access"},
+            {"refresh_token", "old-refresh"},
+            {"expires_at", double(QDateTime::currentMSecsSinceEpoch() + 3600000)},
+            {"org_id", "org-1"},
+        };
+        QString err;
+        QVERIFY2(secrets.set(key, QString::fromUtf8(QJsonDocument(tokenSet).toJson(QJsonDocument::Compact)), &err),
+                 qPrintable(err));
+
+        MockHttp mock;
+        QVERIFY(mock.start());
+        int refreshCalls = 0;
+        int usageOk = 0;
+        int usageRejected = 0;
+        bool lockHeldDuringRefresh = false;
+        mock.handler = [&](const MockHttp::Request &r) {
+            if (r.method == "POST" && r.path == "/console/auth/device/token") {
+                ++refreshCalls;
+                lockHeldDuringRefresh = QFile::exists(files.filePath("data/opencode-auth.lock"));
+                return mockJson(200, R"({"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"org_id":"org-1"})");
+            }
+            if (r.method == "GET" && r.path == "/zen/go/v1/usage") {
+                const QByteArray auth = bearerOf(r);
+                if (auth == "Bearer new-access") {
+                    ++usageOk;
+                    return mockJson(200, kOpenCodeUsage);
+                }
+                ++usageRejected;
+                return mockJson(401, R"({"error":"unauthorized"})");
+            }
+            if (r.method == "GET" && r.path == "/zen/go/v1/models")
+                return mockJson(200, R"({"data":[]})");
+            return mockJson(404, "{}");
+        };
+
+        ProviderConfig cfg;
+        cfg.id = "opencode-go";
+        cfg.type = "opencode-go";
+        cfg.name = "OpenCode Go";
+        cfg.secretKey = key;
+        cfg.options.insert("baseUrl", mock.url("/zen/go/v1"));
+        cfg.options.insert("consoleUrl", mock.url("/console"));
+        cfg.options.insert("dbPath", files.filePath("missing-stats.db"));
+        OpenCodeGoProvider p1(cfg, &secrets);
+        OpenCodeGoProvider p2(cfg, &secrets);
+
+        ProviderSnapshot out1;
+        ProviderSnapshot out2;
+        int finished = 0;
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        p1.fetch([&](const ProviderSnapshot &s) {
+            out1 = s;
+            if (++finished == 2)
+                loop.quit();
+        });
+        p2.fetch([&](const ProviderSnapshot &s) {
+            out2 = s;
+            if (++finished == 2)
+                loop.quit();
+        });
+        if (finished < 2) {
+            timeout.start(8000);
+            loop.exec();
+        }
+        QCOMPARE(finished, 2);
+        QCOMPARE(out1.authStatus, QString("authorized"));
+        QCOMPARE(out2.authStatus, QString("authorized"));
+        QCOMPARE(out1.connection, QString("online"));
+        QCOMPARE(out2.connection, QString("online"));
+        // Both attempts shared one serialized rotation: the second process reused the
+        // token persisted by the first instead of replaying the stale refresh token.
+        QCOMPARE(refreshCalls, 1);
+        QVERIFY(lockHeldDuringRefresh);
+        QCOMPARE(usageOk, 2);
+        QVERIFY(usageRejected >= 2);
+        const QJsonObject saved = QJsonDocument::fromJson(secrets.get(key).toUtf8()).object();
+        QCOMPARE(saved.value("access_token").toString(), QString("new-access"));
+        QCOMPARE(saved.value("refresh_token").toString(), QString("new-refresh"));
+        QVERIFY(out1.details.join(" ").contains("verified") == false);
+        QVERIFY(out2.details.join(" ").contains("verified") == false);
+        // The advisory lock file is removed once the refresh completes.
+        QVERIFY(!QFile::exists(files.filePath("data/opencode-auth.lock")));
+        QVERIFY(secrets.remove(key));
+    }
+
+    void secretStoreRemoveKWalletBackends()
+    {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        PrivateBus bus;
+        QVERIFY2(bus.start(), qPrintable(QString::fromUtf8(bus.daemon.readAllStandardError())));
+        const QString emptyBin = files.filePath("emptybin");
+        QVERIFY(QDir().mkpath(emptyBin));
+        EnvVar pathEnv("PATH");
+        qputenv("PATH", emptyBin.toUtf8());
+
+        EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+        qputenv("DBUS_SESSION_BUS_ADDRESS", bus.address.toUtf8());
+        QDBusConnection::disconnectFromBus("session");
+        QVERIFY2(QDBusConnection::sessionBus().isConnected(), "private test bus not reachable");
+
+        MockKWallet wallet6;
+        QDBusConnection session = QDBusConnection::sessionBus();
+        QVERIFY(session.registerService("org.kde.kwalletd6"));
+        QVERIFY(session.registerObject("/modules/kwalletd6", &wallet6, QDBusConnection::ExportAllSlots));
+        SecretStore store;
+        QString err;
+
+        // KWallet 6: confirmed removal.
+        QVERIFY2(store.remove("k6-key", &err), qPrintable(err));
+        QVERIFY2(wallet6.calls.contains("removeEntry:ai-usage-monitor:aium:k6-key:ai-usage-monitor"),
+                 qPrintable(wallet6.calls.join("|")));
+        QVERIFY(!wallet6.present);
+
+        // Removing a missing entry is an idempotent success and does not call removeEntry.
+        QVERIFY2(store.remove("k6-key", &err), qPrintable(err));
+        QCOMPARE(wallet6.calls.count("removeEntry:ai-usage-monitor:aium:k6-key:ai-usage-monitor"), 1);
+
+        // removeEntry returning false while the entry remains is reported as an error.
+        wallet6.present = true;
+        wallet6.removeSucceeds = false;
+        err.clear();
+        QVERIFY(!store.remove("k6-key", &err));
+        QVERIFY2(err.contains("removeEntry"), qPrintable(err));
+
+        // KWallet refusing to open the wallet is reported as an error.
+        wallet6.openResult = -1;
+        wallet6.removeSucceeds = true;
+        err.clear();
+        QVERIFY(!store.remove("k6-key", &err));
+        QVERIFY2(err.contains("org.kde.kwalletd6"), qPrintable(err));
+
+        session.unregisterObject("/modules/kwalletd6");
+        session.unregisterService("org.kde.kwalletd6");
+
+        // KWallet 5 is handled the same way.
+        MockKWallet wallet5;
+        QVERIFY(session.registerService("org.kde.kwalletd5"));
+        QVERIFY(session.registerObject("/modules/kwalletd5", &wallet5, QDBusConnection::ExportAllSlots));
+        err.clear();
+        QVERIFY2(store.remove("k5-key", &err), qPrintable(err));
+        QVERIFY(wallet5.calls.contains("removeEntry:ai-usage-monitor:aium:k5-key:ai-usage-monitor"));
+        QVERIFY(!wallet5.present);
+
+        wallet5.present = true;
+        wallet5.removeSucceeds = false;
+        err.clear();
+        QVERIFY(!store.remove("k5-key", &err));
+        QVERIFY2(err.contains("org.kde.kwalletd5"), qPrintable(err));
+
+        session.unregisterObject("/modules/kwalletd5");
+        session.unregisterService("org.kde.kwalletd5");
+        QDBusConnection::disconnectFromBus("session");
+    }
+
+    void secretStoreRemoveSecretToolReportsResult()
+    {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const QString bin = files.filePath("bin");
+        QVERIFY(QDir().mkpath(bin));
+        const QString log = files.filePath("secret-tool.log");
+        const QString failFlag = files.filePath("fail");
+        const QString script = bin + "/secret-tool";
+        QVERIFY(writeFile(script,
+                          "#!/bin/sh\n"
+                          "echo \"$@\" >> \"$FAKE_SECRET_TOOL_LOG\"\n"
+                          "if [ -f \"$FAKE_SECRET_TOOL_FAIL\" ]; then echo 'secret service unavailable' >&2; exit 1; fi\n"
+                          "exit 0\n",
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        EnvVar pathEnv("PATH");
+        qputenv("PATH", bin.toUtf8());
+        EnvVar logEnv("FAKE_SECRET_TOOL_LOG");
+        qputenv("FAKE_SECRET_TOOL_LOG", log.toUtf8());
+        EnvVar failEnv("FAKE_SECRET_TOOL_FAIL");
+        qputenv("FAKE_SECRET_TOOL_FAIL", failFlag.toUtf8());
+
+        // No KWallet service and no reachable session bus for this test.
+        EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+        qputenv("DBUS_SESSION_BUS_ADDRESS", ("unix:path=" + files.filePath("no-bus")).toUtf8());
+        QDBusConnection::disconnectFromBus("session");
+
+        SecretStore store;
+        QString err;
+        QVERIFY2(store.remove("st-key", &err), qPrintable(err));
+        QFile lf(log);
+        QVERIFY(lf.open(QIODevice::ReadOnly));
+        const QString logged = QString::fromUtf8(lf.readAll());
+        QVERIFY2(logged.contains("clear application ai-usage-monitor key aium:st-key"), qPrintable(logged));
+
+        QVERIFY(writeFile(failFlag, "1"));
+        err.clear();
+        QVERIFY(!store.remove("st-key", &err));
+        QVERIFY2(err.contains("secret service unavailable"), qPrintable(err));
+
+        QDBusConnection::disconnectFromBus("session");
+    }
+
+    void hermesRefreshSaveFailureIsReported()
+    {
+        MockHttpServer mock;
+        int refreshCalls = 0;
+        int analyticsCalls = 0;
+        mock.handler = [&](const QByteArray &, const QByteArray &target, const QByteArray &,
+                           const QByteArray &) {
+            MockReply reply;
+            if (target == "/auth/native/refresh") {
+                ++refreshCalls;
+                reply.body = R"({"access_token":"retry-access","refresh_token":"new-refresh","expires_at":4102444800})";
+                return reply;
+            }
+            if (target.startsWith("/api/")) {
+                ++analyticsCalls;
+                reply.body = R"({"totals":{"total_input":1,"total_output":1,"total_api_calls":1},"daily":[],"by_model":[]})";
+                return reply;
+            }
+            reply.status = 404;
+            reply.body = "{}";
+            return reply;
+        };
+        QVERIFY(mock.start());
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QString tokenJson = QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"access_token", "expired-access"}, {"refresh_token", "old-refresh"},
+            {"expires_at", double(now - 600)}}).toJson(QJsonDocument::Compact));
+        EnvVar tokenEnv("AIUM_TEST_HERMES_TOKEN_FAIL");
+        qputenv("AIUM_TEST_HERMES_TOKEN_FAIL", tokenJson.toUtf8());
+        EnvVar memEnv("AIUM_ALLOW_MEMORY_SECRETS");
+        qunsetenv("AIUM_ALLOW_MEMORY_SECRETS");
+        QTemporaryDir noTools;
+        QVERIFY(noTools.isValid());
+        EnvVar pathEnv("PATH");
+        qputenv("PATH", noTools.path().toUtf8());
+        EnvVar busEnv("DBUS_SESSION_BUS_ADDRESS");
+        qputenv("DBUS_SESSION_BUS_ADDRESS", ("unix:path=" + noTools.filePath("no-bus")).toUtf8());
+        QDBusConnection::disconnectFromBus("session");
+
+        SecretStore secrets;
+        ProviderConfig cfg;
+        cfg.id = "hermes";
+        cfg.type = "hermes";
+        cfg.name = "Hermes Agent";
+        cfg.useEnvironment = true;
+        cfg.envVar = "AIUM_TEST_HERMES_TOKEN_FAIL";
+        cfg.secretKey = QStringLiteral("hermes-session-test");
+        cfg.options.insert("baseUrl", QString("http://127.0.0.1:%1").arg(mock.server.serverPort()));
+        HermesProvider p(cfg, &secrets);
+        const ProviderSnapshot out = runFetch(p);
+        QCOMPARE(refreshCalls, 1);
+        QCOMPARE(analyticsCalls, 0);
+        QCOMPARE(out.connection, QString("error"));
+        QCOMPARE(out.authStatus, QString("unknown"));
+        QVERIFY2(out.error.contains("could not be saved", Qt::CaseInsensitive), qPrintable(out.error));
+        QVERIFY2(out.details.join(" ").contains("could not be saved"), qPrintable(out.details.join(" | ")));
+        QDBusConnection::disconnectFromBus("session");
     }
 
     void opencodeAuthFailureSingleMessageKeepsLocalStats()

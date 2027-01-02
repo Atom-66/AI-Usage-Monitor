@@ -98,8 +98,10 @@ public slots:
     }
     QString clearSecret(const QString &providerId)
     {
-        return m_monitor->removeProviderSecret(providerId) ? QStringLiteral("OK")
-                                                          : QStringLiteral("ERROR: provider not found");
+        QString error;
+        if (!m_monitor->removeProviderSecret(providerId, &error))
+            return QStringLiteral("ERROR: ") + (error.isEmpty() ? QStringLiteral("could not clear key") : error);
+        return QStringLiteral("OK");
     }
     QString addProvider(const QString &type)
     {

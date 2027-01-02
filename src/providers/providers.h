@@ -139,7 +139,7 @@ private:
     void requestRemote(const QString &base, const QString &accessToken, const QJsonObject &tokenSet,
                        bool jsonToken, bool retried, ProviderSnapshot snap, Done done);
     void refreshRemote(const QString &base, const QJsonObject &tokenSet, ProviderSnapshot snap, Done done);
-    void saveTokenSet(const QJsonObject &tokenSet);
+    bool saveTokenSet(const QJsonObject &tokenSet, QString *error = nullptr);
     HttpClient m_http;
 };
 

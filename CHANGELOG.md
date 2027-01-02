@@ -2,6 +2,16 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.6 — 2027-01-02
+
+### Fixed
+- **Clearing a stored key reports failures and updates the UI immediately.** `SecretStore::remove` now handles KWallet 5 (`org.kde.kwalletd5`) as well as KWallet 6 (`org.kde.kwalletd6`) and `secret-tool`, verifies `removeEntry`/`hasEntry`/`secret-tool clear` results and returns an error — never a silent success — when a backend refuses or the entry remains. `Monitor::removeProviderSecret` and `disconnectProvider` propagate that error, and after a successful removal the provider snapshot is refreshed (`authStatus=missing_key`, `connection=not_configured`, `configured=false`, unavailable reason), immediately persisted to the snapshot cache and announced with `snapshotChanged`. The app and daemon return `ERROR: <reason>` to QML, which displays it instead of claiming the key was cleared.
+- **OpenCode Go OAuth refresh is serialized across processes.** Refreshing/rotating the token set now takes an advisory `flock` on `<dataDir>/opencode-auth.lock` (removed when the refresh finishes), re-reads the stored token set inside the critical section and reuses a token already rotated by a parallel daemon/app/`aium-ctl` process instead of replaying a stale refresh token. The rotated token is saved to the secret store while the lock is held and verified by reading it back.
+- **Hermes refresh write failures are no longer silent.** `HermesProvider::saveTokenSet` returns the secret-store error; when a refreshed token cannot be persisted the snapshot reports `authStatus=unknown`, `connection=error` with the storage error in `error`/`details` instead of continuing with an unsaved session.
+
+### Added
+- Regression tests: KWallet 5/6 and `secret-tool` removal (confirmed success, idempotent missing entry, backend failures) using a private test D-Bus service and fake `secret-tool`; two concurrent OpenCode OAuth refreshes perform a single rotation and leave no lock file behind; Hermes refresh save failure propagates to the snapshot; clearing a provider secret immediately updates the snapshot and cache and emits `snapshotChanged`.
+
 ## 0.5.5 — 2027-01-02
 
 ### Fixed

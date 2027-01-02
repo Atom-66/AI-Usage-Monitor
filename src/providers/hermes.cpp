@@ -380,10 +380,21 @@ void HermesProvider::parseRemoteAnalytics(const QJsonObject &root, ProviderSnaps
         snap.unavailable.append(QStringLiteral("costs: Hermes API reports no billed cost for the selected period"));
 }
 
-void HermesProvider::saveTokenSet(const QJsonObject &tokenSet)
+bool HermesProvider::saveTokenSet(const QJsonObject &tokenSet, QString *error)
 {
-    if (m_secrets && !m_config.secretKey.isEmpty())
-        m_secrets->set(m_config.secretKey, QString::fromUtf8(QJsonDocument(tokenSet).toJson(QJsonDocument::Compact)));
+    if (error)
+        error->clear();
+    if (!m_secrets || m_config.secretKey.isEmpty())
+        return true;
+    QString saveError;
+    if (!m_secrets->set(m_config.secretKey, QString::fromUtf8(QJsonDocument(tokenSet).toJson(QJsonDocument::Compact)),
+                        &saveError)) {
+        if (error)
+            *error = saveError.isEmpty() ? QStringLiteral("secret storage rejected the refreshed session")
+                                         : saveError;
+        return false;
+    }
+    return true;
 }
 
 void HermesProvider::refreshRemote(const QString &base, const QJsonObject &tokenSet,
@@ -415,7 +426,21 @@ void HermesProvider::refreshRemote(const QString &base, const QJsonObject &token
                                 updated.insert("expires_at", o.value("expires_at"));
                             if (o.contains("provider"))
                                 updated.insert("provider", o.value("provider").toString());
-                            saveTokenSet(updated);
+                            QString saveError;
+                            if (!saveTokenSet(updated, &saveError)) {
+                                // The server already rotated the token set; continuing with an
+                                // unsaved session would silently break the next refresh.
+                                snap.authStatus = QStringLiteral("unknown");
+                                snap.connection = QStringLiteral("error");
+                                snap.confidence = QStringLiteral("unavailable");
+                                snap.error = QStringLiteral("Refreshed Hermes session could not be saved to the secret store: %1")
+                                                 .arg(saveError.isEmpty()
+                                                          ? QStringLiteral("no secure secret storage available")
+                                                          : saveError);
+                                snap.details.append(snap.error);
+                                done(snap);
+                                return;
+                            }
                             requestRemote(base, updated.value("access_token").toString(), updated,
                                           true, true, snap, done);
                         } else {

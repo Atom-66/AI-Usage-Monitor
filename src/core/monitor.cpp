@@ -590,8 +590,15 @@ bool Monitor::disconnectProvider(const QString &providerId, QString *error)
         ProviderConfig &cfg = m_settings.providers[i];
         if (cfg.id != providerId)
             continue;
-        if (!cfg.secretKey.isEmpty())
-            m_secrets.remove(cfg.secretKey);
+        if (!cfg.secretKey.isEmpty()) {
+            QString removeError;
+            if (!m_secrets.remove(cfg.secretKey, &removeError)) {
+                if (error)
+                    *error = removeError.isEmpty() ? QStringLiteral("could not remove the stored secret")
+                                                   : removeError;
+                return false;
+            }
+        }
         cfg.enabled = false;
         if (cfg.type == QLatin1String("codex")) {
             QJsonObject opts = cfg.options;
@@ -985,15 +992,61 @@ QString Monitor::setProviderSecret(const QString &providerId, const QString &sec
     return QStringLiteral("failed");
 }
 
-bool Monitor::removeProviderSecret(const QString &providerId)
+void Monitor::applyClearedSecretState(const ProviderConfig &cfg, Provider *prov)
 {
-    for (const auto &p : m_settings.providers) {
-        if (p.id == providerId) {
-            m_secrets.remove(p.secretKey);
-            return true;
+    const bool hasSecret = prov && prov->hasSecret();
+    auto it = m_snapshots.find(cfg.id);
+    if (!hasSecret) {
+        ProviderSnapshot s;
+        s.id = cfg.id;
+        s.type = cfg.type.isEmpty() ? cfg.id : cfg.type;
+        s.name = cfg.name;
+        s.icon = cfg.icon;
+        if (it != m_snapshots.end()) {
+            if (!it->name.isEmpty())
+                s.name = it->name;
+            if (!it->icon.isEmpty())
+                s.icon = it->icon;
+            s.lastSuccessAt = it->lastSuccessAt;
+        }
+        s.authStatus = QStringLiteral("missing_key");
+        s.connection = QStringLiteral("not_configured");
+        s.source = QStringLiteral("secret-store cleared");
+        s.confidence = QStringLiteral("unavailable");
+        s.error = QStringLiteral("API key was removed — configure a new credential");
+        s.updatedAt = QDateTime::currentDateTimeUtc();
+        s.configured = configuredFor(s, cfg, false);
+        s.unavailable.append(QStringLiteral("usage: API key not configured"));
+        m_snapshots.insert(cfg.id, s);
+    } else if (it != m_snapshots.end()) {
+        // Another credential source (environment, key file, CLI session) still exists.
+        it->configured = configuredFor(*it, cfg, true);
+    }
+    persistSnapshot();
+    emit snapshotChanged();
+}
+
+bool Monitor::removeProviderSecret(const QString &providerId, QString *error)
+{
+    if (error)
+        error->clear();
+    const ProviderConfig *cfg = findConfig(providerId);
+    if (!cfg) {
+        if (error)
+            *error = QStringLiteral("provider not found");
+        return false;
+    }
+    if (!cfg->secretKey.isEmpty()) {
+        QString removeError;
+        if (!m_secrets.remove(cfg->secretKey, &removeError)) {
+            if (error)
+                *error = removeError.isEmpty() ? QStringLiteral("could not remove the stored secret") : removeError;
+            return false;
         }
     }
-    return false;
+    Provider *prov = m_providers.value(providerId, nullptr);
+    applyClearedSecretState(*cfg, prov);
+    return true;
 }
 
 QString Monitor::addProvider(const QString &type, QString *error)

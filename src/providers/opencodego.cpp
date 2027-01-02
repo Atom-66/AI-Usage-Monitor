@@ -1,7 +1,9 @@
 #include "providers/providers.h"
 #include "providers/helpers.h"
+#include "core/codexauth.h"
 #include "core/detection.h"
 #include "core/secretstore.h"
+#include "core/settings.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -12,17 +14,35 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QSet>
+#include <QSharedPointer>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QAtomicInt>
 #include <QSqlError>
+#include <QTimer>
 #include <functional>
 #include <memory>
 
 namespace aium {
 
 namespace {
+QString openCodeAuthLockPath()
+{
+    return SettingsStore::dataDir() + QStringLiteral("/opencode-auth.lock");
+}
+
+// Drop the advisory lock and remove its (empty) lock file while the lock is still
+// held, so the data directory is left without stale lock files after a refresh.
+void releaseOpenCodeLock(const QSharedPointer<CodexAuth::ProcessLock> &lock)
+{
+    if (!lock)
+        return;
+    if (lock->isLocked())
+        QFile::remove(lock->path());
+    lock->unlock();
+}
+
 QString openDbReadOnly(const QString &path)
 {
     static QAtomicInt counter{0};
@@ -133,9 +153,10 @@ struct OCFetch {
     bool finished = false;
     QString lastTechnical;
     int lastStatus = 0;
+    QSharedPointer<CodexAuth::ProcessLock> refreshLock;
     std::function<void(const OCCred &, bool)> runUsage;
     std::function<void()> tryFallback;
-    std::function<void(const OCCred &)> refreshAndRetry;
+    std::function<void(const OCCred &, int)> refreshAndRetry;
 };
 } // namespace
 
@@ -453,7 +474,7 @@ void OpenCodeGoProvider::fetch(Done done)
                            st->lastTechnical = QStringLiteral("usage request rejected (HTTP %1)").arg(resp.status);
                            if (primaryAttempt && !st->refreshTried && cred.oauth && !cred.refresh.isEmpty()) {
                                st->refreshTried = true;
-                               st->refreshAndRetry(cred);
+                               st->refreshAndRetry(cred, 0);
                                return;
                            }
                            st->tryFallback();
@@ -510,20 +531,66 @@ void OpenCodeGoProvider::fetch(Done done)
                    });
     };
 
-    st->refreshAndRetry = [this, wp](const OCCred &cred) {
+    st->refreshAndRetry = [this, wp](const OCCred &cred, int lockAttempts) {
         auto st = wp.lock();
         if (!st || st->finished)
             return;
+        if (!st->refreshLock) {
+            // Serialize OAuth token rotation across processes (daemon + app/ctl) with a
+            // per-dataDir flock. Retry asynchronously instead of blocking the event loop.
+            auto lock = QSharedPointer<CodexAuth::ProcessLock>::create(openCodeAuthLockPath());
+            if (!lock->tryLock()) {
+                if (lockAttempts < 40) {
+                    // Keep the flow state alive until the retry fires.
+                    QTimer::singleShot(250, this, [st, cred, lockAttempts]() {
+                        if (!st->finished)
+                            st->refreshAndRetry(cred, lockAttempts + 1);
+                    });
+                } else {
+                    st->lastTechnical =
+                        QStringLiteral("Another OpenCode process is updating the session; try again shortly");
+                    st->tryFallback();
+                }
+                return;
+            }
+            st->refreshLock = lock;
+        }
+
+        // Re-read the stored token set under the lock: a parallel process may already
+        // have rotated the refresh token while we waited.
+        OCCred current = cred;
+        if (cred.fromStore && m_secrets) {
+            const OCCred latest = parseOCCred(secretValue(m_config.secretKey).trimmed());
+            if (latest.oauth && !latest.bearer.isEmpty()) {
+                current = latest;
+                current.fromStore = true;
+                current.source = cred.source;
+            }
+        }
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        const bool tokenChanged = !current.bearer.isEmpty() && current.bearer != cred.bearer;
+        const bool changedTokenUsable = current.expiresAtMs <= 0 || current.expiresAtMs > nowMs + 300000;
+        if (tokenChanged && changedTokenUsable) {
+            releaseOpenCodeLock(st->refreshLock);
+            st->refreshLock.clear();
+            st->runUsage(current, false);
+            return;
+        }
+
         const QString console = st->consoleUrl;
+        const QString refreshToken = current.refresh.isEmpty() ? cred.refresh : current.refresh;
         const QList<QPair<QString, QString>> fields = {
             {QStringLiteral("grant_type"), QStringLiteral("refresh_token")},
-            {QStringLiteral("refresh_token"), cred.refresh},
+            {QStringLiteral("refresh_token"), refreshToken},
             {QStringLiteral("client_id"), QStringLiteral("opencode-cli")},
         };
         m_form.postForm(QUrl(console + QStringLiteral("/auth/device/token")), fields, 15000,
-                        [this, st, cred](const HttpResponse &resp) {
-                            if (st->finished)
+                        [this, st, current](const HttpResponse &resp) {
+                            if (st->finished) {
+                                releaseOpenCodeLock(st->refreshLock);
+                                st->refreshLock.clear();
                                 return;
+                            }
                             const QJsonObject o = resp.json.object();
                             const QString access = o.value(QStringLiteral("access_token")).toString().trimmed();
                             if (!resp.ok() || access.isEmpty()) {
@@ -531,10 +598,12 @@ void OpenCodeGoProvider::fetch(Done done)
                                 if (reason.isEmpty())
                                     reason = QStringLiteral("HTTP %1").arg(resp.status);
                                 st->lastTechnical = QStringLiteral("OAuth token refresh failed (%1)").arg(reason);
+                                releaseOpenCodeLock(st->refreshLock);
+                                st->refreshLock.clear();
                                 st->tryFallback();
                                 return;
                             }
-                            OCCred fresh = cred;
+                            OCCred fresh = current;
                             fresh.bearer = access;
                             const QString newRefresh = o.value(QStringLiteral("refresh_token")).toString().trimmed();
                             if (!newRefresh.isEmpty())
@@ -552,10 +621,20 @@ void OpenCodeGoProvider::fetch(Done done)
                                 fresh.orgId = newOrg;
                             if (fresh.fromStore && m_secrets) {
                                 QString serr;
-                                if (!m_secrets->set(m_config.secretKey, oauthTokenSetJson(fresh), &serr))
+                                const bool saved = m_secrets->set(m_config.secretKey, oauthTokenSetJson(fresh), &serr);
+                                if (!saved) {
                                     st->snap.details.append(
-                                        QStringLiteral("Refreshed OpenCode Go token could not be saved to the secret store"));
+                                        QStringLiteral("Refreshed OpenCode Go token could not be saved to the secret store: %1")
+                                            .arg(serr.isEmpty() ? QStringLiteral("unknown error") : serr));
+                                } else {
+                                    const OCCred stored = parseOCCred(secretValue(m_config.secretKey).trimmed());
+                                    if (stored.bearer != fresh.bearer)
+                                        st->snap.details.append(QStringLiteral(
+                                            "Refreshed OpenCode Go token could not be verified in the secret store"));
+                                }
                             }
+                            releaseOpenCodeLock(st->refreshLock);
+                            st->refreshLock.clear();
                             st->runUsage(fresh, false);
                         });
     };
@@ -565,7 +644,7 @@ void OpenCodeGoProvider::fetch(Done done)
     if (primary.oauth && !primary.refresh.isEmpty() && primary.expiresAtMs > 0
         && primary.expiresAtMs <= nowMs + 300000) {
         st->refreshTried = true;
-        st->refreshAndRetry(primary);
+        st->refreshAndRetry(primary, 0);
     } else {
         st->runUsage(primary, true);
     }

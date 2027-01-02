@@ -108,6 +108,80 @@ bool SecretStore::kwalletSet(const QString &key, const QString &value, QString *
     return true;
 }
 
+bool SecretStore::kwalletRemove(const QString &key, const QString &service, const QString &iface,
+                                QString *error) const
+{
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected()) {
+        if (error)
+            *error = QStringLiteral("D-Bus session bus is not connected");
+        return false;
+    }
+    const QString path = service.contains(QLatin1String("walletd5")) ? QStringLiteral("/modules/kwalletd5")
+                                                                     : QStringLiteral("/modules/kwalletd6");
+    QDBusMessage open = QDBusMessage::createMethodCall(service, path, iface, "openWallet");
+    open << QStringLiteral("kdewallet") << qlonglong(0) << kAppId;
+    const QDBusMessage openReply = bus.call(open, QDBus::Block, 2500);
+    if (openReply.type() != QDBusMessage::ReplyMessage || openReply.arguments().isEmpty()) {
+        if (error) {
+            *error = QStringLiteral("KWallet (%1) refused to open the default wallet").arg(service);
+            if (!openReply.errorMessage().isEmpty())
+                *error += QStringLiteral(": ") + openReply.errorMessage();
+        }
+        return false;
+    }
+    const int handle = openReply.arguments().constFirst().toInt();
+    if (handle < 0) {
+        if (error)
+            *error = QStringLiteral("KWallet (%1) refused to open the default wallet").arg(service);
+        return false;
+    }
+
+    auto entryPresent = [&](bool *known) -> bool {
+        *known = false;
+        QDBusMessage has = QDBusMessage::createMethodCall(service, path, iface, "hasEntry");
+        has << handle << kFolder << key << kAppId;
+        const QDBusMessage reply = bus.call(has, QDBus::Block, 1500);
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+            return false;
+        *known = true;
+        return reply.arguments().constFirst().toBool();
+    };
+
+    bool known = false;
+    if (!entryPresent(&known) && known) {
+        // Already absent — nothing left to remove.
+        return true;
+    }
+
+    QDBusMessage rem = QDBusMessage::createMethodCall(service, path, iface, "removeEntry");
+    rem << handle << kFolder << key << kAppId;
+    const QDBusMessage reply = bus.call(rem, QDBus::Block, 2500);
+    const bool removed = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().value(0).toBool();
+    if (!removed) {
+        // KWallet returns false both for failures and for entries that no longer exist.
+        bool stillKnown = false;
+        const bool present = entryPresent(&stillKnown);
+        if (stillKnown && !present)
+            return true;
+        if (error) {
+            *error = QStringLiteral("KWallet (%1) removeEntry failed").arg(service);
+            if (reply.type() == QDBusMessage::ErrorMessage && !reply.errorMessage().isEmpty())
+                *error += QStringLiteral(": ") + reply.errorMessage();
+        }
+        return false;
+    }
+    // Confirm the entry is really gone before reporting success.
+    bool confirmKnown = false;
+    const bool stillPresent = entryPresent(&confirmKnown);
+    if (confirmKnown && stillPresent) {
+        if (error)
+            *error = QStringLiteral("KWallet (%1) entry is still present after removeEntry").arg(service);
+        return false;
+    }
+    return true;
+}
+
 QString SecretStore::secretToolGet(const QString &key) const
 {
     QProcess p;
@@ -134,6 +208,34 @@ bool SecretStore::secretToolSet(const QString &key, const QString &value, QStrin
     if (!p.waitForFinished(2500) || p.exitCode() != 0) {
         if (error)
             *error = QString::fromUtf8(p.readAllStandardError()).trimmed();
+        return false;
+    }
+    return true;
+}
+
+bool SecretStore::secretToolRemove(const QString &key, QString *error)
+{
+    QProcess p;
+    p.start("secret-tool", {"clear", "application", kAppId, "key", key});
+    if (!p.waitForStarted(1000)) {
+        if (error)
+            *error = QStringLiteral("secret-tool not available");
+        return false;
+    }
+    if (!p.waitForFinished(2500)) {
+        p.kill();
+        p.waitForFinished(500);
+        if (error)
+            *error = QStringLiteral("secret-tool clear timed out");
+        return false;
+    }
+    if (p.exitCode() != 0) {
+        if (error) {
+            const QString stderrText = QString::fromUtf8(p.readAllStandardError()).trimmed();
+            *error = stderrText.isEmpty()
+                         ? QStringLiteral("secret-tool clear failed (exit %1)").arg(p.exitCode())
+                         : stderrText;
+        }
         return false;
     }
     return true;
@@ -197,27 +299,36 @@ bool SecretStore::set(const QString &key, const QString &value, QString *error)
 
 bool SecretStore::remove(const QString &key, QString *error)
 {
+    if (error)
+        error->clear();
+    if (key.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("secret key is empty");
+        return false;
+    }
     m_memory.remove(key);
+    const QString full = kPrefix + key;
+    QStringList failures;
     QDBusConnection bus = QDBusConnection::sessionBus();
-    if (bus.isConnected() && bus.interface()->isServiceRegistered("org.kde.kwalletd6")) {
-        QDBusMessage open = QDBusMessage::createMethodCall("org.kde.kwalletd6", "/modules/kwalletd6",
-                                                           "org.kde.KWallet", "openWallet");
-        open << QStringLiteral("kdewallet") << qlonglong(0) << kAppId;
-        const QDBusMessage orp = bus.call(open, QDBus::Block, 1500);
-        if (orp.type() == QDBusMessage::ReplyMessage && !orp.arguments().isEmpty()) {
-            QDBusMessage rem = QDBusMessage::createMethodCall("org.kde.kwalletd6", "/modules/kwalletd6",
-                                                              "org.kde.KWallet", "removeEntry");
-            rem << orp.arguments().constFirst().toInt() << kFolder << (kPrefix + key) << kAppId;
-            bus.call(rem, QDBus::Block, 1500);
+    if (bus.isConnected() && bus.interface()) {
+        for (const QString &service : {QStringLiteral("org.kde.kwalletd6"), QStringLiteral("org.kde.kwalletd5")}) {
+            if (!bus.interface()->isServiceRegistered(service))
+                continue;
+            QString err;
+            if (!kwalletRemove(full, service, QStringLiteral("org.kde.KWallet"), &err))
+                failures.append(err.isEmpty() ? QStringLiteral("KWallet (%1) removal failed").arg(service) : err);
         }
     }
     if (toolExists("secret-tool")) {
-        QProcess p;
-        p.start("secret-tool", {"clear", "application", kAppId, "key", kPrefix + key});
-        p.waitForFinished(1500);
+        QString err;
+        if (!secretToolRemove(full, &err))
+            failures.append(err.isEmpty() ? QStringLiteral("secret-tool clear failed") : err);
     }
-    if (error)
-        error->clear();
+    if (!failures.isEmpty()) {
+        if (error)
+            *error = failures.join(QStringLiteral("; "));
+        return false;
+    }
     return true;
 }
 

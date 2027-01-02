@@ -33,6 +33,24 @@ const ProviderConfig *findProvider(const AppSettings &settings, const QString &i
     return nullptr;
 }
 
+struct EnvVar {
+    QByteArray name;
+    QByteArray old;
+    bool had = false;
+    explicit EnvVar(const char *n) : name(n)
+    {
+        had = qEnvironmentVariableIsSet(n);
+        old = qgetenv(n);
+    }
+    ~EnvVar()
+    {
+        if (had)
+            qputenv(name.constData(), old);
+        else
+            qunsetenv(name.constData());
+    }
+};
+
 struct ScopedTestEnv {
     QTemporaryDir dir;
     QByteArray oldConfig;
@@ -581,6 +599,71 @@ private slots:
         const QString diag = QString::fromUtf8(QJsonDocument(m.diagnostics()).toJson());
         QVERIFY(!diag.contains("super-secret-test-key"));
         QVERIFY(diag.contains("secretBackend"));
+    }
+
+    void clearSecretUpdatesSnapshotImmediately()
+    {
+        ScopedTestEnv env;
+        EnvVar envKey("OPENROUTER_API_KEY");
+        qunsetenv("OPENROUTER_API_KEY");
+        Monitor m;
+        QString err;
+        QVERIFY2(m.initialize(&err), qPrintable(err));
+
+        QCOMPARE(m.setProviderSecret("openrouter", "sk-or-test-clear"), QString("stored"));
+        QJsonObject seed;
+        seed.insert("id", "openrouter");
+        seed.insert("type", "openrouter");
+        seed.insert("name", "OpenRouter");
+        seed.insert("authStatus", "authorized");
+        seed.insert("connection", "online");
+        seed.insert("confidence", "live");
+        seed.insert("updatedAt", QDateTime::currentDateTimeUtc().toUTC().toString(Qt::ISODate));
+        m.handleSnapshotForTest(ProviderSnapshot::fromJson(seed));
+
+        auto providerJson = [&m](const QString &id) {
+            for (const auto &v : m.snapshotPayload().value("providers").toArray()) {
+                if (v.toObject().value("id").toString() == id)
+                    return v.toObject();
+            }
+            return QJsonObject();
+        };
+        QJsonObject before = providerJson("openrouter");
+        QCOMPARE(before.value("authStatus").toString(), QString("authorized"));
+        QCOMPARE(before.value("connection").toString(), QString("online"));
+        QCOMPARE(before.value("configured").toBool(), true);
+
+        QSignalSpy spy(&m, &Monitor::snapshotChanged);
+        err.clear();
+        QVERIFY2(m.removeProviderSecret("openrouter", &err), qPrintable(err));
+        QVERIFY(err.isEmpty());
+        QVERIFY(spy.count() >= 1);
+        QVERIFY(m.secretStore()->get("openrouter-api-key").isEmpty());
+
+        const QJsonObject after = providerJson("openrouter");
+        QCOMPARE(after.value("authStatus").toString(), QString("missing_key"));
+        QCOMPARE(after.value("connection").toString(), QString("not_configured"));
+        QCOMPARE(after.value("configured").toBool(), false);
+        QCOMPARE(after.value("confidence").toString(), QString("unavailable"));
+        QVERIFY(!after.value("error").toString().isEmpty());
+        QString unavailableText;
+        for (const auto &u : after.value("unavailable").toArray())
+            unavailableText += u.toString() + " ";
+        QVERIFY(unavailableText.contains("API key not configured"));
+
+        // The persisted cache used by the CLI/applet reflects the cleared state too.
+        const QJsonObject cached = m.historyStore()->loadSnapshotCache();
+        QJsonObject cachedProv;
+        for (const auto &v : cached.value("providers").toArray()) {
+            if (v.toObject().value("id").toString() == "openrouter")
+                cachedProv = v.toObject();
+        }
+        QCOMPARE(cachedProv.value("authStatus").toString(), QString("missing_key"));
+
+        // Unknown providers surface an explicit error for the UI.
+        err.clear();
+        QVERIFY(!m.removeProviderSecret("does-not-exist", &err));
+        QVERIFY(!err.isEmpty());
     }
 
     void addAndRemoveProvider()
