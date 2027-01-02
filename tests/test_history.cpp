@@ -10,9 +10,46 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QtTest>
 
 using namespace aium;
+
+struct InjectedLimitRow {
+    QString provider;
+    QString limit;
+    qint64 ts = 0;
+    double percent = 0;
+    qint64 reset = 0;
+    bool hasReset = false;
+};
+
+static bool injectLimitRows(const QString &path, const QVector<InjectedLimitRow> &rows)
+{
+    bool ok = true;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "inject_limit_rows");
+        db.setDatabaseName(path);
+        if (!db.open())
+            ok = false;
+        if (ok) {
+            QSqlQuery q(db);
+            q.prepare("INSERT INTO limit_history(provider_id, limit_id, ts, percent, resets_at) VALUES(?,?,?,?,?)");
+            for (const auto &r : rows) {
+                q.addBindValue(r.provider);
+                q.addBindValue(r.limit);
+                q.addBindValue(r.ts);
+                q.addBindValue(r.percent);
+                q.addBindValue(r.hasReset ? QVariant(r.reset) : QVariant());
+                if (!(ok = q.exec()))
+                    break;
+            }
+            db.close();
+        }
+    }
+    QSqlDatabase::removeDatabase("inject_limit_rows");
+    return ok;
+}
 
 class TestHistory : public QObject {
     Q_OBJECT
@@ -449,6 +486,183 @@ private slots:
         QVERIFY(check.exec("SELECT COUNT(*) FROM daily_usage"));
         QVERIFY(check.next());
         QCOMPARE(check.value(0).toInt(), 1);
+    }
+
+    void costsAreGroupedByCurrency()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/history.db";
+        HistoryStore store(path);
+        QVERIFY(store.open());
+
+        const QDate today = QDate::currentDate();
+        ProviderSnapshot usd;
+        usd.id = "provider-usd";
+        usd.type = "openai";
+        usd.name = "USD Provider";
+        DailyPoint d1;
+        d1.date = today;
+        d1.model = "shared-model";
+        d1.inputTokens = 100;
+        d1.outputTokens = 10;
+        d1.requests = 1;
+        d1.cost = 1.25;
+        d1.currency = "USD";
+        usd.daily = {d1};
+
+        ProviderSnapshot eur;
+        eur.id = "provider-eur";
+        eur.type = "openrouter";
+        eur.name = "EUR Provider";
+        DailyPoint d2;
+        d2.date = today;
+        d2.model = "shared-model";
+        d2.inputTokens = 200;
+        d2.outputTokens = 20;
+        d2.requests = 2;
+        d2.cost = 2.00;
+        d2.currency = "EUR";
+        eur.daily = {d2};
+
+        store.recordSnapshot(usd);
+        store.recordSnapshot(eur);
+
+        const QJsonObject stats = store.historyStats(30);
+        const QJsonArray daily = stats.value("daily").toArray();
+        QCOMPARE(daily.size(), 2);
+        for (const auto &v : daily) {
+            const QJsonObject row = v.toObject();
+            const QString cur = row.value("currency").toString();
+            if (cur == "USD")
+                QCOMPARE(row.value("cost").toDouble(), 1.25);
+            else if (cur == "EUR")
+                QCOMPARE(row.value("cost").toDouble(), 2.00);
+            else
+                QFAIL("daily row without currency");
+            QVERIFY(qAbs(row.value("cost").toDouble() - 3.25) > 1e-9);
+        }
+
+        const QJsonArray providers = stats.value("providers").toArray();
+        QCOMPARE(providers.size(), 2);
+        for (const auto &v : providers) {
+            const QJsonObject row = v.toObject();
+            QVERIFY(row.value("cost").toDouble() < 3.0);
+            if (row.value("provider").toString() == "provider-usd") {
+                QCOMPARE(row.value("currency").toString(), QString("USD"));
+                QCOMPARE(row.value("cost").toDouble(), 1.25);
+            } else {
+                QCOMPARE(row.value("provider").toString(), QString("provider-eur"));
+                QCOMPARE(row.value("currency").toString(), QString("EUR"));
+                QCOMPARE(row.value("cost").toDouble(), 2.00);
+            }
+        }
+
+        const QJsonArray models = stats.value("models").toArray();
+        QCOMPARE(models.size(), 2);
+        double usdModelCost = -1.0;
+        double eurModelCost = -1.0;
+        for (const auto &v : models) {
+            const QJsonObject row = v.toObject();
+            QCOMPARE(row.value("model").toString(), QString("shared-model"));
+            if (row.value("currency").toString() == "USD")
+                usdModelCost = row.value("cost").toDouble();
+            else if (row.value("currency").toString() == "EUR")
+                eurModelCost = row.value("cost").toDouble();
+        }
+        QCOMPARE(usdModelCost, 1.25);
+        QCOMPARE(eurModelCost, 2.00);
+    }
+
+    void limitRangeStartsAtLocalMidnight()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/history.db";
+        HistoryStore store(path);
+        QVERIFY(store.open());
+
+        const QDate fromDate = QDate::currentDate().addDays(-6);
+        const qint64 localMidnight = QDateTime(fromDate, QTime(0, 0), QTimeZone::systemTimeZone())
+                                         .toSecsSinceEpoch();
+        const qint64 reset = QDateTime::currentSecsSinceEpoch() + 3 * 86400;
+        QVERIFY(injectLimitRows(path, {
+            {"midnight-provider", "weekly", localMidnight - 1, 11.0, reset, true},
+            {"midnight-provider", "weekly", localMidnight, 22.0, reset, true},
+        }));
+
+        const QJsonObject stats = store.historyStats(7);
+        const QJsonArray limits = stats.value("limits").toArray();
+        QCOMPARE(limits.size(), 1);
+        const QJsonArray points = limits.first().toObject().value("points").toArray();
+        QCOMPARE(points.size(), 1);
+        QCOMPARE(qint64(points.first().toObject().value("ts").toDouble()), localMidnight);
+        QCOMPARE(points.first().toObject().value("percent").toDouble(), 22.0);
+    }
+
+    void weeklyResetProducesForecastFromCurrentPeriodOnly()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/history.db";
+        HistoryStore store(path);
+        QVERIFY(store.open());
+
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const qint64 reset = now + 3 * 86400; // weekly window resets in three days
+        QVERIFY(injectLimitRows(path, {
+            {"opencode-go", "opencode-weekly", now - 1200, 10.0, reset, true},
+            {"opencode-go", "opencode-weekly", now, 40.0, reset, true},
+        }));
+
+        QJsonObject stats = store.historyStats(30);
+        QJsonArray fc = stats.value("forecast").toArray();
+        QCOMPARE(fc.size(), 1);
+        QCOMPARE(fc.first().toObject().value("estimated").toBool(), true);
+        QCOMPARE(fc.first().toObject().value("percent").toDouble(), 40.0);
+
+        // Previous period samples with an older reset timestamp must not affect the projection.
+        const qint64 prevReset = now - 4 * 86400;
+        QVERIFY(injectLimitRows(path, {
+            {"opencode-go", "opencode-weekly", prevReset - 3600, 90.0, prevReset, true},
+            {"opencode-go", "opencode-weekly", prevReset - 1800, 95.0, prevReset, true},
+        }));
+        stats = store.historyStats(30);
+        fc = stats.value("forecast").toArray();
+        QCOMPARE(fc.size(), 1);
+        QCOMPARE(fc.first().toObject().value("percent").toDouble(), 40.0);
+        QCOMPARE(stats.value("limits").toArray().first().toObject().value("points").toArray().size(), 4);
+    }
+
+    void downsampleKeepsLastPoint()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/history.db";
+        HistoryStore store(path);
+        QVERIFY(store.open());
+
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const qint64 reset = now + 3 * 86400;
+        QVector<InjectedLimitRow> rows;
+        rows.reserve(300);
+        for (int i = 0; i < 300; ++i) {
+            InjectedLimitRow r;
+            r.provider = "opencode-go";
+            r.limit = "opencode-weekly";
+            r.ts = now - 300 + i;
+            r.percent = double(i + 1);
+            r.reset = reset;
+            r.hasReset = true;
+            rows.append(r);
+        }
+        QVERIFY(injectLimitRows(path, rows));
+
+        const QJsonArray limits = store.historyStats(30).value("limits").toArray();
+        QCOMPARE(limits.size(), 1);
+        const QJsonArray points = limits.first().toObject().value("points").toArray();
+        QVERIFY(points.size() > 1);
+        QVERIFY(points.size() <= 120);
+        QCOMPARE(points.first().toObject().value("percent").toDouble(), 1.0);
+        const QJsonObject last = points.last().toObject();
+        QCOMPARE(last.value("percent").toDouble(), 300.0);
+        QCOMPARE(qint64(last.value("ts").toDouble()), now - 1);
     }
 
     void pruneOldRows()

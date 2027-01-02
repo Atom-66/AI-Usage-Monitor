@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.6
+Version:        0.5.7
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.7-1
+- History: costs grouped by currency (no cross-currency sums, UI and daily chart updated), local-midnight range boundaries, current-period forecasts for daily/weekly/monthly resets, and downsampling that keeps the latest point.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.6-1
 - Secrets and OAuth: key removal now handles KWallet 5 and 6 plus secret-tool, verifies the backend result, surfaces errors in the UI and immediately refreshes the provider snapshot; OpenCode Go token refresh is serialized with a per-dataDir flock that reuses already-rotated tokens; Hermes refresh write failures are reported in the snapshot instead of continuing silently.
 

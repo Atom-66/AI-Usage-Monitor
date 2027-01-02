@@ -13,21 +13,56 @@ Rectangle {
     property var historyLoader: function (days) { return ({}) }
     property int days: 30
     property var historyData: ({})
+    property var dailyChart: []
+    property string costTotalText: "$0.00"
     property string exportStatus: ""
 
     function reload() {
         root.historyData = root.historyLoader(root.days) || ({});
+        root.dailyChart = root.buildDailyChart();
+        root.costTotalText = root.buildCostTotalText();
     }
     function sumField(arr, field) {
         var t = 0;
         for (var i = 0; i < (arr || []).length; ++i) t += Number(arr[i][field] || 0);
         return t;
     }
-    function maxDaily() {
+    function buildDailyChart() {
         var arr = root.historyData.daily || [];
+        var out = [];
+        var idx = {};
+        for (var i = 0; i < arr.length; ++i) {
+            var day = String(arr[i].date || "");
+            if (!(day in idx)) {
+                idx[day] = out.length;
+                out.push({date: day, inputTokens: 0, outputTokens: 0, requests: 0});
+            }
+            var entry = out[idx[day]];
+            entry.inputTokens += Number(arr[i].inputTokens || 0);
+            entry.outputTokens += Number(arr[i].outputTokens || 0);
+            entry.requests += Number(arr[i].requests || 0);
+        }
+        return out;
+    }
+    function buildCostTotalText() {
+        var arr = root.historyData.daily || [];
+        var totals = {};
+        for (var i = 0; i < arr.length; ++i) {
+            var cur = String(arr[i].currency || "USD").toUpperCase();
+            totals[cur] = (totals[cur] || 0) + Number(arr[i].cost || 0);
+        }
+        var keys = Object.keys(totals).sort();
+        if (keys.length === 0) return H.formatMoney(0, "USD");
+        var parts = [];
+        for (var k = 0; k < keys.length; ++k)
+            parts.push(H.formatMoney(totals[keys[k]], keys[k]));
+        return parts.join(" + ");
+    }
+    function maxDaily() {
+        var arr = root.dailyChart || [];
         var m = 1;
         for (var i = 0; i < arr.length; ++i)
-            m = Math.max(m, (arr[i].inputTokens || 0) + (arr[i].outputTokens || 0), (arr[i].cost || 0) * 1000);
+            m = Math.max(m, (arr[i].inputTokens || 0) + (arr[i].outputTokens || 0));
         return m;
     }
 
@@ -122,8 +157,10 @@ Rectangle {
                             anchors.fill: parent; anchors.margins: 8; spacing: 2
                             Label { text: H.t(root.strings, "totalCost"); color: root.theme.muted; font.pixelSize: 10 }
                             Label {
-                                text: H.formatMoney(root.sumField(root.historyData.daily || [], "cost"), "USD")
+                                text: root.costTotalText
                                 color: root.theme.text; font.pixelSize: 17; font.bold: true
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
                         }
                     }
@@ -162,7 +199,7 @@ Rectangle {
                                 anchors.fill: parent
                                 spacing: 2
                                 Repeater {
-                                    model: root.historyData.daily || []
+                                    model: root.dailyChart
                                     delegate: Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
@@ -190,10 +227,10 @@ Rectangle {
                             Layout.fillWidth: true
                             spacing: 2
                             Repeater {
-                                model: root.historyData.daily || []
+                                model: root.dailyChart
                                 delegate: Label {
                                     Layout.fillWidth: true
-                                    visible: (root.historyData.daily || []).length <= 31 || (index % 5 === 0)
+                                    visible: root.dailyChart.length <= 31 || (index % 5 === 0)
                                     horizontalAlignment: Text.AlignHCenter
                                     text: String(modelData.date || "").substring(8, 10)
                                     color: root.theme.muted
@@ -220,7 +257,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 Label { text: modelData.provider; color: root.theme.text; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
                                 Label { text: H.formatTokens((modelData.inputTokens || 0) + (modelData.outputTokens || 0)); color: root.theme.muted; font.pixelSize: 10 }
-                                Label { visible: (modelData.cost || 0) > 0; text: H.formatMoney(modelData.cost, "USD"); color: root.theme.muted; font.pixelSize: 10 }
+                                Label { visible: (modelData.cost || 0) > 0; text: H.formatMoney(modelData.cost, modelData.currency || "USD"); color: root.theme.muted; font.pixelSize: 10 }
                             }
                         }
                     }
@@ -242,7 +279,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 Label { text: modelData.model; color: root.theme.text; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
                                 Label { text: H.formatTokens((modelData.inputTokens || 0) + (modelData.outputTokens || 0)); color: root.theme.muted; font.pixelSize: 10 }
-                                Label { visible: (modelData.cost || 0) > 0; text: H.formatMoney(modelData.cost, "USD"); color: root.theme.muted; font.pixelSize: 10 }
+                                Label { visible: (modelData.cost || 0) > 0; text: H.formatMoney(modelData.cost, modelData.currency || "USD"); color: root.theme.muted; font.pixelSize: 10 }
                             }
                         }
                     }

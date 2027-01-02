@@ -11,6 +11,8 @@
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QFileInfo>
+#include <QTimeZone>
+#include <limits>
 
 namespace aium {
 
@@ -180,46 +182,55 @@ QJsonObject HistoryStore::historyStats(int days) const
         return result;
     }
     const QDate fromDate = QDate::currentDate().addDays(-qMax(1, days) + 1);
-    const qint64 fromEpoch = QDateTime(fromDate, QTime(0, 0), Qt::UTC).toSecsSinceEpoch();
+    // History timestamps are epoch seconds; the requested range starts at local midnight,
+    // not UTC midnight, so the window matches the local days used by daily_usage.
+    const qint64 fromEpoch = QDateTime(fromDate, QTime(0, 0), QTimeZone::systemTimeZone()).toSecsSinceEpoch();
+    // Never sum costs across currencies: every aggregate is grouped by currency too.
+    const QString currencyExpr = "CASE WHEN currency IS NULL OR currency = '' THEN 'USD' ELSE currency END";
 
     QSqlQuery dq(m_db);
-    dq.prepare("SELECT day, SUM(input_tokens), SUM(output_tokens), SUM(requests), SUM(cost) "
-               "FROM daily_usage WHERE day >= ? GROUP BY day ORDER BY day");
+    dq.prepare("SELECT day, " + currencyExpr + ", SUM(input_tokens), SUM(output_tokens), SUM(requests), SUM(cost) "
+               "FROM daily_usage WHERE day >= ? GROUP BY day, " + currencyExpr + " ORDER BY day, " + currencyExpr);
     dq.addBindValue(fromDate.toString(Qt::ISODate));
     if (dq.exec()) {
         while (dq.next()) {
             dailyArr.append(QJsonObject{{"date", dq.value(0).toString()},
-                                        {"inputTokens", double(dq.value(1).toLongLong())},
-                                        {"outputTokens", double(dq.value(2).toLongLong())},
-                                        {"requests", double(dq.value(3).toLongLong())},
-                                        {"cost", dq.value(4).toDouble()}});
+                                        {"currency", dq.value(1).toString()},
+                                        {"inputTokens", double(dq.value(2).toLongLong())},
+                                        {"outputTokens", double(dq.value(3).toLongLong())},
+                                        {"requests", double(dq.value(4).toLongLong())},
+                                        {"cost", dq.value(5).toDouble()}});
         }
     }
 
     QSqlQuery pq(m_db);
-    pq.prepare("SELECT provider_id, SUM(input_tokens), SUM(output_tokens), SUM(requests), SUM(cost) "
-               "FROM daily_usage WHERE day >= ? GROUP BY provider_id ORDER BY SUM(cost) DESC");
+    pq.prepare("SELECT provider_id, " + currencyExpr + ", SUM(input_tokens), SUM(output_tokens), SUM(requests), SUM(cost) "
+               "FROM daily_usage WHERE day >= ? GROUP BY provider_id, " + currencyExpr
+               + " ORDER BY SUM(cost) DESC");
     pq.addBindValue(fromDate.toString(Qt::ISODate));
     if (pq.exec()) {
         while (pq.next()) {
             providerArr.append(QJsonObject{{"provider", pq.value(0).toString()},
-                                           {"inputTokens", double(pq.value(1).toLongLong())},
-                                           {"outputTokens", double(pq.value(2).toLongLong())},
-                                           {"requests", double(pq.value(3).toLongLong())},
-                                           {"cost", pq.value(4).toDouble()}});
+                                           {"currency", pq.value(1).toString()},
+                                           {"inputTokens", double(pq.value(2).toLongLong())},
+                                           {"outputTokens", double(pq.value(3).toLongLong())},
+                                           {"requests", double(pq.value(4).toLongLong())},
+                                           {"cost", pq.value(5).toDouble()}});
         }
     }
 
     QSqlQuery mq(m_db);
-    mq.prepare("SELECT model, SUM(input_tokens), SUM(output_tokens), SUM(cost) "
-               "FROM daily_usage WHERE day >= ? GROUP BY model ORDER BY SUM(input_tokens)+SUM(output_tokens) DESC LIMIT 30");
+    mq.prepare("SELECT model, " + currencyExpr + ", SUM(input_tokens), SUM(output_tokens), SUM(cost) "
+               "FROM daily_usage WHERE day >= ? GROUP BY model, " + currencyExpr
+               + " ORDER BY SUM(input_tokens)+SUM(output_tokens) DESC LIMIT 30");
     mq.addBindValue(fromDate.toString(Qt::ISODate));
     if (mq.exec()) {
         while (mq.next()) {
             modelArr.append(QJsonObject{{"model", mq.value(0).toString()},
-                                        {"inputTokens", double(mq.value(1).toLongLong())},
-                                        {"outputTokens", double(mq.value(2).toLongLong())},
-                                        {"cost", mq.value(3).toDouble()}});
+                                        {"currency", mq.value(1).toString()},
+                                        {"inputTokens", double(mq.value(2).toLongLong())},
+                                        {"outputTokens", double(mq.value(3).toLongLong())},
+                                        {"cost", mq.value(4).toDouble()}});
         }
     }
 
@@ -229,7 +240,12 @@ QJsonObject HistoryStore::historyStats(int days) const
                "WHERE ts >= ? ORDER BY provider_id, limit_id, ts");
     lq.addBindValue(fromEpoch);
     if (lq.exec()) {
-        struct Series { QVector<QPair<qint64, double>> points; bool hasReset = false; qint64 reset = 0; };
+        struct Series {
+            QVector<QPair<qint64, double>> points;
+            QVector<qint64> resets;
+            bool hasReset = false;
+            qint64 reset = 0;
+        };
         QMap<QString, Series> grouped;
         while (lq.next()) {
             const QString provider = lq.value(0).toString();
@@ -240,8 +256,11 @@ QJsonObject HistoryStore::historyStats(int days) const
             Series &s = grouped[key];
             s.points.append({lq.value(2).toLongLong(), lq.value(3).toDouble()});
             if (!lq.value(4).isNull()) {
+                const qint64 r = lq.value(4).toLongLong();
                 s.hasReset = true;
-                s.reset = lq.value(4).toLongLong();
+                s.reset = r;
+                if (!s.resets.contains(r))
+                    s.resets.append(r);
             }
         }
         for (auto it = grouped.begin(); it != grouped.end(); ++it) {
@@ -250,19 +269,37 @@ QJsonObject HistoryStore::historyStats(int days) const
             if (s.points.isEmpty())
                 continue;
             QJsonArray pts;
-            // Downsample to at most 120 points.
-            const int step = qMax(1, int(s.points.size()) / 120);
-            for (int i = 0; i < s.points.size(); i += step) {
+            // Downsample to at most 120 points, always keeping the freshest sample.
+            const int n = s.points.size();
+            const int step = qMax(1, (n + 119) / 120);
+            int lastAppended = -1;
+            for (int i = 0; i < n; i += step) {
                 pts.append(QJsonObject{{"ts", double(s.points.at(i).first)},
                                        {"percent", s.points.at(i).second}});
+                lastAppended = i;
+            }
+            if (lastAppended != n - 1) {
+                pts.append(QJsonObject{{"ts", double(s.points.at(n - 1).first)},
+                                       {"percent", s.points.at(n - 1).second}});
             }
             limitSeries.append(QJsonObject{{"provider", parts.value(0)}, {"limit", parts.value(1)}, {"points", pts}});
 
-            // Projection using points from the current reset period only.
+            // Projection using points from the current reset period only. The upcoming reset
+            // timestamp is stored with every sample; the previous distinct reset boundary (if
+            // any) marks where the current period started. Small differences are treated as
+            // the same rolling boundary rather than a real period change.
+            qint64 periodStart = std::numeric_limits<qint64>::min();
+            if (s.hasReset) {
+                for (qint64 r : s.resets) {
+                    if (r < s.reset && s.reset - r > 300 && r > periodStart)
+                        periodStart = r;
+                }
+            }
             QVector<QPair<qint64, double>> cur;
             for (const auto &pt : s.points) {
-                if (!s.hasReset || pt.first >= s.reset - 8 * 3600)
-                    cur.append(pt);
+                if (s.hasReset && (pt.first > s.reset || pt.first < periodStart))
+                    continue;
+                cur.append(pt);
             }
             if (cur.size() >= 2) {
                 const qint64 t0 = cur.first().first;

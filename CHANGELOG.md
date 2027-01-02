@@ -2,6 +2,17 @@
 
 All notable changes to AI Usage Monitor are documented in this file.
 
+## 0.5.7 — 2027-01-02
+
+### Fixed
+- **History stats no longer sum costs across currencies.** `HistoryStore::historyStats` groups `daily`, `providers` and `models` rows by currency as well as by day/provider/model, emits a `currency` field on every row and never adds USD/EUR/CNY together. `HistoryView` sums and formats each currency separately (a single currency keeps the previous single-amount display), and the daily chart collapses per-currency rows into one bar per local day.
+- **History range uses local midnight.** `limit_history` queries start at local midnight (`QTimeZone::systemTimeZone()`), matching the local days used by `daily_usage`, instead of UTC midnight.
+- **Forecasts work for weekly/monthly windows and stay within the current period.** Projection points are selected from the current reset period (bounded by the previous distinct reset boundary stored in history, with small rolling drift treated as the same boundary) instead of `resets_at - 8h`; `estimated: true` is preserved.
+- **Downsampling keeps the newest sample.** Limit series are reduced to at most 120 points while always retaining the last measurement.
+
+### Added
+- Regression tests: mixed-currency rows are not merged; local-midnight range boundary; a weekly reset three days ahead yields a forecast and older-period samples are ignored; downsampling 300 points keeps the last point.
+
 ## 0.5.6 — 2027-01-02
 
 ### Fixed
