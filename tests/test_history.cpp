@@ -117,7 +117,7 @@ private slots:
         prev.id = "opencode-go";
         prev.authStatus = "authorized";
         LimitInfo pl = percentLimit("rolling", "5-hour limit", "subscription", "rolling", 50,
-                                    QDateTime::fromSecsSinceEpoch(1797900000, Qt::UTC), "live");
+                                    QDateTime::fromSecsSinceEpoch(1797900000, QTimeZone::UTC), "live");
         prev.limits.append(pl);
 
         ProviderSnapshot s = prev;
@@ -145,7 +145,7 @@ private slots:
 
         // Reset: new reset timestamp with previous high usage -> reset notification.
         ProviderSnapshot after = prev;
-        after.limits[0].resetsAt = QDateTime::fromSecsSinceEpoch(1797936000, Qt::UTC);
+        after.limits[0].resetsAt = QDateTime::fromSecsSinceEpoch(1797936000, QTimeZone::UTC);
         after.limits[0].percent = 1;
         const auto events4 = engine.evaluate(after, cfg, settings, &s100);
         QCOMPARE(events4.size(), 1);
@@ -191,7 +191,7 @@ private slots:
         prev.name = "OpenCode Go";
         prev.authStatus = "authorized";
         LimitInfo pl = percentLimit("rolling", "5-hour limit", "subscription", "rolling", 50,
-                                    QDateTime::fromSecsSinceEpoch(1797900000, Qt::UTC), "live");
+                                    QDateTime::fromSecsSinceEpoch(1797900000, QTimeZone::UTC), "live");
         prev.limits.append(pl);
         ProviderSnapshot s = prev;
         s.limits[0].percent = 85;
@@ -224,7 +224,7 @@ private slots:
         prev.name = "OpenCode Go";
         prev.authStatus = "authorized";
         LimitInfo pl = percentLimit("rolling", "5-hour limit", "subscription", "rolling", 50,
-                                    QDateTime::fromSecsSinceEpoch(1797900000, Qt::UTC), "live");
+                                    QDateTime::fromSecsSinceEpoch(1797900000, QTimeZone::UTC), "live");
         prev.limits.append(pl);
 
         auto eventsFor = [&](const QString &language, const ProviderSnapshot &snap,
@@ -654,7 +654,7 @@ private slots:
         QCOMPARE(f0.value("percent").toDouble(), 30.0);
         QCOMPARE(f0.value("estimated").toBool(), true);
         // 20% per 600 s -> remaining 70% takes 2100 s from the newest sample.
-        const QString expectedEta = QDateTime::fromSecsSinceEpoch(now + 2100, Qt::UTC).toString(Qt::ISODate);
+        const QString expectedEta = QDateTime::fromSecsSinceEpoch(now + 2100, QTimeZone::UTC).toString(Qt::ISODate);
         QCOMPARE(f0.value("estimatedExhaustionAt").toString(), expectedEta);
 
         // Samples from the previous monthly reset period must not affect the projection.

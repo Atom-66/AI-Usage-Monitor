@@ -337,7 +337,7 @@ QJsonObject HistoryStore::historyStats(int days) const
                             {"provider", parts.value(0)},
                             {"limit", parts.value(1)},
                             {"percent", lastPct},
-                            {"estimatedExhaustionAt", QDateTime::fromSecsSinceEpoch(eta, Qt::UTC).toString(Qt::ISODate)},
+                            {"estimatedExhaustionAt", QDateTime::fromSecsSinceEpoch(eta, QTimeZone::UTC).toString(Qt::ISODate)},
                             {"estimated", true},
                         });
                     }

@@ -30,7 +30,6 @@ public:
     bool remove(const QString &key, QString *error = nullptr);
     QString backendName() const;
     bool persistentBackendAvailable() const;
-    static QString maskSecret(const QString &value);
 
 private:
     QString kwalletGet(const QString &key, const QString &service, const QString &interface) const;

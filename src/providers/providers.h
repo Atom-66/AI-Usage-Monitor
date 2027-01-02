@@ -26,7 +26,7 @@ public:
         QNetworkRequest req(url);
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
-        req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/0.1"));
+        req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/" AIUM_VERSION));
         req.setHeader(QNetworkRequest::ContentTypeHeader,
                       QStringLiteral("application/x-www-form-urlencoded"));
         req.setRawHeader("Accept", "application/json");
@@ -54,7 +54,7 @@ public:
             resp.body = reply->readAll();
             if (reply->error() != QNetworkReply::NoError && resp.status == 0)
                 resp.error = reply->errorString();
-            resp.json = QJsonDocument::fromJson(resp.body);
+            resp.json = HttpClient::parseJson(resp.body);
             reply->deleteLater();
             if (cb)
                 cb(resp);

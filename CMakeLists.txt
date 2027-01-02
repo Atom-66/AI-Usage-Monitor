@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AIUsageMonitor VERSION 0.5.21 LANGUAGES CXX)
+project(AIUsageMonitor VERSION 0.5.22 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,7 +65,6 @@ set(AIUM_QML_FILES
     src/app/qml/HistoryView.qml
     src/app/qml/SettingsView.qml
     src/app/qml/WizardView.qml
-    src/app/qml/Components.qml
     src/app/qml/PrimaryButton.qml
     src/app/qml/helpers.js
     src/app/qml/limitnames.js
@@ -106,8 +105,6 @@ install(FILES data/io.github.atom66.AIUsageMonitor.service
     DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
 install(FILES data/ai-usage-monitor-daemon.service
     DESTINATION ${CMAKE_INSTALL_DATADIR}/systemd/user)
-install(FILES data/ai-usage-monitor-autostart.desktop
-    DESTINATION ${CMAKE_INSTALL_DATADIR}/ai-usage-monitor)
 
 install(FILES i18n/en.json i18n/pl.json
     DESTINATION ${CMAKE_INSTALL_DATADIR}/ai-usage-monitor/i18n)

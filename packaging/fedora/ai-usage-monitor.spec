@@ -1,5 +1,5 @@
 Name:           ai-usage-monitor
-Version:        0.5.21
+Version:        0.5.22
 Release:        1%{?dist}
 Summary:        Native KDE Plasma 6 monitor for AI subscriptions, quotas and usage
 License:        GPL-3.0-or-later
@@ -50,6 +50,9 @@ ctest --test-dir %{_vpath_builddir} --output-on-failure
 %{_datadir}/ai-usage-monitor/
 
 %changelog
+* Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.22-1
+- Final cleanup: removed Qt 6.8 deprecation warnings (QTimeZone::UTC), dead HistoryStats stub, unused SecretStore::maskSecret, unused Components.qml resource and unused autostart desktop entry; HTTP User-Agent now uses AIUM_VERSION; HttpClient::parseJson shared by response parsing.
+
 * Sat Jan 02 2027 Atom-66 <wojtekkrawiec66@gmail.com> - 0.5.21-1
 - Regression test coverage: HttpClient status/timeout/Retry-After tests with a local mock server; notification D-Bus failure keeps dedupe retryable; secret removal clears memory; monthly forecast and reset boundaries; UsageView empty state QML test; read-only direct CLI commands and export; explicit TZ CTest variants; fixed HTTP-date Retry-After parsing with GMT.
 

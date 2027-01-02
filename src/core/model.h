@@ -192,10 +192,6 @@ struct AppSettings {
     bool validate(QString *error = nullptr) const;
 };
 
-struct HistoryStats {
-    QJsonObject toJson() const;
-};
-
 QString nowIso();
 // Parses ISO 8601. Timestamps with an explicit offset (Z or ±hh:mm) are converted to UTC;
 // naive timestamps (no offset) are interpreted as system local time and then converted to UTC.

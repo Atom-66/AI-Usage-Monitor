@@ -59,7 +59,7 @@ void HttpClient::finish(QNetworkReply *reply, Callback cb)
     if (reply->error() != QNetworkReply::NoError && resp.status == 0)
         resp.error = reply->errorString();
     resp.retryAfterSeconds = parseRetryAfterSeconds(reply->rawHeader("Retry-After"));
-    resp.json = QJsonDocument::fromJson(resp.body);
+    resp.json = parseJson(resp.body);
     reply->deleteLater();
     if (cb)
         cb(resp);
@@ -70,7 +70,7 @@ void HttpClient::get(const QUrl &url, const QList<QPair<QByteArray, QByteArray>>
 {
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/0.1"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/" AIUM_VERSION));
     for (const auto &h : headers)
         req.setRawHeader(h.first, h.second);
     QNetworkReply *reply = m_nam.get(req);
@@ -92,7 +92,7 @@ void HttpClient::postJson(const QUrl &url, const QList<QPair<QByteArray, QByteAr
 {
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/0.1"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/" AIUM_VERSION));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     for (const auto &h : headers)
         req.setRawHeader(h.first, h.second);
@@ -115,7 +115,7 @@ void HttpClient::postForm(const QUrl &url, const QList<QPair<QByteArray, QByteAr
 {
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/0.1"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AI-Usage-Monitor/" AIUM_VERSION));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     for (const auto &h : headers)
         req.setRawHeader(h.first, h.second);

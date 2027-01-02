@@ -332,13 +332,4 @@ bool SecretStore::remove(const QString &key, QString *error)
     return true;
 }
 
-QString SecretStore::maskSecret(const QString &value)
-{
-    if (value.isEmpty())
-        return {};
-    if (value.size() <= 8)
-        return QStringLiteral("••••");
-    return value.left(3) + QStringLiteral("…") + value.right(2);
-}
-
 } // namespace aium

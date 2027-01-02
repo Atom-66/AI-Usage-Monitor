@@ -528,8 +528,6 @@ bool AppSettings::validate(QString *error) const
     return true;
 }
 
-QJsonObject HistoryStats::toJson() const { return {}; }
-
 QString nowIso()
 {
     return QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
